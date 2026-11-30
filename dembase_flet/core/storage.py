@@ -1010,3 +1010,190 @@ def remover_filtro_periodo_favorito_sync(page: ft.Page | None, filtro_id: str) -
         if page is not None:
             session_set(page, "filtros_periodo_favoritos_custom", lista_custom)
     return obter_filtros_periodo_favoritos(page)
+
+
+# =============================================================================
+# MOTOR DINÂMICO DOS 6 POTES · GPS DE APORTES · RADAR RENDA EXTRA (CACHE LOCAL)
+# =============================================================================
+def obter_dia_a_dia_teto_manual(page: ft.Page | None, mes: int | None, ano: int | None) -> float | None:
+    """Retorna override manual (R$) do pote Dia a Dia no mês/ano, ou None para usar base do mês anterior."""
+    chave_m = _chave_mes_sobra(mes, ano)
+    if not chave_m:
+        return None
+    sess_k = f"dia_a_dia_teto_manual_{chave_m}"
+    if page is not None:
+        val_s = session_get(page, sess_k, "__MISS__")
+        if val_s is None:
+            return None
+        if isinstance(val_s, (int, float)) and not isinstance(val_s, bool):
+            return round(max(0.0, float(val_s)), 2)
+    mapa = _ler_local_json().get("dia_a_dia_teto_manual_por_mes")
+    if isinstance(mapa, dict) and chave_m in mapa:
+        raw = mapa[chave_m]
+        res = None if raw is None else (
+            round(max(0.0, float(raw)), 2) if isinstance(raw, (int, float)) and not isinstance(raw, bool) else None
+        )
+        if page is not None:
+            session_set(page, sess_k, res)
+        return res
+    return None
+
+
+def salvar_dia_a_dia_teto_manual_sync(
+    page: ft.Page | None, valor: float | None, mes: int | None, ano: int | None
+) -> None:
+    """Salva (ou limpa quando valor=None) o teto manual de Dia a Dia para o mês/ano."""
+    chave_m = _chave_mes_sobra(mes, ano)
+    if not chave_m:
+        return
+    val_norm = None if valor is None else round(max(0.0, float(valor)), 2)
+    if page is not None:
+        session_set(page, f"dia_a_dia_teto_manual_{chave_m}", val_norm)
+    dados = _ler_local_json()
+    mapa = dados.get("dia_a_dia_teto_manual_por_mes")
+    if not isinstance(mapa, dict):
+        mapa = {}
+    if val_norm is None:
+        mapa.pop(chave_m, None)
+    else:
+        mapa[chave_m] = val_norm
+    dados["dia_a_dia_teto_manual_por_mes"] = mapa
+    _salvar_local_json(dados)
+
+
+def obter_modos_potes_mes(page: ft.Page | None, mes: int | None, ano: int | None) -> dict:
+    """Retorna overrides manuais de potes auto-ajustáveis (ex: {'1': {'modo': 'manual', 'valor': 1200}})."""
+    chave_m = _chave_mes_sobra(mes, ano)
+    if not chave_m:
+        return {}
+    sess_k = f"modos_potes_{chave_m}"
+    if page is not None:
+        val_s = session_get(page, sess_k)
+        if isinstance(val_s, dict):
+            return dict(val_s)
+    mapa = _ler_local_json().get("modos_potes_por_mes")
+    if isinstance(mapa, dict) and isinstance(mapa.get(chave_m), dict):
+        res = dict(mapa[chave_m])
+        if page is not None:
+            session_set(page, sess_k, res)
+        return res
+    return {}
+
+
+def salvar_modos_potes_mes_sync(
+    page: ft.Page | None, modos: dict, mes: int | None, ano: int | None
+) -> None:
+    """Persiste overrides manuais de potes para o mês/ano."""
+    chave_m = _chave_mes_sobra(mes, ano)
+    if not chave_m:
+        return
+    limpo = dict(modos) if isinstance(modos, dict) else {}
+    if page is not None:
+        session_set(page, f"modos_potes_{chave_m}", limpo)
+    dados = _ler_local_json()
+    mapa = dados.get("modos_potes_por_mes")
+    if not isinstance(mapa, dict):
+        mapa = {}
+    mapa[chave_m] = limpo
+    dados["modos_potes_por_mes"] = mapa
+    _salvar_local_json(dados)
+
+
+def obter_pct_renda_extra(page: ft.Page | None, padrao: float | None = None) -> float | None:
+    """Retorna % preferida para sugestões de Renda Extra (ou None para seguir slider / 20%)."""
+    if page is not None:
+        val_s = session_get(page, "pct_renda_extra", "__MISS__")
+        if val_s is None:
+            return None
+        if isinstance(val_s, (int, float)) and not isinstance(val_s, bool):
+            return round(max(0.0, min(100.0, float(val_s))), 1)
+    local = _ler_local_json()
+    if "pct_renda_extra" in local:
+        raw = local["pct_renda_extra"]
+        res = None if raw is None else (
+            round(max(0.0, min(100.0, float(raw))), 1) if isinstance(raw, (int, float)) and not isinstance(raw, bool) else None
+        )
+        if page is not None:
+            session_set(page, "pct_renda_extra", res)
+        return res
+    return padrao
+
+
+def salvar_pct_renda_extra_sync(page: ft.Page | None, pct: float | None) -> None:
+    val = None if pct is None else round(max(0.0, min(100.0, float(pct))), 1)
+    if page is not None:
+        session_set(page, "pct_renda_extra", val)
+    dados = _ler_local_json()
+    dados["pct_renda_extra"] = val
+    _salvar_local_json(dados)
+
+
+def obter_dias_aporte_preferidos(page: ft.Page | None, padrao: list[int] | None = None) -> list[int]:
+    """Retorna dias preferidos do mês para GPS de Aportes (fallback quando sem receitas no mês)."""
+    default_list = list(padrao) if padrao else [5, 20, 30]
+    if page is not None:
+        val_s = session_get(page, "dias_aporte_preferidos")
+        if isinstance(val_s, list) and val_s:
+            return sorted({max(1, min(31, int(x))) for x in val_s if str(x).isdigit()}) or default_list
+    local = _ler_local_json()
+    val_l = local.get("dias_aporte_preferidos")
+    if isinstance(val_l, list) and val_l:
+        res = sorted({max(1, min(31, int(x))) for x in val_l if str(x).isdigit()}) or default_list
+        if page is not None:
+            session_set(page, "dias_aporte_preferidos", res)
+        return res
+    return default_list
+
+
+def salvar_dias_aporte_preferidos_sync(page: ft.Page | None, dias: list[int]) -> list[int]:
+    limpos = sorted({max(1, min(31, int(x))) for x in (dias or []) if str(x).strip().isdigit()})
+    if not limpos:
+        limpos = [5, 20, 30]
+    if page is not None:
+        session_set(page, "dias_aporte_preferidos", limpos)
+    dados = _ler_local_json()
+    dados["dias_aporte_preferidos"] = limpos
+    _salvar_local_json(dados)
+    return limpos
+
+
+def obter_extras_dispensados(page: ft.Page | None, mes: int | None, ano: int | None) -> set[str]:
+    """IDs de receitas extras já dispensadas ou aportadas no mês/ano."""
+    chave_m = _chave_mes_sobra(mes, ano)
+    if not chave_m:
+        return set()
+    sess_k = f"extras_dispensados_{chave_m}"
+    if page is not None:
+        val_s = session_get(page, sess_k)
+        if isinstance(val_s, (list, tuple, set)):
+            return {str(x) for x in val_s if str(x).strip()}
+    mapa = _ler_local_json().get("extras_dispensados_por_mes")
+    if isinstance(mapa, dict) and isinstance(mapa.get(chave_m), list):
+        res = {str(x) for x in mapa[chave_m] if str(x).strip()}
+        if page is not None:
+            session_set(page, sess_k, sorted(res))
+        return res
+    return set()
+
+
+def dispensar_renda_extra_sync(
+    page: ft.Page | None, receita_id: str, mes: int | None, ano: int | None
+) -> set[str]:
+    """Marca uma receita extra como dispensada/tratada no mês/ano."""
+    chave_m = _chave_mes_sobra(mes, ano)
+    rid = str(receita_id or "").strip()
+    if not chave_m or not rid:
+        return obter_extras_dispensados(page, mes, ano)
+    atual = obter_extras_dispensados(page, mes, ano)
+    atual.add(rid)
+    lista = sorted(atual)
+    if page is not None:
+        session_set(page, f"extras_dispensados_{chave_m}", lista)
+    dados = _ler_local_json()
+    mapa = dados.get("extras_dispensados_por_mes")
+    if not isinstance(mapa, dict):
+        mapa = {}
+    mapa[chave_m] = lista
+    dados["extras_dispensados_por_mes"] = mapa
+    _salvar_local_json(dados)
+    return atual

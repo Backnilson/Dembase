@@ -199,13 +199,13 @@ def test_3_isolamento_mensal_6_potes_supabase():
     assert [int(p.percentual) for p in p_out_check] == [55, 10, 10, 10, 10, 5], f"Outubro foi alterado indevidamente: {p_out_check}"
     assert [int(p.percentual) for p in p_nov_check] == [40, 25, 15, 10, 5, 5], f"Novembro incorreto: {p_nov_check}"
 
-    # 4. Verifica get_potes_resumo respeitando as metas de cada mês
-    res_out = db.obter_resumo_potes("2026-10-01", "2026-10-31")
-    res_nov = db.obter_resumo_potes("2026-11-01", "2026-11-30")
+    # 4. Verifica get_potes_resumo respeitando histórico fechado (Out/2026) e config isolada (Nov/2026)
+    res_out = db.obter_resumo_potes("2026-10-01", "2026-10-31", forcar_atualizacao=True)
+    res_nov = db.obter_resumo_potes("2026-11-01", "2026-11-30", forcar_atualizacao=True)
     pcts_res_out = [int(float(p["percentual"])) for p in (res_out.get("potes") or [])]
-    pcts_res_nov = [int(float(p["percentual"])) for p in (res_nov.get("potes") or [])]
+    pcts_cfg_nov = [int(float(p.get("percentual_configurado", p["percentual"]))) for p in (res_nov.get("potes") or [])]
     assert pcts_res_out == [55, 10, 10, 10, 10, 5], f"Resumo Potes Out/2026 divergente: {pcts_res_out}"
-    assert pcts_res_nov == [40, 25, 15, 10, 5, 5], f"Resumo Potes Nov/2026 divergente: {pcts_res_nov}"
+    assert pcts_cfg_nov == [40, 25, 15, 10, 5, 5], f"Resumo Potes Nov/2026 config divergente: {pcts_cfg_nov}"
 
     # 5. Verifica persistência mensal do Caixa Livre no Supabase
     db.salvar_config_caixa_livre_mes(10, 2026, 30.0)

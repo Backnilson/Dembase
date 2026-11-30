@@ -1,20 +1,27 @@
 """
 =============================================================================
 DemBase v3 — core/potes.py
-Regras de negócio dos 6 POTES financeiros e Destinação do Caixa Livre (lógica pura).
+Motor Dinâmico dos 6 POTES financeiros, Destinação do Caixa Livre,
+GPS de Aportes (Anti-Negativo) e Radar de Renda Extra (lógica pura).
 
-  * Nova Arquitetura Unificada:
-    1. Custos Fixos (pos 1): Automático / Ajustado à Despesa (ou piso configurável R$ 1.150,00).
-    2. Custos Semi Fixos (pos 2), Metas (pos 3), Conhecimento (pos 5): Orçamentos Retidos / Intocáveis.
-       O saldo disponível fica retido no pote e NÃO infla o Caixa Livre.
-    3. Liberdade Financeira (pos 6) e Prazeres (pos 4): Conectados diretamente ao Slider do Caixa Livre.
-       Soma dos 6 potes crava SEMPRE 100,00% da Receita do período.
-    4. Blindagem contra Sobra Falsa (Teto Seguro / Pior Dia).
+  * Novo Motor Dinâmico dos 6 Potes (Modos Inteligentes por Pote):
+    1. Contas Fixas (pos 1): Auto-Ajustável (Zero Retenção) — acompanha o total
+       real do mês (Pago + Pendente/Fatura). Manual opcional no modal.
+    2. Dia a Dia (pos 2): Base Mês Anterior (Com Colchão) — inicia com o gasto
+       real do mês anterior (fallback média 3m ou editável) e retém sobra.
+    3. Metas (pos 3) e Evolução (pos 5): Auto-Ajustáveis (Zero Retenção).
+    4. Prazeres (pos 4) & Liberdade (pos 6): Divisão Dinâmica da Sobra do Mês
+       pelo slider '% Guardar'.
+       REGRA DE ISOLAMENTO ABSOLUTO: se Prazeres estourar o teto do mês,
+       NENHUM outro pote (especialmente Liberdade) é descontado ou recalculado.
+    5. Blindagem contra Sobra Falsa (Teto Seguro / Pior Dia).
 =============================================================================
 """
 from __future__ import annotations
 
+import calendar
 from dataclasses import dataclass
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from typing import Iterable, Any
 
@@ -294,28 +301,60 @@ def calcular_previsto_por_renda(renda, potes: list[Pote]) -> dict[str, Decimal]:
 
 
 # =============================================================================
-# ARQUITETURA UNIFICADA (6 POTES + CAIXA LIVRE)
+# NOVO MOTOR DINÂMICO DOS 6 POTES + CAIXA LIVRE
 # =============================================================================
+MODOS_AUTO_POSICOES = (1, 3, 5)
+DIAS_APORTE_PREFERIDOS_PADRAO = [5, 20, 30]
+
+
 def _extrair_dados_pote(p: Any, pos_default: int) -> dict:
     if isinstance(p, dict):
+        pct_cfg = p.get("percentual_configurado")
+        if pct_cfg is None:
+            pct_cfg = p.get("percentual")
         return {
             "id": str(p.get("id") or f"pote-{pos_default}"),
             "posicao": int(p.get("posicao") or pos_default),
             "nome": str(p.get("nome") or f"Pote {pos_default}"),
             "cor": str(p.get("cor") or "#94A3B8"),
             "percentual": float(p.get("percentual") or 0.0),
+            "percentual_configurado": float(pct_cfg or 0.0),
             "gasto": float(p.get("gasto") or 0.0),
+            "gasto_mes_anterior": float(p.get("gasto_mes_anterior") or 0.0),
+            "media_3m": float(p.get("media_3m") or 0.0),
             "qtd_transacoes": int(p.get("qtd_transacoes") or 0),
+            "modo_pote": str(p.get("modo_pote") or ""),
         }
+    pct_val = float(getattr(p, "percentual", 0.0))
     return {
         "id": str(getattr(p, "id", None) or f"pote-{pos_default}"),
         "posicao": int(getattr(p, "posicao", pos_default)),
         "nome": str(getattr(p, "nome", f"Pote {pos_default}")),
         "cor": str(getattr(p, "cor", "#94A3B8")),
-        "percentual": float(getattr(p, "percentual", 0.0)),
+        "percentual": pct_val,
+        "percentual_configurado": pct_val,
         "gasto": float(getattr(p, "gasto", 0.0)),
+        "gasto_mes_anterior": float(getattr(p, "gasto_mes_anterior", 0.0)),
+        "media_3m": float(getattr(p, "media_3m", 0.0)),
         "qtd_transacoes": int(getattr(p, "qtd_transacoes", 0)),
+        "modo_pote": str(getattr(p, "modo_pote", "")),
     }
+
+
+def _resolver_override_manual(modos_potes: dict | None, pos: int) -> float | None:
+    if not isinstance(modos_potes, dict):
+        return None
+    item = modos_potes.get(str(pos))
+    if item is None:
+        item = modos_potes.get(pos)
+    if isinstance(item, dict) and str(item.get("modo") or "").lower() == "manual":
+        val = item.get("valor")
+        if val is not None:
+            try:
+                return round(max(0.0, float(val)), 2)
+            except (TypeError, ValueError):
+                return None
+    return None
 
 
 def calcular_arquitetura_unificada_potes(
@@ -326,23 +365,31 @@ def calcular_arquitetura_unificada_potes(
     protecao_fluxo: dict | None = None,
     travar_pelo_teto_seguro: bool = True,
     potes_liberados: Iterable[int] | None = None,
+    gastos_mes_anterior: dict[int | str, float] | None = None,
+    media_3m_dia_a_dia: float = 0.0,
+    dia_a_dia_teto_manual: float | None = None,
+    modos_potes: dict | None = None,
+    eh_mes_fechado: bool = False,
 ) -> dict:
     """
-    Unificação Matemática Rigorosa entre os 6 Potes e a Destinação do Caixa Livre:
-    1. Custos Fixos (pos 1):
-       Limite = max(gasto real, piso de R$ 1.150,00). Percentual calculado dinamicamente sobre a receita.
-    2. Custos Semi Fixos (pos 2), Metas (pos 3), Conhecimento (pos 5):
-       Orçamentos retidos / intocáveis. Os saldos disponíveis pertencem aos potes e são retidos,
-       sem inflar o Caixa Livre. Se houver estouro (gasto > limite), o excesso abate do Caixa Livre.
-    3. Liberdade Financeira (pos 6) e Prazeres (pos 4):
-       A fatia restante da receita é o orçamento do Caixa Livre. O slider divide essa fatia
-       entre Liberdade Financeira (Guardar/Investir) e Prazeres (Livre sem Culpa).
-       A soma dos 6 potes crava SEMPRE 100,00%!
-    4. Desconta os gastos de Prazeres e aportes de Liberdade Financeira, respeitando
-       a trava de Teto Seguro do Pior Dia.
-    5. `potes_liberados` (posições 2, 3 e/ou 5): a sobra +Disponível desses potes manuais foi
-       liberada pelo usuário. O teto do pote é ajustado ao Gasto Real do mês e a folga ociosa
-       migra para o Caixa Livre (dividida entre Liberdade e Prazeres conforme o Slider).
+    Novo Motor Dinâmico dos 6 Potes e Destinação do Caixa Livre:
+    1. Contas Fixas (pos 1), Metas (pos 3), Evolução (pos 5):
+       Modo Auto-Ajustável (Zero Retenção) por padrão — limite acompanha o gasto real
+       do mês (Pago + Pendente/Fatura). Opcionalmente destravável para valor manual.
+    2. Dia a Dia (pos 2):
+       Modo Base Mês Anterior (Com Colchão) — inicia pelo gasto real do mês anterior
+       (fallback: média 3m ou percentual salvo), retém saldo disponível e aceita
+       override manual rápido no mês.
+    3. Prazeres (pos 4) & Liberdade (pos 6):
+       Sobra = max(0, Receitas - (Compromissos P1 + P2 + P3 + P5)).
+       Liberdade recebe X% da Sobra (slider '% Guardar') e Prazeres recebe (100 - X)%.
+    4. REGRA DE ISOLAMENTO ABSOLUTO (INVIOLÁVEL):
+       Se Prazeres estourar o limite do mês, NENHUM outro pote (especialmente Liberdade)
+       tem seu limite alterado ou descontado. Apenas sinaliza excedente em Prazeres.
+    5. Blindagem pelo Pior Dia (Teto Seguro):
+       Limita apenas o disponível para gastar hoje em Prazeres quando ativa; preserva
+       integralmente a meta de Liberdade.
+    6. Meses passados fechados (`eh_mes_fechado=True`): preservam o histórico salvo.
     """
     rec = round(max(0.0, float(receitas or 0.0)), 2)
     piso_fix = round(max(0.0, float(piso_custos_fixos if piso_custos_fixos is not None else 1150.0)), 2)
@@ -366,112 +413,164 @@ def calcular_arquitetura_unificada_potes(
                 "nome": d_pad["nome"],
                 "cor": d_pad["cor"],
                 "percentual": float(d_pad["percentual"]),
+                "percentual_configurado": float(d_pad["percentual"]),
                 "gasto": 0.0,
+                "gasto_mes_anterior": 0.0,
+                "media_3m": 0.0,
                 "qtd_transacoes": 0,
+                "modo_pote": "",
             }
 
-    p1 = mapa_potes[1]
-    p2 = mapa_potes[2]
-    p3 = mapa_potes[3]
-    p4 = mapa_potes[4]
-    p5 = mapa_potes[5]
-    p6 = mapa_potes[6]
+    # Resolve gastos do mês anterior por posição (parâmetro explícito tem prioridade sobre campo do pote)
+    gastos_ant: dict[int, float] = {}
+    for pos in range(1, 7):
+        val_ant = None
+        if isinstance(gastos_mes_anterior, dict):
+            val_ant = gastos_mes_anterior.get(pos)
+            if val_ant is None:
+                val_ant = gastos_mes_anterior.get(str(pos))
+        if val_ant is None:
+            val_ant = mapa_potes[pos].get("gasto_mes_anterior", 0.0)
+        gastos_ant[pos] = round(max(0.0, float(val_ant or 0.0)), 2)
 
-    gasto_total = round(sum(mapa_potes[pos]["gasto"] for pos in range(1, 7)), 2)
+    p1, p2, p3, p4, p5, p6 = (mapa_potes[k] for k in range(1, 7))
+    g1, g2, g3, g4, g5, g6 = (round(float(mapa_potes[k]["gasto"] or 0.0), 2) for k in range(1, 7))
+    gasto_total = round(g1 + g2 + g3 + g4 + g5 + g6, 2)
 
-    # 1. Custos Fixos (pos 1): Respeita 100% a porcentagem salva pelo usuário (sem auto-ajuste silencioso)
-    g1 = p1["gasto"]
-    pct1 = round(max(0.0, min(100.0, p1["percentual"])), 2)
-    lim1 = round(rec * (pct1 / 100.0), 2)
-
-    # 2. Custos Semi Fixos (pos 2), Metas (pos 3), Conhecimento (pos 5): Orçamentos Retidos / Intocáveis
-    pct2 = round(max(0.0, min(100.0, p2["percentual"])), 2)
-    pct3 = round(max(0.0, min(100.0, p3["percentual"])), 2)
-    pct5 = round(max(0.0, min(100.0, p5["percentual"])), 2)
-
-    lim2 = round(rec * (pct2 / 100.0), 2)
-    lim3 = round(rec * (pct3 / 100.0), 2)
-    lim5 = round(rec * (pct5 / 100.0), 2)
-
-    g2 = p2["gasto"]
-    g3 = p3["gasto"]
-    g5 = p5["gasto"]
-
-    # 2.1 Liberação explícita de sobra pelo usuário (posições 1, 2, 3 e/ou 5):
-    # teto do pote = gasto real; a folga ociosa vai como bônus transparente para o Caixa Livre
+    media3m_p2 = round(max(0.0, float(media_3m_dia_a_dia or p2.get("media_3m") or 0.0)), 2)
     liberados = {int(x) for x in (potes_liberados or [])} & {1, 2, 3, 5}
     liberado_valor = {1: 0.0, 2: 0.0, 3: 0.0, 5: 0.0}
-    if rec > 0:
-        if 1 in liberados and lim1 - g1 > 0.005:
-            liberado_valor[1] = round(lim1 - g1, 2)
-            lim1 = round(g1, 2)
-            pct1 = round((lim1 / rec) * 100.0, 2)
-        if 2 in liberados and lim2 - g2 > 0.005:
-            liberado_valor[2] = round(lim2 - g2, 2)
-            lim2 = round(g2, 2)
-            pct2 = round((lim2 / rec) * 100.0, 2)
-        if 3 in liberados and lim3 - g3 > 0.005:
-            liberado_valor[3] = round(lim3 - g3, 2)
-            lim3 = round(g3, 2)
-            pct3 = round((lim3 / rec) * 100.0, 2)
-        if 5 in liberados and lim5 - g5 > 0.005:
-            liberado_valor[5] = round(lim5 - g5, 2)
-            lim5 = round(g5, 2)
-            pct5 = round((lim5 / rec) * 100.0, 2)
-    bonus_total_liberado = round(sum(liberado_valor.values()), 2)
-    tem_liberacao = bonus_total_liberado > 0.005
+    bonus4 = 0.0
+    bonus6 = 0.0
 
+    if eh_mes_fechado:
+        # Preservação de meses passados fechados (histórico salvo intacto)
+        pct1 = round(max(0.0, min(100.0, p1["percentual_configurado"])), 2)
+        pct2 = round(max(0.0, min(100.0, p2["percentual_configurado"])), 2)
+        pct3 = round(max(0.0, min(100.0, p3["percentual_configurado"])), 2)
+        pct4 = round(max(0.0, min(100.0, p4["percentual_configurado"])), 2)
+        pct5 = round(max(0.0, min(100.0, p5["percentual_configurado"])), 2)
+        pct6 = round(max(0.0, min(100.0, p6["percentual_configurado"])), 2)
+
+        lim1 = round(rec * (pct1 / 100.0), 2) if rec > 0 else 0.0
+        lim2 = round(rec * (pct2 / 100.0), 2) if rec > 0 else 0.0
+        lim3 = round(rec * (pct3 / 100.0), 2) if rec > 0 else 0.0
+        lim4 = round(rec * (pct4 / 100.0), 2) if rec > 0 else 0.0
+        lim5 = round(rec * (pct5 / 100.0), 2) if rec > 0 else 0.0
+        lim6 = round(rec * (pct6 / 100.0), 2) if rec > 0 else 0.0
+
+        modo1 = modo2 = modo3 = modo4 = modo5 = modo6 = "historico"
+        sobra_mes = round(lim4 + lim6, 2)
+        teto_caixa_livre = sobra_mes
+        pct_caixa_livre = round(pct4 + pct6, 2)
+    else:
+        # ── 1. Potes Auto-Ajustáveis (Zero Retenção): Contas Fixas (1), Metas (3), Evolução (5)
+        manual_1 = _resolver_override_manual(modos_potes, 1)
+        if manual_1 is not None:
+            modo1, lim1 = "manual", manual_1
+        else:
+            modo1, lim1 = "auto", g1
+
+        manual_3 = _resolver_override_manual(modos_potes, 3)
+        if manual_3 is not None:
+            modo3, lim3 = "manual", manual_3
+        else:
+            modo3, lim3 = "auto", g3
+
+        manual_5 = _resolver_override_manual(modos_potes, 5)
+        if manual_5 is not None:
+            modo5, lim5 = "manual", manual_5
+        else:
+            modo5, lim5 = "auto", g5
+
+        # ── 2. Dia a Dia (pos 2) — Base Mês Anterior (Com Colchão) ou Manual Rápido
+        manual_2 = (
+            round(max(0.0, float(dia_a_dia_teto_manual)), 2)
+            if dia_a_dia_teto_manual is not None
+            else _resolver_override_manual(modos_potes, 2)
+        )
+        if manual_2 is not None:
+            modo2, lim2 = "manual", manual_2
+        elif gastos_ant[2] > 0:
+            modo2, lim2 = "base_anterior", gastos_ant[2]
+        elif media3m_p2 > 0:
+            modo2, lim2 = "media_3m", media3m_p2
+        elif rec > 0:
+            modo2, lim2 = "percentual", round(rec * (max(0.0, min(100.0, p2["percentual_configurado"])) / 100.0), 2)
+        else:
+            modo2, lim2 = "base_anterior", 0.0
+
+        # Suporte opcional caso o usuário libere explicitamente sobra de um pote retido/manual (ex.: Dia a Dia)
+        limites_map = {1: lim1, 2: lim2, 3: lim3, 5: lim5}
+        gastos_map = {1: g1, 2: g2, 3: g3, 5: g5}
+        for pos_k in (1, 2, 3, 5):
+            if pos_k in liberados and limites_map[pos_k] - gastos_map[pos_k] > 0.005:
+                liberado_valor[pos_k] = round(limites_map[pos_k] - gastos_map[pos_k], 2)
+                limites_map[pos_k] = gastos_map[pos_k]
+        lim1, lim2, lim3, lim5 = limites_map[1], limites_map[2], limites_map[3], limites_map[5]
+
+        # ── 3. Sobra do Mês (Caixa Livre Total)
+        # Sobra = Receitas - (Contas Fixas + Teto Dia a Dia + Metas + Evolução), mínimo R$ 0,00.
+        # Nota: Prazeres (g4) NUNCA entra aqui (Regra de Isolamento Absoluto)!
+        comprometido = round(
+            max(lim1, g1) + max(lim2, g2) + max(lim3, g3) + max(lim5, g5),
+            2,
+        )
+        sobra_mes = max(0.0, round(rec - comprometido, 2))
+        teto_caixa_livre = sobra_mes
+
+        # ── 4. Divisão Dinâmica da Sobra: Liberdade (X%) & Prazeres (100 - X)%
+        modo4 = "sobra"
+        modo6 = "sobra"
+        lim6 = round(sobra_mes * (s_inv / 100.0), 2)
+        lim4 = max(0.0, round(sobra_mes - lim6, 2))
+
+        bonus_total_lib = round(sum(liberado_valor.values()), 2)
+        if bonus_total_lib > 0.005:
+            bonus6 = round(bonus_total_lib * (s_inv / 100.0), 2)
+            bonus4 = round(bonus_total_lib - bonus6, 2)
+
+        # Porcentagens como consequência dos valores reais sobre a receita do mês
+        if rec > 0:
+            pcts_raw = [
+                round((lim1 / rec) * 100.0, 2),
+                round((lim2 / rec) * 100.0, 2),
+                round((lim3 / rec) * 100.0, 2),
+                round((lim4 / rec) * 100.0, 2),
+                round((lim5 / rec) * 100.0, 2),
+                round((lim6 / rec) * 100.0, 2),
+            ]
+            soma_lims = round(lim1 + lim2 + lim3 + lim4 + lim5 + lim6, 2)
+            if abs(soma_lims - rec) <= 0.02:
+                diff_pct = round(100.0 - sum(pcts_raw), 2)
+                if abs(diff_pct) <= 0.06 and diff_pct != 0:
+                    idx_maior = max(range(6), key=lambda i: pcts_raw[i])
+                    pcts_raw[idx_maior] = round(pcts_raw[idx_maior] + diff_pct, 2)
+            pct1, pct2, pct3, pct4, pct5, pct6 = pcts_raw
+            pct_caixa_livre = round((sobra_mes / rec) * 100.0, 2)
+        else:
+            pct1 = pct2 = pct3 = pct4 = pct5 = pct6 = 0.0
+            pct_caixa_livre = 0.0
+
+    # Retenções reais (Potes Auto têm retido = 0.00 garantido!)
     retido1 = max(0.0, round(lim1 - g1, 2))
     retido2 = max(0.0, round(lim2 - g2, 2))
     retido3 = max(0.0, round(lim3 - g3, 2))
     retido5 = max(0.0, round(lim5 - g5, 2))
     retido_total = round(retido1 + retido2 + retido3 + retido5, 2)
 
-    excesso_outros = round(
-        max(0.0, g2 - lim2) + max(0.0, g3 - lim3) + max(0.0, g5 - lim5) + max(0.0, g1 - lim1), 2
-    )
+    # ── 5. REGRA DE ISOLAMENTO ABSOLUTO EM PRAZERES (INVIOLÁVEL) ─────────────
+    # Se g4 > lim4, apenas Prazeres sinaliza excedente. Liberdade e todos os demais potes
+    # permanecem 100% intactos!
+    restante4 = round(lim4 - g4, 2)
+    excedido4 = max(0.0, round(g4 - lim4, 2))
+    disp4_proj = max(0.0, restante4)
 
-    # 3. Orçamento Restante do Caixa Livre (Liberdade Financeira + Prazeres)
-    soma_retidos_pct = round(pct1 + pct2 + pct3 + pct5, 2)
-    pct_caixa_livre = max(0.0, round(100.0 - soma_retidos_pct, 2))
-    teto_caixa_livre = max(0.0, round(rec - lim1 - lim2 - lim3 - lim5, 2)) if tem_liberacao else round(rec * (pct_caixa_livre / 100.0), 2)
-
-    # 4. Divisão entre Prazeres (pos 4) e Liberdade Financeira (pos 6)
-    # Mantém fidelidade 100% às metas salvas; se houver sobra liberada, aplica como bônus transparente
-    pct4_meta = round(max(0.0, min(100.0, p4["percentual"])), 2)
-    pct6_meta = round(max(0.0, min(100.0, p6["percentual"])), 2)
-    soma_cl_meta = pct4_meta + pct6_meta
-    pct_inv_meta = round((pct6_meta / soma_cl_meta) * 100.0, 1) if soma_cl_meta > 0 else None
-
-    bonus4 = 0.0
-    bonus6 = 0.0
-    if tem_liberacao:
-        pct4 = pct4_meta
-        pct6 = pct6_meta
-        bonus4 = round(bonus_total_liberado * (s_livre / 100.0), 2)
-        bonus6 = round(bonus_total_liberado - bonus4, 2)
-        lim4 = round(rec * (pct4 / 100.0) + bonus4, 2)
-        lim6 = round(rec * (pct6 / 100.0) + bonus6, 2)
-    elif pct_inv_meta is not None and abs(s_inv - pct_inv_meta) <= 0.15 and pct4_meta <= pct_caixa_livre + 0.05:
-        # Espelho 100% idêntico à meta salva pelo usuário
-        pct4 = pct4_meta
-        lim4 = round(rec * (pct4 / 100.0), 2)
-        pct6 = round(max(0.0, 100.0 - (pct1 + pct2 + pct3 + pct4 + pct5)), 2)
-        lim6 = round(rec * (pct6 / 100.0), 2)
-    else:
-        pct4 = round(pct_caixa_livre * (s_livre / 100.0), 2)
-        lim4 = round(teto_caixa_livre * (s_livre / 100.0), 2)
-        pct6 = round(max(0.0, 100.0 - (pct1 + pct2 + pct3 + pct4 + pct5)), 2)
-        lim6 = max(0.0, round(teto_caixa_livre - lim4, 2))
-
-    g4 = p4["gasto"]
-    g6 = p6["gasto"]
-
-    disp4_proj = max(0.0, round(lim4 - g4 - excesso_outros, 2))
-    disp6_proj = max(0.0, round(lim6 - g6, 2))
+    restante6 = round(lim6 - g6, 2)
+    disp6_proj = max(0.0, restante6)
     sobra_livre_real = round(disp4_proj + disp6_proj, 2)
 
-    # 5. Blindagem contra Sobra Falsa (Teto Seguro / Pior Dia) - FONTE ÚNICA
+    # ── 6. Blindagem pelo Pior Dia (Teto Seguro) ─────────────────────────────
     pf = protecao_fluxo if isinstance(protecao_fluxo, dict) else {}
     tem_pf = bool(pf and ("teto_seguro_gasto" in pf or "menor_saldo_futuro" in pf))
     menor_saldo = round(float(pf.get("menor_saldo_futuro", sobra_livre_real) or 0.0), 2) if tem_pf else sobra_livre_real
@@ -485,21 +584,24 @@ def calcular_arquitetura_unificada_potes(
         pct_investimento=s_inv,
         travar_pelo_pior_dia=travar_pelo_teto_seguro,
     )
-    teto_seguro = res_teto["teto_seguro_gasto"]
-    sobra_falsa = res_teto["sobra_falsa_travada"]
-    tem_armadilha = res_teto["tem_armadilha_fluxo"]
     fica_negativo = res_teto["fica_negativo_no_meio"]
     dt_gargalo = data_gargalo
 
-    # Aplicação do Teto Seguro aos dois potes do Caixa Livre:
-    # A parcela de investimento (Liberdade Financeira) é SAGRADA (Princípio 1)
-    # Apenas os gastos (Prazeres) são limitados pelo teto_seguro
-    val_inv_seguro = disp6_proj
-    val_livre_seguro = min(disp4_proj, teto_seguro)
-    disp4_efetivo = val_livre_seguro
-    disp6_efetivo = val_inv_seguro
+    # Liberdade é SAGRADA (nunca reduzida pelo Pior Dia nem por estouro de Prazeres)
+    disp6_efetivo = disp6_proj
+    if not travar_pelo_teto_seguro:
+        disp4_efetivo = disp4_proj
+    elif tem_pf:
+        disp4_efetivo = round(max(0.0, min(disp4_proj, menor_saldo)), 2)
+    else:
+        disp4_efetivo = disp4_proj
 
-    # 6. Montagem dos 6 Potes Consolidados
+    teto_seguro = disp4_efetivo
+    valor_aguardando_blindagem = round(max(0.0, disp4_proj - disp4_efetivo), 2)
+    sobra_falsa = valor_aguardando_blindagem
+    tem_armadilha = bool(valor_aguardando_blindagem > 0.005 or fica_negativo)
+
+    # ── 7. Montagem dos 6 Potes Consolidados ─────────────────────────────────
     potes_resultado = [
         {
             "id": p1["id"],
@@ -507,13 +609,16 @@ def calcular_arquitetura_unificada_potes(
             "nome": p1["nome"],
             "cor": p1["cor"],
             "percentual": pct1,
+            "percentual_configurado": p1["percentual_configurado"],
             "previsto": lim1,
             "gasto": g1,
+            "gasto_mes_anterior": gastos_ant[1],
             "qtd_transacoes": p1["qtd_transacoes"],
             "restante": round(lim1 - g1, 2),
-            "tipo_comportamento": "retido_intocavel",
+            "modo_pote": modo1,
+            "tipo_comportamento": "auto_ajustavel" if modo1 == "auto" else "retido_intocavel",
             "disponivel_retido": retido1,
-            "liberavel": bool(retido1 > 0.005),
+            "liberavel": bool(modo1 == "manual" and retido1 > 0.005),
             "liberado": bool(liberado_valor[1] > 0 or 1 in liberados),
             "liberado_valor": liberado_valor[1],
             "piso_configurado": piso_fix,
@@ -524,15 +629,20 @@ def calcular_arquitetura_unificada_potes(
             "nome": p2["nome"],
             "cor": p2["cor"],
             "percentual": pct2,
+            "percentual_configurado": p2["percentual_configurado"],
             "previsto": lim2,
             "gasto": g2,
+            "gasto_mes_anterior": gastos_ant[2],
+            "media_3m": media3m_p2,
             "qtd_transacoes": p2["qtd_transacoes"],
             "restante": round(lim2 - g2, 2),
-            "tipo_comportamento": "retido_intocavel",
+            "modo_pote": modo2,
+            "tipo_comportamento": "base_mes_anterior",
             "disponivel_retido": retido2,
             "liberavel": bool(retido2 > 0.005),
             "liberado": bool(liberado_valor[2] > 0 or 2 in liberados),
             "liberado_valor": liberado_valor[2],
+            "editavel_rapido": True,
         },
         {
             "id": p3["id"],
@@ -540,13 +650,16 @@ def calcular_arquitetura_unificada_potes(
             "nome": p3["nome"],
             "cor": p3["cor"],
             "percentual": pct3,
+            "percentual_configurado": p3["percentual_configurado"],
             "previsto": lim3,
             "gasto": g3,
+            "gasto_mes_anterior": gastos_ant[3],
             "qtd_transacoes": p3["qtd_transacoes"],
             "restante": round(lim3 - g3, 2),
-            "tipo_comportamento": "retido_intocavel",
+            "modo_pote": modo3,
+            "tipo_comportamento": "auto_ajustavel" if modo3 == "auto" else "retido_intocavel",
             "disponivel_retido": retido3,
-            "liberavel": bool(retido3 > 0.005),
+            "liberavel": bool(modo3 == "manual" and retido3 > 0.005),
             "liberado": bool(liberado_valor[3] > 0 or 3 in liberados),
             "liberado_valor": liberado_valor[3],
         },
@@ -556,10 +669,15 @@ def calcular_arquitetura_unificada_potes(
             "nome": p4["nome"],
             "cor": p4["cor"],
             "percentual": pct4,
+            "percentual_configurado": p4["percentual_configurado"],
             "previsto": lim4,
             "gasto": g4,
+            "gasto_mes_anterior": gastos_ant[4],
             "qtd_transacoes": p4["qtd_transacoes"],
-            "restante": round(lim4 - g4, 2),
+            "restante": restante4,
+            "excedido_valor": excedido4,
+            "excedido": bool(excedido4 > 0.005),
+            "modo_pote": modo4,
             "tipo_comportamento": "caixa_livre_prazeres",
             "disponivel_efetivo": disp4_efetivo,
             "bonus_liberado": bonus4,
@@ -570,13 +688,16 @@ def calcular_arquitetura_unificada_potes(
             "nome": p5["nome"],
             "cor": p5["cor"],
             "percentual": pct5,
+            "percentual_configurado": p5["percentual_configurado"],
             "previsto": lim5,
             "gasto": g5,
+            "gasto_mes_anterior": gastos_ant[5],
             "qtd_transacoes": p5["qtd_transacoes"],
             "restante": round(lim5 - g5, 2),
-            "tipo_comportamento": "retido_intocavel",
+            "modo_pote": modo5,
+            "tipo_comportamento": "auto_ajustavel" if modo5 == "auto" else "retido_intocavel",
             "disponivel_retido": retido5,
-            "liberavel": bool(retido5 > 0.005),
+            "liberavel": bool(modo5 == "manual" and retido5 > 0.005),
             "liberado": bool(liberado_valor[5] > 0 or 5 in liberados),
             "liberado_valor": liberado_valor[5],
         },
@@ -586,10 +707,13 @@ def calcular_arquitetura_unificada_potes(
             "nome": p6["nome"],
             "cor": p6["cor"],
             "percentual": pct6,
+            "percentual_configurado": p6["percentual_configurado"],
             "previsto": lim6,
             "gasto": g6,
+            "gasto_mes_anterior": gastos_ant[6],
             "qtd_transacoes": p6["qtd_transacoes"],
-            "restante": round(lim6 - g6, 2),
+            "restante": restante6,
+            "modo_pote": modo6,
             "tipo_comportamento": "caixa_livre_investimento",
             "disponivel_efetivo": disp6_efetivo,
             "bonus_liberado": bonus6,
@@ -606,8 +730,11 @@ def calcular_arquitetura_unificada_potes(
         "soma_percentuais": soma_pct,
         "piso_custos_fixos": piso_fix,
         "retido_outros_potes": retido_total,
+        "eh_mes_fechado": bool(eh_mes_fechado),
+        "gastos_mes_anterior": gastos_ant,
         "caixa_livre": {
             "teto_orcamento": teto_caixa_livre,
+            "sobra_mes": sobra_mes,
             "pct_orcamento": pct_caixa_livre,
             "pct_slider_investimento": s_inv,
             "pct_slider_livre": s_livre,
@@ -616,6 +743,8 @@ def calcular_arquitetura_unificada_potes(
             "prazeres_nome": p4["nome"],
             "prazeres_teto": lim4,
             "prazeres_gasto": g4,
+            "prazeres_excedido": excedido4,
+            "prazeres_gasto_mes_anterior": gastos_ant[4],
             "prazeres_restante_projetado": disp4_proj,
             "prazeres_disponivel_hoje": disp4_efetivo,
             "liberdade_nome": p6["nome"],
@@ -623,11 +752,14 @@ def calcular_arquitetura_unificada_potes(
             "liberdade_gasto": g6,
             "liberdade_restante_projetado": disp6_proj,
             "liberdade_disponivel_hoje": disp6_efetivo,
+            "dia_a_dia_base_anterior": gastos_ant[2],
+            "valor_aguardando_blindagem": valor_aguardando_blindagem,
         },
         "blindagem": {
             "menor_saldo_futuro": menor_saldo,
             "teto_seguro_gasto": teto_seguro,
             "sobra_falsa_travada": sobra_falsa,
+            "valor_aguardando_blindagem": valor_aguardando_blindagem,
             "tem_armadilha_fluxo": tem_armadilha,
             "fica_negativo_no_meio": fica_negativo,
             "data_gargalo": dt_gargalo,
@@ -636,6 +768,307 @@ def calcular_arquitetura_unificada_potes(
             "travar_pelo_teto_seguro": bool(travar_pelo_teto_seguro),
         },
     }
+
+
+# =============================================================================
+# GPS DE APORTES (CRONOGRAMA INTELIGENTE ANTI-NEGATIVO)
+# =============================================================================
+def _fmt_data_curta(iso: str) -> str:
+    try:
+        p = str(iso)[:10].split("-")
+        return f"{p[2]}/{p[1]}"
+    except Exception:
+        return str(iso)[:10]
+
+
+def calcular_cronograma_aportes(
+    falta_guardar: float,
+    receitas_periodo: list[dict] | None = None,
+    dias_fluxo: list[dict] | None = None,
+    acumulados_por_dia: dict[str, dict] | None = None,
+    mes: int | None = None,
+    ano: int | None = None,
+    dias_preferidos: list[int] | None = None,
+    data_referencia: str | None = None,
+) -> dict:
+    """
+    Cruza quanto falta guardar em Liberdade no mês com as datas de receita previstas
+    (ou dias preferidos configurados) e distribui os aportes com validação ANTI-NEGATIVO
+    sobre o fluxo de caixa diário:
+      Para cada data candidata t_i, a soma acumulada de aportes até t_i nunca excede
+      min_{d >= t_i} saldo_acum[d], deslocando automaticamente o peso para datas mais
+      folgadas sem jamais deixar a conta negativa antes da próxima entrada.
+    """
+    alvo = round(max(0.0, float(falta_guardar or 0.0)), 2)
+    if alvo <= 0.005:
+        return {
+            "falta_guardar": 0.0,
+            "total_alocado": 0.0,
+            "valor_sem_folga_fluxo": 0.0,
+            "meta_batida": True,
+            "deslocado_por_fluxo": False,
+            "origem": "concluido",
+            "parcelas": [],
+        }
+
+    # Determina janela do mês e data de referência
+    hoje_dt = date.today()
+    m_use = int(mes or hoje_dt.month)
+    a_use = int(ano or hoje_dt.year)
+    ult_dia = calendar.monthrange(a_use, m_use)[1]
+    d_ini = date(a_use, m_use, 1)
+    d_fim = date(a_use, m_use, ult_dia)
+
+    if data_referencia:
+        try:
+            dt_ref = date.fromisoformat(str(data_referencia)[:10])
+        except Exception:
+            dt_ref = hoje_dt if (d_ini <= hoje_dt <= d_fim) else d_ini
+    else:
+        dt_ref = hoje_dt if (d_ini <= hoje_dt <= d_fim) else d_ini
+
+    # 1. Coleta datas candidatas com receita prevista no mês
+    entradas_por_data: dict[str, dict] = {}
+
+    for rec_item in (receitas_periodo or []):
+        if not isinstance(rec_item, dict):
+            continue
+        val_r = float(rec_item.get("valor") or 0.0)
+        if val_r <= 0.005:
+            continue
+        dt_s = str(rec_item.get("data_vencimento") or rec_item.get("data") or "")[:10]
+        if len(dt_s) != 10:
+            continue
+        try:
+            dt_obj = date.fromisoformat(dt_s)
+        except Exception:
+            continue
+        if not (d_ini <= dt_obj <= d_fim):
+            continue
+        if dt_s not in entradas_por_data:
+            entradas_por_data[dt_s] = {"valor": 0.0, "descricoes": []}
+        entradas_por_data[dt_s]["valor"] = round(entradas_por_data[dt_s]["valor"] + val_r, 2)
+        desc = str(rec_item.get("descricao") or "").strip()
+        if desc and desc not in entradas_por_data[dt_s]["descricoes"]:
+            entradas_por_data[dt_s]["descricoes"].append(desc)
+
+    # Fallback para dias_fluxo (caso receitas_periodo não tenha sido passado)
+    if not entradas_por_data and dias_fluxo:
+        for d_it in dias_fluxo:
+            if not isinstance(d_it, dict):
+                continue
+            val_r = float(d_it.get("total_receitas") or 0.0)
+            if val_r <= 0.005:
+                continue
+            dt_s = str(d_it.get("data") or "")[:10]
+            if len(dt_s) != 10:
+                continue
+            try:
+                dt_obj = date.fromisoformat(dt_s)
+            except Exception:
+                continue
+            if not (d_ini <= dt_obj <= d_fim):
+                continue
+            entradas_por_data[dt_s] = {"valor": round(val_r, 2), "descricoes": ["Entrada prevista"]}
+
+    origem = "receitas"
+    datas_candidatas: list[str] = []
+
+    if entradas_por_data:
+        todas_ord = sorted(entradas_por_data.keys())
+        futuras = [d for d in todas_ord if d >= dt_ref.isoformat()]
+        datas_candidatas = futuras if futuras else [todas_ord[-1]]
+    else:
+        origem = "dias_preferidos"
+        dias_pref = [
+            max(1, min(ult_dia, int(x)))
+            for x in (dias_preferidos or DIAS_APORTE_PREFERIDOS_PADRAO)
+            if str(x).strip().isdigit()
+        ]
+        dias_pref = sorted(set(dias_pref)) or [5, 20, min(30, ult_dia)]
+        todas_pref = [date(a_use, m_use, d).isoformat() for d in dias_pref]
+        futuras = [d for d in todas_pref if d >= dt_ref.isoformat()]
+        datas_candidatas = futuras if futuras else [dt_ref.isoformat()]
+
+    # 2. Constrói série diária de saldo acumulado para validação anti-negativo
+    saldo_diario: dict[str, float] = {}
+    if isinstance(acumulados_por_dia, dict) and acumulados_por_dia:
+        for k_iso, info in acumulados_por_dia.items():
+            if isinstance(info, dict) and "saldo_acum" in info:
+                saldo_diario[str(k_iso)[:10]] = round(float(info["saldo_acum"] or 0.0), 2)
+    elif dias_fluxo:
+        # Reconstrói saldo acumulado simples se só dias_fluxo foi informado
+        mapa_f = {str(d.get("data") or "")[:10]: d for d in dias_fluxo if isinstance(d, dict)}
+        acum = 0.0
+        cur = d_ini
+        while cur <= d_fim:
+            iso = cur.isoformat()
+            d_it = mapa_f.get(iso) or {}
+            acum = round(acum + float(d_it.get("total_receitas") or 0.0) - float(d_it.get("total_despesas") or 0.0), 2)
+            saldo_diario[iso] = acum
+            cur += timedelta(days=1)
+
+    tem_fluxo = bool(saldo_diario)
+    chaves_fluxo_ord = sorted(saldo_diario.keys())
+
+    # Para cada data candidata t_i, cap_cum[i] = max(0, min_{d >= t_i} saldo_diario[d])
+    cap_cum: list[float] = []
+    if tem_fluxo:
+        for dt_c in datas_candidatas:
+            saldos_apos = [saldo_diario[k] for k in chaves_fluxo_ord if k >= dt_c]
+            if saldos_apos:
+                cap_cum.append(round(max(0.0, min(saldos_apos)), 2))
+            else:
+                cap_cum.append(alvo)
+    else:
+        cap_cum = [alvo for _ in datas_candidatas]
+
+    # 3. Distribuição equilibrada com deslocamento automático anti-negativo
+    k = len(datas_candidatas)
+    alocado_acum = 0.0
+    deslocado_geral = False
+    parcelas: list[dict] = []
+
+    for i, dt_c in enumerate(datas_candidatas):
+        restante = round(alvo - alocado_acum, 2)
+        if restante <= 0.005:
+            break
+        datas_rest = k - i
+        alvo_igual = restante if datas_rest == 1 else round(restante / datas_rest, 2)
+        teto_seguro_i = round(max(0.0, cap_cum[i] - alocado_acum), 2)
+        val_i = round(min(alvo_igual, teto_seguro_i), 2) if tem_fluxo else alvo_igual
+
+        foi_deslocado = bool(tem_fluxo and val_i + 0.01 < alvo_igual)
+        if foi_deslocado:
+            deslocado_geral = True
+
+        if val_i > 0.005:
+            alocado_acum = round(alocado_acum + val_i, 2)
+            ent_info = entradas_por_data.get(dt_c) or {}
+            desc_orig = ", ".join(ent_info.get("descricoes") or []) or (
+                "Dia preferido" if origem == "dias_preferidos" else "Entrada prevista"
+            )
+            parcelas.append({
+                "data": dt_c,
+                "data_curta": _fmt_data_curta(dt_c),
+                "valor": val_i,
+                "receita_dia": round(float(ent_info.get("valor") or 0.0), 2),
+                "folga_segura": teto_seguro_i,
+                "descricao_origem": desc_orig,
+                "deslocado": foi_deslocado,
+            })
+
+    # Segunda passada: se sobrou valor e ainda existe folga segura nas datas mais tardias (ex.: última data)
+    sobra_alocar = round(alvo - alocado_acum, 2)
+    if sobra_alocar > 0.005 and tem_fluxo and cap_cum and cap_cum[-1] > alocado_acum + 0.005:
+        extra_seguro = round(min(sobra_alocar, cap_cum[-1] - alocado_acum), 2)
+        if extra_seguro > 0.005:
+            dt_ult = datas_candidatas[-1]
+            if parcelas and parcelas[-1]["data"] == dt_ult:
+                parcelas[-1]["valor"] = round(parcelas[-1]["valor"] + extra_seguro, 2)
+                parcelas[-1]["deslocado"] = True
+            else:
+                ent_info = entradas_por_data.get(dt_ult) or {}
+                desc_orig = ", ".join(ent_info.get("descricoes") or []) or "Entrada prevista"
+                parcelas.append({
+                    "data": dt_ult,
+                    "data_curta": _fmt_data_curta(dt_ult),
+                    "valor": extra_seguro,
+                    "receita_dia": round(float(ent_info.get("valor") or 0.0), 2),
+                    "folga_segura": round(max(0.0, cap_cum[-1] - alocado_acum), 2),
+                    "descricao_origem": desc_orig,
+                    "deslocado": True,
+                })
+            alocado_acum = round(alocado_acum + extra_seguro, 2)
+            deslocado_geral = True
+
+    valor_sem_folga = round(max(0.0, alvo - alocado_acum), 2)
+    return {
+        "falta_guardar": alvo,
+        "total_alocado": alocado_acum,
+        "valor_sem_folga_fluxo": valor_sem_folga,
+        "meta_batida": False,
+        "deslocado_por_fluxo": deslocado_geral,
+        "origem": origem,
+        "parcelas": parcelas,
+    }
+
+
+# =============================================================================
+# RADAR DE RENDA EXTRA (SUGESTÃO RÁPIDA DE APORTE)
+# =============================================================================
+_TERMOS_IGNORAR_EXTRA = (
+    "resgate",
+    "reajuste de fatura",
+    "transfer",
+    "salário clt",
+    "salario clt",
+    "salário previsto",
+    "salario previsto",
+    "vale transporte",
+)
+
+
+def detectar_rendas_extras(
+    receitas_periodo: list[dict] | None,
+    pct_sugestao: float = 20.0,
+    ids_dispensados: Iterable[str] | None = None,
+) -> list[dict]:
+    """
+    Identifica receitas avulsas/extras no período (fora de receitas recorrentes/salário fixo)
+    que ainda não foram dispensadas, gerando sugestões rápidas de aporte para Liberdade.
+    """
+    if not receitas_periodo:
+        return []
+
+    pct = round(max(0.0, min(100.0, float(pct_sugestao if pct_sugestao is not None else 20.0))), 1)
+    if pct <= 0:
+        pct = 20.0
+    dispensados = {str(x).strip() for x in (ids_dispensados or []) if str(x).strip()}
+
+    extras: list[dict] = []
+    for r in receitas_periodo:
+        if not isinstance(r, dict):
+            continue
+        rid = str(r.get("id") or "").strip()
+        if rid and rid in dispensados:
+            continue
+
+        val = round(float(r.get("valor") or 0.0), 2)
+        if val <= 0.005:
+            continue
+
+        # Receita recorrente/fixa não é renda extra avulsa
+        tipo_rec = str(r.get("tipo_recorrencia") or "unica").strip().lower()
+        if tipo_rec not in ("", "unica", "avulsa", "extra"):
+            continue
+        if r.get("recorrente_id"):
+            continue
+
+        desc = str(r.get("descricao") or "").strip()
+        desc_low = desc.lower()
+        subtipo_low = str(r.get("subtipo") or "").strip().lower()
+        if any(t in desc_low for t in _TERMOS_IGNORAR_EXTRA) or "resgate" in subtipo_low or "transfer" in subtipo_low:
+            continue
+
+        dt_s = str(r.get("data_vencimento") or r.get("data") or "")[:10]
+        val_sug = round(val * (pct / 100.0), 2)
+        if val_sug <= 0.005:
+            continue
+
+        extras.append({
+            "id": rid or f"{dt_s}:{val:.2f}:{desc}",
+            "data": dt_s,
+            "data_curta": _fmt_data_curta(dt_s),
+            "descricao": desc or "Receita Extra",
+            "valor": val,
+            "pct_sugestao": pct,
+            "valor_sugerido": val_sug,
+        })
+
+    # Mais recentes primeiro
+    extras.sort(key=lambda x: (x["data"], x["valor"]), reverse=True)
+    return extras
 
 
 

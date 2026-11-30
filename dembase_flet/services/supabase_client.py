@@ -1783,23 +1783,20 @@ def invalidar_cache(tipo: str | None = None) -> None:
 
 
     elif tipo == "caixinhas":
+        _CACHE_RAM["caixinhas"] = {}
+        _CACHE_RAM.pop("caixinhas_opcoes", None)
+        _CACHE_RAM.pop("resumo_caixinhas", None)
 
+    elif tipo == "faturas":
+        _CACHE_RAM.pop("faturas_opcoes", None)
 
-
-
-
-
-
-        _CACHE_RAM["caixinhas"] = {"dados": None, "expira_em": 0.0}
-
-
-
-
-
-
+    elif tipo == "subcategorias":
+        if isinstance(_CACHE_RAM.get("subcategorias"), dict):
+            _CACHE_RAM["subcategorias"].clear()
+        else:
+            _CACHE_RAM["subcategorias"] = {}
 
     elif tipo == "perfil":
-        _CACHE_RAM["caixinhas"] = {"dados": None, "expira_em": 0.0}
         _CACHE_RAM["perfil"] = {"dados": None, "expira_em": 0.0}
 
     elif tipo in ("dashboard", "potes_resumo"):
@@ -1817,23 +1814,14 @@ def invalidar_cache(tipo: str | None = None) -> None:
     elif tipo and str(tipo).startswith("cofres_investimento"):
         _CACHE_RAM.pop(str(tipo), None)
 
-    else:
-        for k_dyn in [k for k in list(_CACHE_RAM.keys()) if str(k).startswith("cofres_investimento") or k in ("membros", "caixa_livre_config")]:
+    elif tipo is None:
+        for k_dyn in [
+            k for k in list(_CACHE_RAM.keys())
+            if str(k).startswith("cofres_investimento")
+            or k in ("membros", "caixa_livre_config", "caixinhas_opcoes", "resumo_caixinhas", "faturas_opcoes", "lancamentos")
+        ]:
             _CACHE_RAM.pop(k_dyn, None)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        _CACHE_RAM["caixinhas"] = {}
 
         # Invalidação total (ex: logout)
 
@@ -2012,213 +2000,41 @@ def invalidar_cache(tipo: str | None = None) -> None:
 
 
 def aquecer_cache() -> None:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    """Pré-carrega potes, categorias, contas e cartões em background thread sem travar a interface."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    """Pré-carrega todos os cadastros base (incluindo os do modal Novo Lançamento) em paralelo sem travar a interface."""
     import threading
+    from concurrent.futures import ThreadPoolExecutor
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    def _worker():
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def _exec(fn):
         try:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            listar_potes()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            listar_categorias()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            listar_contas()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            listar_cartoes()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            ler_perfil()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+            fn()
         except Exception:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             pass
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def _worker():
+        tarefas = [
+            listar_potes,
+            listar_categorias,
+            listar_contas,
+            listar_cartoes,
+            ler_perfil,
+            listar_membros,
+            listar_subcategorias,
+            listar_caixinhas_opcoes,
+            obter_memoria_lancamentos,
+        ]
+        try:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                futs = [pool.submit(_exec, fn) for fn in tarefas]
+                for f in futs:
+                    try:
+                        f.result(timeout=10)
+                    except Exception:
+                        pass
+        except Exception:
+            for fn in tarefas:
+                _exec(fn)
 
     t = threading.Thread(target=_worker, daemon=True, name="dembase_cache_warmup")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     t.start()
 
 
@@ -5607,101 +5423,17 @@ def sessao_atual():
 
 
 def usuario_atual():
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    """Retorna o objeto User atual ou None."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    """Retorna o objeto User atual da sessão em RAM (0ms, sem HTTP) ou fallback via Auth."""
     try:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        resp = supabase.auth.get_user()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        return resp.user if resp else None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        sess = supabase.auth.get_session()
+        if sess is not None and getattr(sess, "user", None) is not None:
+            return sess.user
     except Exception:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        pass
+    try:
+        resp = supabase.auth.get_user()
+        return resp.user if resp else None
+    except Exception:
         return None
 
 
@@ -9334,343 +9066,59 @@ def deletar_categoria(categoria_id: str):
 
 
 
-def listar_subcategorias(categoria_id: str = None) -> list:
+def listar_subcategorias(categoria_id: str = None, forcar_atualizacao: bool = False) -> list:
+    """Lista subcategorias ativas com cache RAM (subchave '__todas__' ou categoria_id)."""
+    import uuid as _uuid
 
+    if not categoria_id:
+        if not forcar_atualizacao:
+            cached_todas = obter_cache("subcategorias", subchave="__todas__")
+            if cached_todas is not None:
+                return list(cached_todas)
+        resp = (
+            supabase.table("subcategorias")
+            .select("*, categorias(nome)")
+            .eq("ativo", True)
+            .order("nome")
+            .execute()
+        )
+        dados = resp.data or []
+        salvar_cache("subcategorias", dados, subchave="__todas__", ttl=TTL_CADASTROS_BASE)
+        return list(dados)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-    query = supabase.table("subcategorias").select("*, categorias(nome)").eq("ativo", True)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if categoria_id:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        cat_id_str = str(categoria_id).strip()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    cat_id_str = str(categoria_id).strip()
+    is_uuid = False
+    try:
+        _uuid.UUID(cat_id_str)
+        is_uuid = True
+    except (ValueError, TypeError, AttributeError):
         is_uuid = False
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        try:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            import uuid
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            uuid.UUID(cat_id_str)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            is_uuid = True
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        except (ValueError, TypeError, AttributeError):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            is_uuid = False
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    if not forcar_atualizacao:
+        cached_cat = obter_cache("subcategorias", subchave=cat_id_str)
+        if cached_cat is not None:
+            return list(cached_cat)
         if is_uuid:
+            cached_todas = obter_cache("subcategorias", subchave="__todas__")
+            if cached_todas is not None:
+                filtradas = [s for s in cached_todas if str(s.get("categoria_id")) == cat_id_str]
+                salvar_cache("subcategorias", filtradas, subchave=cat_id_str, ttl=TTL_CADASTROS_BASE)
+                return list(filtradas)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            query = query.eq("categoria_id", cat_id_str)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    query = supabase.table("subcategorias").select("*, categorias(nome)").eq("ativo", True)
+    if is_uuid:
+        query = query.eq("categoria_id", cat_id_str)
+    else:
+        cat_resp = supabase.table("categorias").select("id").ilike("nome", cat_id_str).eq("ativo", True).execute()
+        if cat_resp.data:
+            query = query.eq("categoria_id", cat_resp.data[0]["id"])
         else:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            cat_resp = supabase.table("categorias").select("id").ilike("nome", cat_id_str).eq("ativo", True).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            if cat_resp.data:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                query = query.eq("categoria_id", cat_resp.data[0]["id"])
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            else:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                return []
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+            return []
 
     resp = query.order("nome").execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return resp.data or []
+    dados = resp.data or []
+    salvar_cache("subcategorias", dados, subchave=cat_id_str, ttl=TTL_CADASTROS_BASE)
+    return list(dados)
 
 
 
@@ -9926,7 +9374,9 @@ def criar_subcategoria(categoria_id: str, nome: str, cor: str = "#94A3B8"):
 
 
 
-    return supabase.table("subcategorias").insert(dados).execute()
+    res = supabase.table("subcategorias").insert(dados).execute()
+    invalidar_cache("subcategorias")
+    return res
 
 
 
@@ -24686,6 +24136,50 @@ def salvar_config_caixa_livre_mes(
     return res
 
 
+def salvar_config_dinamica_potes_mes(
+    mes: int,
+    ano: int,
+    *,
+    pct_investimento: float | None = None,
+    dia_a_dia_teto_manual: float | None = None,
+    limpar_dia_a_dia_manual: bool = False,
+    modos_potes: dict | None = None,
+    pct_renda_extra: float | None = None,
+    dias_aporte_preferidos: list[int] | None = None,
+    extras_dispensados: list[str] | None = None,
+) -> dict:
+    """
+    Persiste no Supabase as configurações dinâmicas dos 6 Potes, GPS de Aportes
+    e Radar de Renda Extra para o mês/ano informado (via RPC dedicada sem sobrecarga).
+    """
+    m = max(1, min(12, int(mes)))
+    a = int(ano)
+    sub_k = f"{a}_{m}"
+    params: dict = {
+        "p_mes": m,
+        "p_ano": a,
+        "p_pct_investimento": round(max(0.0, min(100.0, float(pct_investimento))), 1) if pct_investimento is not None else None,
+        "p_dia_a_dia_teto_manual": round(max(0.0, float(dia_a_dia_teto_manual)), 2) if dia_a_dia_teto_manual is not None else None,
+        "p_limpar_dia_a_dia_manual": bool(limpar_dia_a_dia_manual),
+        "p_modos_potes": dict(modos_potes) if isinstance(modos_potes, dict) else None,
+        "p_pct_renda_extra": round(max(0.0, min(100.0, float(pct_renda_extra))), 1) if pct_renda_extra is not None else None,
+        "p_dias_aporte_preferidos": [int(x) for x in dias_aporte_preferidos] if dias_aporte_preferidos is not None else None,
+        "p_extras_dispensados": [str(x) for x in extras_dispensados] if extras_dispensados is not None else None,
+    }
+    res: dict = {"mes": m, "ano": a, "personalizado_no_mes": True}
+    try:
+        resp = supabase.rpc("salvar_config_dinamica_potes_mes", params).execute()
+        if isinstance(resp.data, dict):
+            res.update(resp.data)
+    except Exception as ex:
+        print(f"[Supabase] Aviso ao salvar config dinamica potes ({m}/{a}): {ex}")
+
+    invalidar_cache("caixa_livre_config")
+    invalidar_cache("potes_resumo")
+    salvar_cache("caixa_livre_config", res, subchave=sub_k, ttl=TTL_CADASTROS_BASE)
+    return res
+
+
 
 
 
@@ -27470,83 +26964,32 @@ def excluir_movimentacao_caixinha(
     return {"sucesso": True, "caixinha_id": cid}
 
 
-def listar_caixinhas_opcoes() -> list[dict]:
-
-
-
+def listar_caixinhas_opcoes(forcar_atualizacao: bool = False) -> list[dict]:
     """
-
-
-
-    Retorna opções simplificadas das caixinhas para formulários de lançamentos:
-
-
-
+    Retorna opções simplificadas das caixinhas para formulários de lançamentos com cache RAM:
     [{'id': str, 'nome': str, 'saldo_atual': float, 'cor': str, 'valor_meta': float}]
-
-
-
     """
-
-
-
-    itens = listar_caixinhas()
-
-
-
-    return [
-
-
-
+    if not forcar_atualizacao:
+        cached = obter_cache("caixinhas_opcoes")
+        if cached is not None:
+            return list(cached)
+    itens = listar_caixinhas(forcar_atualizacao=forcar_atualizacao)
+    opcoes = [
         {
-
-
-
             "id": str(c.get("id")),
-
-
-
             "nome": c.get("nome", "Caixinha"),
-
-
-
             "saldo_atual": float(c.get("saldo_atual", 0) or 0),
-
-
-
             "cor": c.get("cor", "#10B981"),
-
-
-
             "valor_meta": float(c.get("valor_meta", 0) or 0),
-
-
-
             "pote_id": c.get("pote_id"),
-
-
-
             "conta_id": c.get("conta_id"),
-
-
-
             "categoria_id": c.get("categoria_id"),
-
-
-
             "subcategoria_id": c.get("subcategoria_id"),
-
-
-
         }
-
-
-
         for c in itens
-
-
-
     ]
+    salvar_cache("caixinhas_opcoes", opcoes, ttl=TTL_CADASTROS_BASE)
+    return list(opcoes)
 
 
 

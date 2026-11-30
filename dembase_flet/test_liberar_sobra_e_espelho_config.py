@@ -67,7 +67,7 @@ def test_card_botoes():
     pote = _potes({2: 300.0})
     arq = P.calcular_arquitetura_unificada_potes(5000.0, pote, 1150.0, 50.0, None, False)
     cb = MagicMock()
-    c = card_pote(arq["potes"][1], on_liberar=cb)
+    c = card_pote(arq["potes"][1], on_liberar=cb, on_editar_rapido=cb)
     textos = []
 
     def varrer(ctrl):
@@ -80,12 +80,12 @@ def test_card_botoes():
             elif v is not None and not isinstance(v, str):
                 varrer(v)
     varrer(c)
-    assert any("Liberar Sobra" in (t or "") for t in textos), textos
+    # Dia a Dia retém colchão e exibe badge de base/colchão (edição rápida via ícone discreto)
+    assert any("colchão" in (t or "").lower() or "retido" in (t or "").lower() for t in textos), textos
     c_fix = card_pote(arq["potes"][0], on_liberar=cb)
-    t2 = []
     textos.clear(); varrer(c_fix)
     assert not any("Liberar Sobra" in (t or "") for t in textos)
-    print("  [OK] Botão Liberar Sobra só aparece em potes manuais com saldo")
+    print("  [OK] Potes Auto sem 'Liberar Sobra' e Dia a Dia com colchão retido")
 
 
 def test_painel_atualiza_na_hora():

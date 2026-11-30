@@ -32,12 +32,20 @@ def carregar_contexto_mes(data_inicio: str, data_fim: str, piso_custos_fixos: fl
     """
     Espelho dos números do Dashboard para o período: usa exatamente a mesma consulta
     (`obter_resumo_potes`, com o mesmo cache) para que Configuração e Dashboard nunca divirjam.
-    Retorna {renda, gastos{posicao: R$}, qtd{posicao: n}, tem_receita}.
+    Retorna {renda, gastos{posicao: R$}, gastos_mes_anterior{posicao: R$}, media_3m_dia_a_dia,
+             qtd{posicao: n}, tem_receita, receitas_periodo, config_dinamica, eh_mes_fechado}.
     """
     resumo = db.obter_resumo_potes(data_inicio, data_fim, piso_custos_fixos=float(piso_custos_fixos)) or {}
     renda = float(resumo.get("renda") or 0.0)
     gastos: dict[int, float] = {}
+    gastos_ant: dict[int, float] = {}
     qtd: dict[int, int] = {}
+    raw_ant = resumo.get("gastos_mes_anterior") if isinstance(resumo.get("gastos_mes_anterior"), dict) else {}
+    for k, v in raw_ant.items():
+        try:
+            gastos_ant[int(k)] = float(v or 0.0)
+        except (TypeError, ValueError):
+            pass
     for p in resumo.get("potes") or []:
         try:
             pos = int(p.get("posicao"))
@@ -45,7 +53,59 @@ def carregar_contexto_mes(data_inicio: str, data_fim: str, piso_custos_fixos: fl
             continue
         gastos[pos] = float(p.get("gasto") or 0.0)
         qtd[pos] = int(p.get("qtd_transacoes") or 0)
-    return {"renda": renda, "gastos": gastos, "qtd": qtd, "tem_receita": renda > 0}
+        if pos not in gastos_ant and p.get("gasto_mes_anterior") is not None:
+            gastos_ant[pos] = float(p.get("gasto_mes_anterior") or 0.0)
+    return {
+        "renda": renda,
+        "gastos": gastos,
+        "gastos_mes_anterior": gastos_ant,
+        "media_3m_dia_a_dia": float(resumo.get("media_3m_dia_a_dia") or 0.0),
+        "qtd": qtd,
+        "tem_receita": renda > 0,
+        "receitas_periodo": resumo.get("receitas_periodo") or [],
+        "config_dinamica": resumo.get("config_dinamica") or {},
+        "eh_mes_fechado": bool(resumo.get("eh_mes_fechado", False)),
+    }
+
+
+def obter_config_dinamica_db(mes: int, ano: int) -> dict:
+    """Retorna a configuração dinâmica do mês/ano salva no banco (com cache)."""
+    try:
+        cfg = db.obter_config_caixa_livre_mes(mes, ano)
+        if isinstance(cfg, dict):
+            return cfg
+    except Exception:
+        pass
+    return {}
+
+
+def salvar_config_dinamica_db(
+    mes: int,
+    ano: int,
+    *,
+    pct_investimento: float | None = None,
+    dia_a_dia_teto_manual: float | None = None,
+    limpar_dia_a_dia_manual: bool = False,
+    modos_potes: dict | None = None,
+    pct_renda_extra: float | None = None,
+    dias_aporte_preferidos: list[int] | None = None,
+    extras_dispensados: list[str] | None = None,
+) -> dict:
+    """Persiste as configurações dinâmicas dos potes e Caixa Livre no banco."""
+    try:
+        return db.salvar_config_dinamica_potes_mes(
+            mes,
+            ano,
+            pct_investimento=pct_investimento,
+            dia_a_dia_teto_manual=dia_a_dia_teto_manual,
+            limpar_dia_a_dia_manual=limpar_dia_a_dia_manual,
+            modos_potes=modos_potes,
+            pct_renda_extra=pct_renda_extra,
+            dias_aporte_preferidos=dias_aporte_preferidos,
+            extras_dispensados=extras_dispensados,
+        )
+    except Exception:
+        return {}
 
 
 def obter_pct_investimento_db(mes: int, ano: int) -> tuple[float | None, bool]:

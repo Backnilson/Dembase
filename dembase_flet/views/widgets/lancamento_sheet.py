@@ -359,9 +359,12 @@ def abrir_lancamento(
             alignment=ft.MainAxisAlignment.CENTER,
         )
         try:
-            page.update()
+            btn_salvar.update()
         except Exception:
-            pass
+            try:
+                page.update()
+            except Exception:
+                pass
 
         def _gravar_no_banco_sync() -> str:
             tipo_db = (
@@ -531,10 +534,13 @@ def abrir_lancamento(
                     except Exception:
                         pass
 
-                db.invalidar_cache("faturas")
-                db.invalidar_cache("cartoes")
-                db.invalidar_cache("contas")
-                db.invalidar_cache("caixinhas")
+                if state.eh_credito:
+                    db.invalidar_cache("faturas")
+                    db.invalidar_cache("cartoes")
+                else:
+                    db.invalidar_cache("contas")
+                if caixinha_id_final or (isinstance(lancamento, dict) and lancamento.get("caixinha_id")):
+                    db.invalidar_cache("caixinhas")
                 db.invalidar_cache("potes_resumo")
                 db.invalidar_cache("dashboard")
                 db.invalidar_cache("lancamentos")
@@ -566,10 +572,13 @@ def abrir_lancamento(
                         pass
 
                 db.invalidar_cache("lancamentos")
-                db.invalidar_cache("contas")
-                db.invalidar_cache("cartoes")
-                db.invalidar_cache("faturas")
-                db.invalidar_cache("caixinhas")
+                if state.eh_credito:
+                    db.invalidar_cache("cartoes")
+                    db.invalidar_cache("faturas")
+                else:
+                    db.invalidar_cache("contas")
+                if caixinha_id_final:
+                    db.invalidar_cache("caixinhas")
                 db.invalidar_cache("potes_resumo")
                 db.invalidar_cache("dashboard")
 
@@ -644,7 +653,10 @@ def abrir_lancamento(
             finally:
                 salvando_lock[0] = False
     def ao_clicar_salvar(_):
-        # Garante que os IDs no state estejam normalizados antes de validar
+        # Garante que o valor digitado no TextField e os IDs no state estejam sincronizados antes de validar
+        if hasattr(form, "sincronizar_valor_digitado"):
+            form.sincronizar_valor_digitado()
+
         if state.eh_credito:
             state.cartao_id = form._obter_cartao_id(state.cartao_id or form.dd_conta.value)
         elif state.eh_caixinha:

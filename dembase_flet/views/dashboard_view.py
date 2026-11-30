@@ -440,9 +440,17 @@ def criar_view_dashboard(
 
 
 
-    def _abrir_lancamento_aporte(valor_sugerido: float):
+    def _abrir_lancamento_aporte(valor_sugerido: float, extra_id: str | None = None):
 
         from views.investimentos_view import abrir_modal_aporte_sobra_dashboard
+
+        def _apos_salvar_aporte():
+            if extra_id:
+                try:
+                    painel_sobra.dispensar_renda_extra(extra_id)
+                except Exception:
+                    pass
+            carregar(inicial=False)
 
         abrir_modal_aporte_sobra_dashboard(
 
@@ -450,7 +458,7 @@ def criar_view_dashboard(
 
             valor_sugerido=valor_sugerido,
 
-            on_saved=lambda: carregar(inicial=False),
+            on_saved=_apos_salvar_aporte,
 
         )
 
@@ -509,6 +517,89 @@ def criar_view_dashboard(
         except Exception as ex:
 
             mostrar_feedback(page, f"Não foi possível atualizar o pote: {ex}", "erro")
+
+    def _abrir_ajuste_rapido_dia_a_dia(pote_info: dict):
+
+        """Mini-modal discreto para ajustar o teto de Dia a Dia no mês (ou voltar à base do mês anterior)."""
+
+        val_atual = float(pote_info.get("previsto") or 0.0)
+        val_ant = float(pote_info.get("gasto_mes_anterior") or 0.0)
+        tf_val = ft.TextField(
+            value=f"{val_atual:.2f}".replace(".", ","),
+            label="Teto de Dia a Dia neste mês (R$)",
+            prefix=ft.Text("R$ ", color=T.TEXT_MUTED, size=13),
+            keyboard_type=ft.KeyboardType.NUMBER,
+            autofocus=True,
+            **T.campo_estilo(),
+        )
+
+        def _aplicar_manual(_):
+            try:
+                txt = str(tf_val.value or "0").replace("R$", "").replace(".", "").replace(",", ".").strip()
+                novo_v = max(0.0, round(float(txt or 0.0), 2))
+            except ValueError:
+                mostrar_feedback(page, "Informe um valor válido em R$.", "alerta")
+                return
+            try:
+                page.pop_dialog()
+            except Exception:
+                pass
+            painel_sobra.atualizar_teto_dia_a_dia(novo_v)
+            mostrar_feedback(page, f"Teto de Dia a Dia ajustado para {formatar_moeda(novo_v)}.", "sucesso")
+
+        def _usar_base_anterior(_):
+            try:
+                page.pop_dialog()
+            except Exception:
+                pass
+            painel_sobra.atualizar_teto_dia_a_dia(None)
+            mostrar_feedback(
+                page,
+                f"Dia a Dia voltou para a base do mês anterior ({formatar_moeda(val_ant)}).",
+                "sucesso",
+            )
+
+        botoes_extra = []
+        if val_ant > 0.005:
+            botoes_extra.append(
+                ft.OutlinedButton(
+                    content=ft.Text(f"Usar mês anterior ({formatar_moeda(val_ant)})", size=12),
+                    on_click=_usar_base_anterior,
+                    style=ft.ButtonStyle(
+                        side=ft.BorderSide(1, T.BORDER),
+                        shape=ft.RoundedRectangleBorder(radius=9),
+                    ),
+                )
+            )
+
+        dlg = ft.AlertDialog(
+            modal=True,
+            bgcolor=T.SURFACE,
+            title=ft.Text("Ajuste rápido · Dia a Dia", size=15, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY),
+            content=ft.Column(
+                tight=True,
+                spacing=10,
+                width=340,
+                controls=[
+                    ft.Text(
+                        "Defina um teto personalizado apenas para este mês (útil se o mês passado foi fora da curva).",
+                        size=11.5,
+                        color=T.TEXT_MUTED,
+                    ),
+                    tf_val,
+                    *botoes_extra,
+                ],
+            ),
+            actions=[
+                ft.TextButton("Cancelar", on_click=lambda _: page.pop_dialog()),
+                ft.FilledButton(
+                    "Salvar",
+                    on_click=_aplicar_manual,
+                    style=ft.ButtonStyle(bgcolor=T.PRIMARY, color=ft.Colors.WHITE),
+                ),
+            ],
+        )
+        page.show_dialog(dlg)
 
 
 
@@ -760,7 +851,7 @@ def criar_view_dashboard(
 
 
 
-            # Atualiza o painel de sobra com a arquitetura unificada dos 6 potes (utilizando a receita oficial do período)
+            # Atualiza o painel de sobra com o novo motor dinâmico dos 6 potes + fluxo diário (GPS)
 
             piso_fix_local = storage.obter_piso_custos_fixos(page, 1150.0)
 
@@ -769,6 +860,10 @@ def criar_view_dashboard(
                 rec, desp, mes=m, ano=a, protecao_fluxo=prot_fluxo,
 
                 resumo_potes=resumo_potes_efetivo, piso_custos_fixos=piso_fix_local,
+
+                dias_fluxo=pacote_cal_efetivo.get("dias") if isinstance(pacote_cal_efetivo, dict) else None,
+
+                acumulados_por_dia=pacote_cal_efetivo.get("acumulados_por_dia") if isinstance(pacote_cal_efetivo, dict) else None,
 
             )
 
@@ -900,6 +995,8 @@ def criar_view_dashboard(
 
                 on_liberar=_ao_liberar_sobra_pote,
 
+                on_editar_rapido=_abrir_ajuste_rapido_dia_a_dia,
+
             )]
 
 
@@ -924,7 +1021,11 @@ def criar_view_dashboard(
 
                 p_flx = pacote_cal_efetivo.get("protecao_fluxo") if isinstance(pacote_cal_efetivo, dict) else None
 
-                painel_sobra.atualizar_periodo(rec, desp, mes=m, ano=a, protecao_fluxo=p_flx)
+                painel_sobra.atualizar_periodo(
+                    rec, desp, mes=m, ano=a, protecao_fluxo=p_flx,
+                    dias_fluxo=pacote_cal_efetivo.get("dias") if isinstance(pacote_cal_efetivo, dict) else None,
+                    acumulados_por_dia=pacote_cal_efetivo.get("acumulados_por_dia") if isinstance(pacote_cal_efetivo, dict) else None,
+                )
 
                 try:
 

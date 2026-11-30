@@ -102,39 +102,40 @@ def test_1_digitacao_rapida_moeda_sem_lag_ou_reentrancia():
         assert form.txt_valor.update.call_count == 0
         assert page.update.call_count == 0
 
-        # Simula digitação rápida dígito a dígito: 3 -> 4 -> 1 -> 6 -> 8 (R$ 341,68)
+        # Simula digitação rápida tecla a tecla: "3" -> "34" -> "341" -> "341," -> "341,6" -> "341,68"
         sequencia = [
-            ("3", "0,03", 0.03),
-            ("0,034", "0,34", 0.34),
-            ("0,341", "3,41", 3.41),
-            ("3,416", "34,16", 34.16),
-            ("34,168", "341,68", 341.68),
+            ("3", 3.0),
+            ("34", 34.0),
+            ("341", 341.0),
+            ("341,", 341.0),
+            ("341,6", 341.6),
+            ("341,68", 341.68),
         ]
         t0 = time.perf_counter()
-        for raw_in, esperado_str, esperado_val in sequencia:
+        for raw_in, esperado_val in sequencia:
+            form.txt_valor.value = raw_in
             ev = MagicMock()
             ev.control.value = raw_in
             form._ao_mudar_valor(ev)
-            assert form.txt_valor.value == esperado_str, f"Esperado {esperado_str}, obteve {form.txt_valor.value}"
-            assert abs(state.valor - esperado_val) < 1e-6
-
-            # Simula eco reentrante do WebSocket com o valor já formatado: deve ser ignorado em 0ms!
-            updates_antes = form.txt_valor.update.call_count
-            ev_reentrante = MagicMock()
-            ev_reentrante.control.value = esperado_str
-            form._ao_mudar_valor(ev_reentrante)
-            assert form.txt_valor.update.call_count == updates_antes, "Reentrância não deve disparar novo .update()!"
+            assert abs(state.valor - esperado_val) < 1e-6, f"Esperado {esperado_val}, obteve {state.valor}"
 
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        assert form.txt_valor.update.call_count == 0, "Digitar no campo de valor NUNCA deve chamar txt_valor.update() durante on_change!"
         assert page.update.call_count == 0, "Digitar no campo de valor NUNCA deve chamar page.update() inteiro!"
         assert mock_faturas_opts.call_count == 1, "Digitar valor nunca deve consultar banco!"
 
-        # Simula sair do campo (on_blur) quando já está formatado -> 0 updates extras
-        updates_antes_blur = form.txt_valor.update.call_count
+        # Simula sair do campo (on_blur) -> formata para '341,68' com 0 updates extras pois já coincide
         form._ao_sair_do_valor(MagicMock())
-        assert form.txt_valor.update.call_count == updates_antes_blur
+        assert form.txt_valor.value == "341,68"
+        assert form.txt_valor.update.call_count == 0
 
-    print(f"  [OK] 10 eventos de digitação + anti-reentrância processados em {elapsed_ms:.2f}ms com 0 page.update()!")
+        # Se digitou "1250,5" e saiu do campo -> 1 único update formatando para "1.250,50"
+        form.txt_valor.value = "1250,5"
+        form._ao_sair_do_valor(MagicMock())
+        assert form.txt_valor.value == "1.250,50"
+        assert form.txt_valor.update.call_count == 1
+
+    print(f"  [OK] Digitação fluida processada em {elapsed_ms:.2f}ms com 0 txt_valor.update() no on_change e 0 page.update()!")
 
 
 def test_2_abertura_instantanea_calendario_sem_bloqueio():
@@ -406,6 +407,68 @@ def test_4_reajustar_valor_total_fatura_positivo_e_negativo():
     print("  [OK] Reajuste de Fatura (+R$ 8,32 e -R$ 11,68) e integração com Fatura & Extrato validados!")
 
 
+def test_5_cache_cirurgico_e_abertura_modal_zero_http():
+    print("--- 5. Testando Cache Cirúrgico, Auth 0-HTTP e Abertura 0-HTTP do Modal Novo Lançamento ---")
+    from views.widgets.lancamento_sheet import _cache_formulario_quente, abrir_lancamento_async
+
+    db.invalidar_cache(None)
+
+    # 1. invalidar_cache("faturas") / ("calendario") NUNCA pode destruir o cache inteiro!
+    db.salvar_cache("contas", [{"id": "c1", "nome": "Nubank"}])
+    db.salvar_cache("cartoes", [{"id": "k1", "nome": "Inter"}])
+    db.salvar_cache("categorias", [{"id": "11111111-1111-1111-1111-111111111111", "nome": "Alimentação"}])
+    db.salvar_cache("membros", [{"id": "m1", "nome": "Denilson", "principal": True}])
+    db.salvar_cache("caixinhas_opcoes", [{"id": "cx1", "nome": "Reserva", "saldo_atual": 100.0}])
+    db.salvar_cache("subcategorias", [{"id": "s1", "categoria_id": "11111111-1111-1111-1111-111111111111", "nome": "Café"}], subchave="__todas__")
+    db.salvar_cache("lancamentos", [], subchave="__memoria_autofill__")
+
+    db.invalidar_cache("faturas")
+    db.invalidar_cache("calendario")
+
+    assert db.obter_cache("membros") is not None, "invalidar_cache('faturas') destruiu membros!"
+    assert db.obter_cache("categorias") is not None, "invalidar_cache('faturas') destruiu categorias!"
+    assert db.obter_cache("contas") is not None, "invalidar_cache('faturas') destruiu contas!"
+    assert db.obter_cache("caixinhas_opcoes") is not None, "invalidar_cache('faturas') destruiu caixinhas_opcoes!"
+    assert db.obter_cache("subcategorias", subchave="__todas__") is not None, "invalidar_cache('faturas') destruiu subcategorias!"
+
+    # 2. listar_subcategorias() e listar_subcategorias(uuid) devem responder 100% da RAM (0 HTTP)
+    with patch.object(db.supabase, "table") as mock_table:
+        todas = db.listar_subcategorias(None)
+        assert len(todas) == 1
+        filtradas = db.listar_subcategorias("11111111-1111-1111-1111-111111111111")
+        assert len(filtradas) == 1 and filtradas[0]["nome"] == "Café"
+        assert mock_table.call_count == 0, "listar_subcategorias deveria vir 100% do cache RAM!"
+
+    # 3. listar_caixinhas_opcoes() deve responder 100% da RAM (0 HTTP)
+    with patch("services.supabase_client.listar_caixinhas") as mock_lcx:
+        opcoes_cx = db.listar_caixinhas_opcoes()
+        assert len(opcoes_cx) == 1 and opcoes_cx[0]["nome"] == "Reserva"
+        assert mock_lcx.call_count == 0, "listar_caixinhas_opcoes deveria vir 100% do cache RAM!"
+
+    # 4. usuario_atual() deve ler sessão em RAM sem disparar HTTP GET /auth/v1/user
+    fake_user = MagicMock(id="user-123")
+    fake_sess = MagicMock(user=fake_user)
+    with patch.object(db.supabase.auth, "get_session", return_value=fake_sess) as mock_sess, \
+         patch.object(db.supabase.auth, "get_user") as mock_get_user:
+        u = db.usuario_atual()
+        assert u is fake_user
+        assert mock_sess.call_count == 1
+        assert mock_get_user.call_count == 0, "usuario_atual() não deve fazer HTTP get_user() quando sessão local existe!"
+
+    # 5. Com cache quente, _cache_formulario_quente() é True e abrir_lancamento_async abre em 0 HTTP!
+    assert _cache_formulario_quente() is True
+    page = criar_mock_page()
+    with patch("views.widgets.lancamento_sheet._preaquecer_formulario") as mock_preaq, \
+         patch.object(db.supabase, "table") as mock_table, \
+         patch("services.potes_service.carregar_potes", return_value=[]):
+        asyncio.run(abrir_lancamento_async(page))
+        assert mock_preaq.call_count == 0, "Não deve pré-aquecer novamente quando o cache RAM já está quente!"
+        assert mock_table.call_count == 0, "Abrir modal com cache quente deve fazer ZERO requisições ao Supabase!"
+        assert page.show_dialog.called
+
+    print("  [OK] Cache cirúrgico, Auth 0-HTTP e abertura 0-HTTP do modal Novo Lançamento validados!")
+
+
 if __name__ == "__main__":
     print("=" * 75)
     print("INICIANDO AUDITORIA COMPLETA: MOEDA, CALENDÁRIO E CARTÕES DE CRÉDITO")
@@ -414,6 +477,7 @@ if __name__ == "__main__":
     test_2_abertura_instantanea_calendario_sem_bloqueio()
     test_3_card_inteiro_clicavel_faturas_abertas_e_isolamento_botao_pagar()
     test_4_reajustar_valor_total_fatura_positivo_e_negativo()
+    test_5_cache_cirurgico_e_abertura_modal_zero_http()
     print("=" * 75)
     print("🎉 TODOS OS TESTES PASSARAM COM 100% DE SUCESSO E ZERO REGRESSÕES!")
     print("=" * 75)

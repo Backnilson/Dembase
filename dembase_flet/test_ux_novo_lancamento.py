@@ -226,9 +226,10 @@ def test_2_fluxo_obrigatorio_digitar_cafe_e_salvar():
         assert form.state.regra == "Estilo de Vida"
         assert form.badge_autofill.visible is True, "Badge visual de Auto-preenchimento deve estar visível"
 
-        # 3. Usuário digita apenas o Valor (ex: R$ 15,90 -> "1590")
+        # 3. Usuário digita apenas o Valor (ex: R$ 15,90 -> "15,90")
+        form.txt_valor.value = "15,90"
         ev_val = MagicMock()
-        ev_val.control.value = "1590"
+        ev_val.control = form.txt_valor
         form._ao_mudar_valor(ev_val)
         assert form.state.valor == 15.90
         assert form.txt_valor.value == "15,90"

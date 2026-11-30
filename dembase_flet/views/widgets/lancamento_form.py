@@ -214,7 +214,8 @@ class LancamentoForm(ft.Column):
         self._pote_escolhido_manualmente: bool = bool(state.lancamento_id)
         self._ultimo_termo_autofill: str = ""
         self._formatando_valor: bool = False
-        self._ultimo_valor_formatado: str = formatar_moeda_input(state.valor)
+        self._ultimo_valor_formatado: str = formatar_moeda_input(state.valor) if (state.valor and state.valor > 0) else ""
+        self._todas_subcategorias_carregadas: bool = False
         self._faturas_por_cartao_cache: dict[str, list[dict]] = {}
         self._ultimo_cartao_fatura_carregado: Optional[str] = None
 
@@ -363,6 +364,7 @@ class LancamentoForm(ft.Column):
             self.caixinhas = []
         try:
             self.todas_subcategorias = db.listar_subcategorias(None) or []
+            self._todas_subcategorias_carregadas = True
         except Exception:
             self.todas_subcategorias = []
         try:
@@ -491,14 +493,16 @@ class LancamentoForm(ft.Column):
             if self.state.eh_despesa
             else (T.RECEITA if self.state.eh_receita else T.PRIMARY)
         )
-        str_val = formatar_moeda_input(self.state.valor)
+        str_val = formatar_moeda_input(self.state.valor) if (self.state.valor and self.state.valor > 0) else ""
         self.txt_valor = ft.TextField(
             label="Valor da transação",
             value=str_val,
+            hint_text="0,00",
             prefix=ft.Text("R$ ", size=20, weight=ft.FontWeight.BOLD, color=cor_valor),
             text_size=24,
             text_align=ft.TextAlign.CENTER,
             keyboard_type=ft.KeyboardType.NUMBER,
+            input_filter=ft.InputFilter(regex_string=r"[0-9.,]", allow=True, replacement_string=""),
             autofocus=(is_edicao or bool(self.state.descricao)),
             color=cor_valor,
             text_style=ft.TextStyle(weight=ft.FontWeight.BOLD),
@@ -2241,13 +2245,12 @@ class LancamentoForm(ft.Column):
             return
 
         try:
-            # Filtra em memória a partir de self.todas_subcategorias (0ms) ou consulta cache do db
-            if self.todas_subcategorias:
-                filtradas = [
+            # Filtra em memória a partir de self.todas_subcategorias (0ms, 0 HTTP)
+            if self._todas_subcategorias_carregadas or self.todas_subcategorias:
+                self.subcategorias = [
                     s for s in self.todas_subcategorias
                     if str(s.get("categoria_id")) == str(cat_uuid)
                 ]
-                self.subcategorias = filtradas if filtradas else db.listar_subcategorias(cat_uuid)
             else:
                 self.subcategorias = db.listar_subcategorias(cat_uuid)
 
@@ -2782,21 +2785,87 @@ class LancamentoForm(ft.Column):
         self._notificar_mudanca()
 
     def _parse_input_valor(self, raw: str) -> float:
+        """
+        Interpreta entrada natural de valor monetário brasileiro/internacional sem máscara forçada:
+        - '50' -> 50.0
+        - '50,9' -> 50.9 | '50,90' -> 50.90 | '50.90' -> 50.90
+        - '1.250' -> 1250.0 | '1.250,50' -> 1250.50 | '1,250.50' -> 1250.50
+        - '0,05' -> 0.05 | '' -> 0.0
+        """
         if not raw:
             return 0.0
-        digits = re.sub(r"\D", "", str(raw)).lstrip("0")
-        if not digits:
+        limpo = re.sub(r"[^0-9.,]", "", str(raw).strip())
+        if not limpo:
             return 0.0
-        if len(digits) > 11:
-            digits = digits[:11]
-        centavos = int(digits)
-        return centavos / 100.0
+
+        tem_virg = "," in limpo
+        tem_ponto = "." in limpo
+
+        if tem_virg and tem_ponto:
+            if limpo.rfind(",") > limpo.rfind("."):
+                # Formato BR: 1.250,50
+                idx = limpo.rfind(",")
+                inteiro = re.sub(r"\D", "", limpo[:idx]) or "0"
+                decimal = re.sub(r"\D", "", limpo[idx + 1:])[:2]
+                num_str = f"{inteiro}.{decimal}" if decimal else inteiro
+            else:
+                # Formato US: 1,250.50
+                idx = limpo.rfind(".")
+                inteiro = re.sub(r"\D", "", limpo[:idx]) or "0"
+                decimal = re.sub(r"\D", "", limpo[idx + 1:])[:2]
+                num_str = f"{inteiro}.{decimal}" if decimal else inteiro
+        elif tem_virg:
+            idx = limpo.rfind(",")
+            inteiro = re.sub(r"\D", "", limpo[:idx]) or "0"
+            decimal = re.sub(r"\D", "", limpo[idx + 1:])[:2]
+            num_str = f"{inteiro}.{decimal}" if decimal else inteiro
+        elif tem_ponto:
+            partes = limpo.split(".")
+            if len(partes) == 2 and len(partes[1]) in (1, 2):
+                # Ponto decimal natural: 50.9 ou 50.90
+                inteiro = partes[0] or "0"
+                num_str = f"{inteiro}.{partes[1]}"
+            elif len(partes) == 2 and partes[1] == "":
+                # Termina com ponto: '50.'
+                num_str = partes[0] or "0"
+            else:
+                # Separador de milhar: '1.250' ou '1.250.000'
+                num_str = re.sub(r"\D", "", limpo) or "0"
+        else:
+            num_str = limpo
+
+        try:
+            val = float(num_str)
+        except ValueError:
+            return 0.0
+        if val > 999_999_999.99:
+            val = 999_999_999.99
+        return round(max(0.0, val), 2)
+
+    def sincronizar_valor_digitado(self, permitir_vazio: bool = False) -> float:
+        """Garante que o texto atual de txt_valor esteja refletido em self.state antes de salvar."""
+        raw = str(self.txt_valor.value or "").strip()
+        if not raw and not permitir_vazio:
+            return self.state.valor
+        valor = self._parse_input_valor(raw)
+        eh_modo_parcela = (
+            self.state.eh_credito
+            and not self.state.is_fixa
+            and self.state.modo_calculo_parcela == "parcela"
+        )
+        if eh_modo_parcela:
+            self.state.definir_valor_parcela(valor)
+        else:
+            self.state.definir_valor_total(valor)
+        return self.state.valor
 
     def _ao_mudar_valor(self, e):
-        # Trava estrita contra reentrância e loops de eventos no WebSocket do Flet
-        if getattr(self, "_formatando_valor", False):
-            return
-
+        """
+        Digitação 100% fluida sem round-trip server-side no TextField:
+        NUNCA muta txt_valor.value nem dispara txt_valor.update() durante a digitação,
+        eliminando race conditions no WebSocket, salto de cursor, vírgulas erradas e zeros extras.
+        A formatação visual brasileira (1.234,56) ocorre uma única vez no on_blur.
+        """
         raw = ""
         if e is not None:
             if getattr(e, "control", None) is not None and getattr(e.control, "value", None) is not None:
@@ -2811,45 +2880,28 @@ class LancamentoForm(ft.Column):
             and self.state.modo_calculo_parcela == "parcela"
         )
         val_anterior = self.state.obter_valor_exibicao_input()
-        novo_formatado = formatar_moeda_input(valor)
 
-        # Se o evento recebido já está exatamente formatado e o estado numérico não mudou,
-        # evita disparar .update() redundante no WebSocket (previne race condition ao digitar rápido)
-        if (
-            raw == novo_formatado
-            and self.txt_valor.value == novo_formatado
-            and abs(valor - val_anterior) < 1e-9
-        ):
+        if abs(valor - val_anterior) < 1e-9:
             return
 
-        self._formatando_valor = True
-        try:
-            if eh_modo_parcela:
-                self.state.definir_valor_parcela(valor)
-            else:
-                self.state.definir_valor_total(valor)
+        if eh_modo_parcela:
+            self.state.definir_valor_parcela(valor)
+        else:
+            self.state.definir_valor_total(valor)
 
-            val_exibir = self.state.obter_valor_exibicao_input()
-            txt_final = formatar_moeda_input(val_exibir)
-            precisa_update_input = (raw != txt_final) or (self.txt_valor.value != txt_final)
-            self.txt_valor.value = txt_final
-            self._ultimo_valor_formatado = txt_final
-
-            if precisa_update_input:
-                self._safe_update(self.txt_valor)
-
-            if self.state.eh_credito:
-                self._atualizar_resumo_parcelas(atualizar_ui=True)
-            elif self.state.is_repetir:
-                self._atualizar_resumo_repetir(atualizar_ui=True)
-        finally:
-            self._formatando_valor = False
+        if self.state.eh_credito:
+            self._atualizar_resumo_parcelas(atualizar_ui=True)
+        elif self.state.is_repetir:
+            self._atualizar_resumo_repetir(atualizar_ui=True)
 
         self._notificar_mudanca()
 
     def _ao_sair_do_valor(self, e):
+        """Formata o campo para padrão monetário BR (ex: 1.250,50) em 1 único update ao perder foco."""
+        self.sincronizar_valor_digitado(permitir_vazio=True)
         val_exibir = self.state.obter_valor_exibicao_input()
-        txt_final = formatar_moeda_input(val_exibir)
+        txt_final = formatar_moeda_input(val_exibir) if val_exibir > 0 else ""
+        self._ultimo_valor_formatado = txt_final
         if self.txt_valor.value != txt_final:
             self.txt_valor.value = txt_final
             self._safe_update(self.txt_valor)
@@ -2948,7 +3000,7 @@ class LancamentoForm(ft.Column):
         self.state.modo_calculo_parcela = novo_modo
 
         val_exibir = self.state.obter_valor_exibicao_input()
-        self.txt_valor.value = formatar_moeda_input(val_exibir)
+        self.txt_valor.value = formatar_moeda_input(val_exibir) if val_exibir > 0 else ""
         self.txt_valor.label = "Valor da Parcela" if novo_modo == "parcela" else "Valor Total da Compra"
         self._safe_update(self.txt_valor)
         self._atualizar_resumo_parcelas()

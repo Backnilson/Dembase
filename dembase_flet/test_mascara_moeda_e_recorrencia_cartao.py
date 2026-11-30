@@ -51,59 +51,61 @@ def test_formatador_moeda_helper():
 
 
 def test_mascara_moeda_dinamica_input():
-    print("--- Teste 2: Digitação Dinâmica no Input de Valor (Estilo App Bancário) ---")
+    print("--- Teste 2: Digitação Natural e Fluida no Input de Valor (Sem Round-Trip Server-Side) ---")
     page = mock_page()
     state = LancamentoFormState()
 
     with patch("services.supabase_client.listar_contas", return_value=[]), \
          patch("services.supabase_client.listar_cartoes", return_value=[]), \
-         patch("services.supabase_client.listar_categorias", return_value=[]):
+         patch("services.supabase_client.listar_categorias", return_value=[]), \
+         patch("services.supabase_client.listar_membros", return_value=[]), \
+         patch("services.supabase_client.listar_caixinhas_opcoes", return_value=[]), \
+         patch("services.supabase_client.listar_subcategorias", return_value=[]), \
+         patch("services.supabase_client.obter_memoria_lancamentos", return_value=[]):
         form = LancamentoForm(page, state)
+        form.txt_valor.update = MagicMock()
 
-        # 1. Digita "1" -> vira 0,01
-        ev = MagicMock()
-        ev.control.value = "1"
-        form._ao_mudar_valor(ev)
-        assert form.txt_valor.value == "0,01"
-        assert state.valor == 0.01
+        # Novo lançamento começa vazio (hint_text='0,00') para nunca injetar zeros fantasmas
+        assert form.txt_valor.value == ""
+        assert form.txt_valor.hint_text == "0,00"
+        assert form.txt_valor.input_filter is not None
 
-        # 2. Digita "2" a seguir (buffer "0,012") -> vira 0,12
-        ev.control.value = "0,012"
-        form._ao_mudar_valor(ev)
-        assert form.txt_valor.value == "0,12"
-        assert state.valor == 0.12
+        # 1. Digitação natural no on_change: NUNCA dispara .update() no txt_valor!
+        casos = [
+            ("50", 50.0),
+            ("50,9", 50.9),
+            ("50,90", 50.90),
+            ("50.90", 50.90),
+            ("1.250", 1250.0),
+            ("1.250,50", 1250.50),
+            ("1,250.50", 1250.50),
+            ("0,05", 0.05),
+            ("1234,56", 1234.56),
+            ("", 0.0),
+        ]
+        for raw, esperado in casos:
+            form.txt_valor.value = raw
+            ev = MagicMock()
+            ev.control.value = raw
+            form._ao_mudar_valor(ev)
+            assert abs(state.valor - esperado) < 1e-6, f"raw={raw!r}: esperado {esperado}, obteve {state.valor}"
 
-        # 3. Digita "3" (buffer "0,123") -> vira 1,23
-        ev.control.value = "0,123"
-        form._ao_mudar_valor(ev)
-        assert form.txt_valor.value == "1,23"
-        assert state.valor == 1.23
+        assert form.txt_valor.update.call_count == 0, "on_change NUNCA deve chamar txt_valor.update()!"
 
-        # 4. Digita "4" (buffer "1,234") -> vira 12,34
-        ev.control.value = "1,234"
-        form._ao_mudar_valor(ev)
-        assert form.txt_valor.value == "12,34"
-        assert state.valor == 12.34
+        # 2. Formatação brasileira ocorre uma única vez no on_blur
+        form.txt_valor.value = "1234,5"
+        form._ao_sair_do_valor(MagicMock())
+        assert abs(state.valor - 1234.50) < 1e-6
+        assert form.txt_valor.value == "1.234,50"
+        assert form.txt_valor.update.call_count == 1
 
-        # 5. Digita "5" e "6" (buffer "12,3456") -> vira 1.234,56
-        ev.control.value = "12,3456"
-        form._ao_mudar_valor(ev)
-        assert form.txt_valor.value == "1.234,56"
-        assert state.valor == 1234.56
-
-        # 6. Usuário aperta Backspace (apaga último dígito: "1.234,5") -> vira 123,45
-        ev.control.value = "1.234,5"
-        form._ao_mudar_valor(ev)
-        assert form.txt_valor.value == "123,45"
-        assert state.valor == 123.45
-
-        # 7. Apaga tudo (campo vazio "") -> vira 0,00
-        ev.control.value = ""
-        form._ao_mudar_valor(ev)
-        assert form.txt_valor.value == "0,00"
+        # 3. Campo vazio no on_blur continua "" (exibindo hint_text '0,00')
+        form.txt_valor.value = ""
+        form._ao_sair_do_valor(MagicMock())
         assert state.valor == 0.0
+        assert form.txt_valor.value == ""
 
-    print("[OK] Máscara de moeda em tempo real validada da direita para a esquerda.")
+    print("[OK] Digitação natural + formatação no blur validadas com 0 round-trips no on_change.")
 
 
 def test_state_machine_credito_recorrencia():

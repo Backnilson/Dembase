@@ -72,24 +72,23 @@ def test_1_matematica_cenario_real_usuario():
     assert p1["previsto"] == 1150.0, f"Custos fixos limite incorreto: {p1['previsto']}"
     assert p1["percentual"] == 20.39, f"Custos fixos % incorreto: {p1['percentual']}"
 
-    # 3. Custos Semi Fixos: Limite R$ 1.184,69, Gasto R$ 807,63, Disponível +R$ 377,06 RETIDO
+    # 3. Custos Semi Fixos (Dia a Dia): Limite R$ 1.184,69, Gasto R$ 807,63, Disponível +R$ 377,06 RETIDO
     p2 = next(p for p in res["potes"] if p["posicao"] == 2)
     assert p2["previsto"] == 1184.69, f"Semi fixos previsto incorreto: {p2['previsto']}"
     assert p2["disponivel_retido"] == 377.06, f"Saldo retido do gás incorreto: {p2['disponivel_retido']}"
 
-    # 4. Metas: Limite R$ 549,47 (9.74%), Disponível +R$ 549,47 RETIDO
+    # 4. Metas e Evolução: Novo Motor Dinâmico (Auto-Ajustável, Zero Retenção)
     p3 = next(p for p in res["potes"] if p["posicao"] == 3)
-    assert p3["disponivel_retido"] == 549.47, f"Saldo retido de metas incorreto: {p3['disponivel_retido']}"
+    assert p3["disponivel_retido"] == 0.0, f"Metas em modo Auto deve ter zero retencao: {p3['disponivel_retido']}"
+    p5 = next(p for p in res["potes"] if p["posicao"] == 5)
+    assert p5["disponivel_retido"] == 0.0, f"Evolucao em modo Auto deve ter zero retencao: {p5['disponivel_retido']}"
 
-    # 5. O saldo de R$ 377,06 (gás) e R$ 549,47 (metas) NÃO ESTÁ no Caixa Livre!
+    # 5. Sobra do Mês = 5641.36 - (1150.00 + 1184.69 + 0 + 0) = 3306.67 (dividida 70% Liberdade / 30% Prazeres)
     cl = res["caixa_livre"]
-    # Teto Caixa Livre = R$ 2.474,86
-    assert cl["teto_orcamento"] == 2474.86, f"Teto Caixa Livre incorreto: {cl['teto_orcamento']}"
-    # Prazeres: 30% do Caixa Livre = R$ 742,46. Já gastou R$ 115,70 -> Resta +R$ 626,76
-    assert cl["prazeres_teto"] == 742.46, f"Prazeres teto incorreto: {cl['prazeres_teto']}"
-    assert cl["prazeres_disponivel_hoje"] == 626.76, f"Prazeres restante incorreto: {cl['prazeres_disponivel_hoje']}"
-    # Liberdade Financeira: 70% do Caixa Livre = R$ 1.732,40
-    assert cl["liberdade_teto"] == 1732.40, f"Liberdade teto incorreto: {cl['liberdade_teto']}"
+    assert abs(cl["teto_orcamento"] - 3306.67) < 0.02, f"Teto Caixa Livre incorreto: {cl['teto_orcamento']}"
+    assert abs(cl["liberdade_teto"] - 2314.67) < 0.02, f"Liberdade teto incorreto: {cl['liberdade_teto']}"
+    assert abs(cl["prazeres_teto"] - 992.00) < 0.02, f"Prazeres teto incorreto: {cl['prazeres_teto']}"
+    assert abs(cl["prazeres_disponivel_hoje"] - (992.00 - 115.70)) < 0.02, f"Prazeres restante incorreto: {cl['prazeres_disponivel_hoje']}"
 
     print("  [OK] Cenario real do usuario validado com 100% de exatidao matematica!")
 
@@ -158,7 +157,7 @@ def test_3_painel_sobra_reativo_e_sincronizacao():
     assert "Teto" in painel.txt_livre_teto_info.value
     assert "gasto" in painel.txt_livre_teto_info.value.lower()
     assert "Teto" in painel.txt_inv_teto_info.value
-    assert ("investido" in painel.txt_inv_teto_info.value.lower() or "aportado" in painel.txt_inv_teto_info.value.lower())
+    assert ("investido" in painel.txt_inv_teto_info.value.lower() or "aportado" in painel.txt_inv_teto_info.value.lower() or "guardado" in painel.txt_inv_teto_info.value.lower())
 
     # Ao mover o slider para 70%
     painel.definir_percentual(70.0)
