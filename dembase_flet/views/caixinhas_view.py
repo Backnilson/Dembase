@@ -37,6 +37,7 @@ from views.widgets.custom_date_picker import (
     formatar_data_amigavel,
     formatar_data_br,
 )
+from views.widgets.date_picker_field import DatePickerField
 from views.widgets.lancamento_sheet import abrir_lancamento
 import services.supabase_client as db
 from views.widgets.dembox_fatura_ui import montar_secao_fatura
@@ -440,6 +441,15 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
             value=f"{meta:.2f}".replace(".", ","),
             **T.campo_estilo(),
         )
+        campo_data_encher = DatePickerField(
+            page=page,
+            label="Data do Abastecimento *",
+            data_inicial=date.today(),
+            mostrar_atalhos=True,
+            atalhos=("ontem", "hoje"),
+            titulo_modal="Data do Abastecimento",
+            compacto=True,
+        )
 
         modal_conf = None
 
@@ -472,7 +482,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                     conta_id=conta_escolhida,
                     pote_id=pote_escolhido,
                     valor=val_num,
-                    data_pagamento=date.today().isoformat(),
+                    data_pagamento=campo_data_encher.iso_value,
                 )
                 mostrar_feedback(
                     page,
@@ -501,6 +511,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                     scroll=ft.ScrollMode.AUTO,
                     controls=[
                         txt_valor_pag,
+                        campo_data_encher,
                         ft.Column([
                             ft.Text("Conta Bancária de Origem (1 Clique) *", size=11.5, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
                             row_contas,
@@ -600,48 +611,15 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
         hoje_data = date.today()
         data_provisao_sel = [hoje_data]
 
-        txt_data_provisao_label = ft.Text(
-            formatar_data_amigavel(data_provisao_sel[0]),
-            size=12,
-            weight=ft.FontWeight.W_600,
-            color=T.TEXT_PRIMARY,
-            max_lines=1,
-            overflow=ft.TextOverflow.ELLIPSIS,
-        )
-
-        def _ao_selecionar_data_provisao(nova_dt: date):
-            data_provisao_sel[0] = nova_dt
-            txt_data_provisao_label.value = formatar_data_amigavel(nova_dt)
-            try:
-                txt_data_provisao_label.update()
-            except Exception:
-                pass
-
-        card_seletor_provisao = ft.Container(
-            content=ft.Row([
-                ft.Container(
-                    content=ft.Icon(ft.Icons.CALENDAR_MONTH_ROUNDED, color=T.PRIMARY, size=16),
-                    padding=pad(all_=6),
-                    bgcolor=T.SURFACE_ALT,
-                    border_radius=8,
-                ),
-                ft.Column([
-                    ft.Text("Data em que guardou *" if eh_divida else "Data do Abastecimento *", size=10.5, color=T.TEXT_MUTED),
-                    txt_data_provisao_label,
-                ], spacing=1, expand=True),
-                ft.Icon(ft.Icons.ARROW_DROP_DOWN_ROUNDED, color=T.TEXT_MUTED, size=20),
-            ], vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            padding=pad(h=10, v=8),
-            bgcolor=T.SURFACE,
-            border_radius=10,
-            border=borda(1, T.BORDER),
-            ink=True,
-            on_click=lambda _: abrir_seletor_data_modal(
-                page=page,
-                data_inicial=data_provisao_sel[0],
-                on_select=_ao_selecionar_data_provisao,
-                titulo="Selecionar Data",
-            ),
+        card_seletor_provisao = DatePickerField(
+            page=page,
+            label="Data em que guardou *" if eh_divida else "Data do Abastecimento *",
+            data_inicial=hoje_data,
+            on_change=lambda nova_dt: data_provisao_sel.__setitem__(0, nova_dt),
+            mostrar_atalhos=True,
+            atalhos=("ontem", "hoje"),
+            titulo_modal="Selecionar Data",
+            compacto=True,
         )
 
         try:
@@ -1105,6 +1083,17 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
             **T.campo_estilo(),
         )
 
+        campo_data_retirada = DatePickerField(
+            page=page,
+            label="Data da Retirada *",
+            data_inicial=date.today(),
+            mostrar_atalhos=True,
+            atalhos=("ontem", "hoje"),
+            titulo_modal="Data da Retirada",
+            cor_destaque=T.WARNING,
+            compacto=True,
+        )
+
         modal = None
 
         def confirmar_retirada(_):
@@ -1141,7 +1130,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                     valor=val,
                     conta_id=conta_escolhida,
                     descricao=txt_desc.value.strip() or f"Resgate / Retirada · {nome}",
-                    data_resgate=date.today().isoformat(),
+                    data_resgate=campo_data_retirada.iso_value,
                 )
                 mostrar_feedback(
                     page,
@@ -1183,6 +1172,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                         ),
                         txt_valor,
                         row_atalhos_ret,
+                        campo_data_retirada,
                         ft.Column([
                             ft.Text("Para qual Conta Bancária o dinheiro vai voltar? *", size=11.5, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
                             row_contas,
@@ -1245,46 +1235,15 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
         )
 
         data_gasto_sel = [date.today()]
-        txt_data_gasto_lbl = ft.Text(
-            formatar_data_amigavel(data_gasto_sel[0]),
-            size=12,
-            weight=ft.FontWeight.W_600,
-            color=T.TEXT_PRIMARY,
-        )
-
-        def _ao_selecionar_data_gasto(nova_dt: date):
-            data_gasto_sel[0] = nova_dt
-            txt_data_gasto_lbl.value = formatar_data_amigavel(nova_dt)
-            try:
-                txt_data_gasto_lbl.update()
-            except Exception:
-                pass
-
-        card_data_gasto = ft.Container(
-            content=ft.Row([
-                ft.Container(
-                    content=ft.Icon(ft.Icons.CALENDAR_MONTH_ROUNDED, color=T.PRIMARY, size=16),
-                    padding=pad(all_=6),
-                    bgcolor=T.SURFACE_ALT,
-                    border_radius=8,
-                ),
-                ft.Column([
-                    ft.Text("Data do Pagamento *" if eh_divida else "Data do Gasto *", size=10.5, color=T.TEXT_MUTED),
-                    txt_data_gasto_lbl,
-                ], spacing=1, expand=True),
-                ft.Icon(ft.Icons.ARROW_DROP_DOWN_ROUNDED, color=T.TEXT_MUTED, size=20),
-            ], vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            padding=pad(h=10, v=8),
-            bgcolor=T.SURFACE,
-            border_radius=10,
-            border=borda(1, T.BORDER),
-            ink=True,
-            on_click=lambda _: abrir_seletor_data_modal(
-                page=page,
-                data_inicial=data_gasto_sel[0],
-                on_select=_ao_selecionar_data_gasto,
-                titulo="Selecionar Data",
-            ),
+        card_data_gasto = DatePickerField(
+            page=page,
+            label="Data do Pagamento *" if eh_divida else "Data do Gasto *",
+            data_inicial=data_gasto_sel[0],
+            on_change=lambda nova_dt: data_gasto_sel.__setitem__(0, nova_dt),
+            mostrar_atalhos=True,
+            atalhos=("ontem", "hoje"),
+            titulo_modal="Selecionar Data",
+            compacto=True,
         )
 
         modal = None

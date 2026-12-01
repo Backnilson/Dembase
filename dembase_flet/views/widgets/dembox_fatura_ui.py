@@ -221,8 +221,20 @@ def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = Non
         padrao = str((box.get("cartoes") or {}).get("conta_debito_id") or contas[0]["id"])
         if padrao not in {str(c["id"]) for c in contas}:
             padrao = str(contas[0]["id"])
+        from views.widgets.date_picker_field import DatePickerField
+
         conta_sel = [padrao]
         campo = _campo_valor("Valor a pagar (R$) *", sit.fatura)
+        campo_data_pag = DatePickerField(
+            page=page,
+            label="Data do Pagamento",
+            data_inicial=date.today(),
+            mostrar_atalhos=True,
+            atalhos=("ontem", "hoje"),
+            titulo_modal="Data do Pagamento da Fatura",
+            cor_destaque="#8B5CF6",
+            compacto=True,
+        )
         dd = ft.Dropdown(
             label="Pagar com a conta", value=padrao,
             options=[ft.dropdown.Option(key=str(c["id"]), text=c.get("nome", "Conta")) for c in contas],
@@ -239,8 +251,8 @@ def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = Non
                 return
 
             def acao():
-                r = db.pagar_fatura_box(box["id"], sit.fatura_id, conta_sel[0], v, date.today().isoformat())
-                dt = date.today().strftime("%d/%m/%Y")
+                r = db.pagar_fatura_box(box["id"], sit.fatura_id, conta_sel[0], v, campo_data_pag.iso_value)
+                dt = campo_data_pag.br_value
                 if r.get("quitada"):
                     return f"Fatura paga: {formatar_moeda(v)} em {dt}."
                 return f"Pagamento parcial de {formatar_moeda(v)} em {dt}. Restam {formatar_moeda(r.get('restante', 0))}."
@@ -250,7 +262,7 @@ def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = Non
         _dialogo(f"Pagar Fatura · {box['nome']}", ft.Icons.PAYMENTS_ROUNDED, "#8B5CF6", [
             _info(f"Fatura: {formatar_moeda(sit.fatura)} · vence {_fmt_data(sit.vencimento)} · "
                   f"Guardado: {formatar_moeda(sit.guardado)}"),
-            dd, campo,
+            dd, campo, campo_data_pag,
             _info("Aceita pagamento parcial. Debita o box e a conta; não cria despesa nos Potes.", T.TEXT_MUTED),
         ], "Confirmar Pagamento", confirmar)
 

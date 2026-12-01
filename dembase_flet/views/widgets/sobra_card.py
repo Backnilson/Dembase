@@ -82,6 +82,9 @@ def calcular_rateio_sobra(
         sobra_proj = cl["sobra_livre_projetada"]
         sobra_mes = cl.get("sobra_mes", cl["teto_orcamento"])
 
+        em_deficit_real = (rec - desp) < -0.005 and sobra_livre <= 0.005
+        tem_sobra_real = (sobra_livre > 0.005) or (not eh_mes_fechado and sobra_mes > 0.005 and not em_deficit_real)
+
         return {
             "receitas": rec,
             "despesas": desp,
@@ -90,9 +93,9 @@ def calcular_rateio_sobra(
             "sobra_projetada": sobra_proj,
             "teto_caixa_livre": cl["teto_orcamento"],
             "pct_caixa_livre": cl["pct_orcamento"],
-            "tem_sobra": sobra_mes > 0.005 or sobra_livre > 0.005,
-            "zerada": abs(sobra_mes) < 0.005 and abs(sobra_livre) < 0.005,
-            "em_deficit": (rec - desp) < -0.005 and sobra_mes <= 0.005,
+            "tem_sobra": tem_sobra_real,
+            "zerada": abs(sobra_mes) < 0.005 and abs(sobra_livre) < 0.005 and not em_deficit_real,
+            "em_deficit": em_deficit_real,
             "deficit": round(abs(rec - desp), 2) if (rec - desp) < -0.005 else 0.0,
             "pct_investimento": pct_inv,
             "pct_livre": pct_livre,

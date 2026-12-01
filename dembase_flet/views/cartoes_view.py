@@ -605,12 +605,16 @@ def criar_view_cartoes(
             **T.dropdown_estilo(),
         )
 
-        txt_data_pag = ft.TextField(
+        from views.widgets.date_picker_field import DatePickerField
+
+        txt_data_pag = DatePickerField(
+            page=page,
             label="Data do Pagamento",
-            value=date.today().isoformat(),
-            read_only=True,
-            prefix_icon=ft.Icons.CALENDAR_TODAY_ROUNDED,
-            **T.campo_estilo(),
+            data_inicial=date.today(),
+            mostrar_atalhos=True,
+            atalhos=("ontem", "hoje"),
+            titulo_modal="Data do Pagamento da Fatura",
+            cor_destaque=T.RECEITA,
         )
 
         txt_aviso_saldo = ft.Text(
@@ -698,7 +702,7 @@ def criar_view_cartoes(
                     db.liquidar_pagamento_fatura,
                     fid,
                     dd_conta_origem.value,
-                    txt_data_pag.value or date.today().isoformat(),
+                    txt_data_pag.iso_value,
                     valor_pendente,
                 )
                 fechar_dialogo(page, modal_pagar)

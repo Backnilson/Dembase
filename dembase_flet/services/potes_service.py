@@ -7,10 +7,86 @@ Orquestra a lógica de potes (core/potes.py) com a persistência
 """
 from __future__ import annotations
 
+from datetime import date
+import calendar
+import time
 from decimal import Decimal
 
 from core import potes as P
 from services import supabase_client as db
+
+_CACHE_POTES_UI_MES: dict[str, dict] = {}
+_TTL_POTES_UI_MES = 300.0
+
+
+def registrar_resumo_potes_ui_mes(ano: int, mes: int, resumo_ui: dict | None) -> None:
+    """Registra em RAM o resumo final dos 6 Potes (já mesclado com o motor dinâmico) para o mês."""
+    if not isinstance(resumo_ui, dict) or not resumo_ui.get("potes"):
+        return
+    try:
+        chave = f"{int(ano):04d}-{int(mes):02d}"
+        _CACHE_POTES_UI_MES[chave] = {
+            "dados": dict(resumo_ui),
+            "expira_em": time.monotonic() + _TTL_POTES_UI_MES,
+        }
+    except Exception:
+        pass
+
+
+def obter_resumo_potes_cache_mes(ano: int, mes: int) -> dict | None:
+    """
+    Lê o resumo dos 6 Potes EXCLUSIVAMENTE da memória RAM (0 requisições HTTP).
+    Prioriza o snapshot mesclado do Dashboard (`_CACHE_POTES_UI_MES`) e faz fallback
+    para o cache `potes_resumo` do `supabase_client`.
+    """
+    agora = time.monotonic()
+    # Se o cache central de potes_resumo foi invalidado (ex: após salvar lançamento), limpa o espelho UI
+    cache_central = getattr(db, "_CACHE_RAM", {}).get("potes_resumo")
+    if isinstance(cache_central, dict) and not cache_central and _CACHE_POTES_UI_MES:
+        _CACHE_POTES_UI_MES.clear()
+
+    chave = f"{int(ano):04d}-{int(mes):02d}"
+    entrada = _CACHE_POTES_UI_MES.get(chave)
+    if entrada and agora < float(entrada.get("expira_em") or 0.0):
+        dados = entrada.get("dados")
+        if isinstance(dados, dict) and dados.get("potes"):
+            return dict(dados)
+
+    # Fallback: procura no cache RAM central `potes_resumo` por chave do mês correspondente
+    if isinstance(cache_central, dict):
+        prefixo = f"{int(ano):04d}-{int(mes):02d}-01_{int(ano):04d}-{int(mes):02d}-"
+        for k, v in cache_central.items():
+            if not str(k).startswith(prefixo) or not isinstance(v, dict):
+                continue
+            if agora < float(v.get("expira_em") or 0.0):
+                dados = v.get("dados")
+                if isinstance(dados, dict) and dados.get("potes"):
+                    return dict(dados)
+    return None
+
+
+def carregar_resumo_potes_mes_bg(ano: int, mes: int, piso_custos_fixos: float = 1150.0) -> dict | None:
+    """
+    Carrega o resumo dos 6 Potes de um mês específico (usado em background no modal
+    apenas quando o usuário troca a data/fatura para um mês ainda não presente em RAM).
+    """
+    cached = obter_resumo_potes_cache_mes(ano, mes)
+    if cached:
+        return cached
+    try:
+        ultimo_dia = calendar.monthrange(int(ano), int(mes))[1]
+        di = f"{int(ano):04d}-{int(mes):02d}-01"
+        df = f"{int(ano):04d}-{int(mes):02d}-{ultimo_dia:02d}"
+        resumo = db.obter_resumo_potes(di, df, piso_custos_fixos=float(piso_custos_fixos)) or {}
+        if isinstance(resumo, dict) and resumo.get("potes"):
+            resumo = dict(resumo)
+            resumo.setdefault("mes_referencia", int(mes))
+            resumo.setdefault("ano_referencia", int(ano))
+            registrar_resumo_potes_ui_mes(ano, mes, resumo)
+            return resumo
+    except Exception:
+        pass
+    return None
 
 
 def carregar_potes(mes: int | None = None, ano: int | None = None) -> list[P.Pote]:

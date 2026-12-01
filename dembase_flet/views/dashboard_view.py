@@ -364,13 +364,15 @@ def criar_view_dashboard(
 
 
 
+        eh_fechado = bool(dados.get("eh_mes_fechado", False))
+
         if dados.get("tem_sobra"):
 
             # Destaca em tamanho maior o valor Livre no card Caixa Livre (blindado pelo Teto Seguro se ativo)
 
             txt_caixa_livre.value = formatar_moeda(livre_val)
 
-            if tem_armadilha and travado:
+            if tem_armadilha and travado and not eh_fechado:
 
                 txt_caixa_livre.color = "#06B6D4" if teto_seguro > 0 else T.WARNING
 
@@ -385,6 +387,22 @@ def criar_view_dashboard(
                 )
 
                 txt_sub_caixa_livre.color = "#06B6D4" if teto_seguro > 0 else T.WARNING
+
+            elif eh_fechado:
+
+                txt_caixa_livre.color = T.PRIMARY
+
+                txt_sub_caixa_livre.value = (
+
+                    "Sobra real do mês · Ocultar detalhes"
+
+                    if expandido
+
+                    else "Sobra real do mês · Toque p/ ver detalhes"
+
+                )
+
+                txt_sub_caixa_livre.color = T.TEXT_MUTED
 
             else:
 
@@ -404,7 +422,9 @@ def criar_view_dashboard(
 
         elif dados.get("em_deficit"):
 
-            txt_caixa_livre.value = formatar_moeda(sobra_val)
+            def_val = float(dados.get("deficit", 0.0) or 0.0)
+
+            txt_caixa_livre.value = f"-{formatar_moeda(def_val)}" if def_val > 0.005 else formatar_moeda(sobra_val)
 
             txt_caixa_livre.color = T.DESPESA
 
@@ -974,6 +994,18 @@ def criar_view_dashboard(
                     r_potes_ui["potes"] = potes_finais
             except Exception as ex_pot:
                 print(f"[DashboardView] Aviso ao mesclar potes: {ex_pot}")
+
+            try:
+                from services import potes_service as _potes_svc_cache
+                _potes_svc_cache.registrar_resumo_potes_ui_mes(a, m, r_potes_ui)
+            except Exception:
+                pass
+
+            try:
+                import services.potes_service as _potes_svc
+                _potes_svc.registrar_resumo_potes_ui_mes(a, m, r_potes_ui)
+            except Exception:
+                pass
 
             # Runtime invariant check: Integridade dos 6 Potes
             tot_desp_efetiva = float(r_potes_ui.get("total_gasto", 0) or desp or 0)

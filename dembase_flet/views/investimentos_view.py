@@ -34,6 +34,7 @@ from core.responsive import is_mobile
 from views.shell_view import criar_shell
 from views.widgets.clickable_card import kpi_clicavel
 from views.widgets.custom_date_picker import abrir_seletor_data_modal
+from views.widgets.date_picker_field import DatePickerField
 import services.supabase_client as db
 
 ROTA_INVESTIMENTOS = "/investimentos"
@@ -981,18 +982,16 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
         )
 
         dt_sel_ref = [date.today().isoformat()]
-        btn_data = ft.OutlinedButton(
-            content=ft.Text(formatar_data_br(dt_sel_ref[0])),
-            icon=ft.Icons.CALENDAR_MONTH_ROUNDED,
-            style=ft.ButtonStyle(color=T.TEXT_PRIMARY),
-            on_click=lambda _: abrir_seletor_data_modal(page, dt_sel_ref[0], lambda nova_dt: _atualizar_data(nova_dt)),
+        campo_data_aporte = DatePickerField(
+            page=page,
+            label="Data do Aporte",
+            data_inicial=date.today(),
+            on_change=lambda nova_dt: dt_sel_ref.__setitem__(0, nova_dt.isoformat()),
+            mostrar_atalhos=True,
+            atalhos=("ontem", "hoje"),
+            titulo_modal="Data do Aporte",
+            compacto=True,
         )
-
-        def _atualizar_data(nova_dt):
-            dt_iso = nova_dt.isoformat() if hasattr(nova_dt, "isoformat") else str(nova_dt)
-            dt_sel_ref[0] = dt_iso
-            btn_data.content = ft.Text(formatar_data_br(dt_iso))
-            btn_data.update()
 
         txt_desc = ft.TextField(
             label="Descrição (Opcional)",
@@ -1119,13 +1118,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                         ft.Text("Escolha o cofre de destino:", size=12, color=T.TEXT_MUTED),
                         row_cofres,
                         txt_valor,
-                        ft.Row(
-                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                            controls=[
-                                ft.Text("Data do Aporte:", size=12, color=T.TEXT_MUTED),
-                                btn_data,
-                            ],
-                        ),
+                        campo_data_aporte,
                         txt_desc,
                         ft.Divider(color=T.BORDER, height=1),
                         ft.Row(
@@ -1202,18 +1195,16 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
         )
 
         dt_sel_rend_ref = [date.today().isoformat()]
-        btn_data_rend = ft.OutlinedButton(
-            content=ft.Text(formatar_data_br(dt_sel_rend_ref[0])),
-            icon=ft.Icons.CALENDAR_MONTH_ROUNDED,
-            style=ft.ButtonStyle(color=T.TEXT_PRIMARY),
-            on_click=lambda _: abrir_seletor_data_modal(page, dt_sel_rend_ref[0], lambda nova_dt: _atualizar_dt_rend(nova_dt)),
+        campo_data_rend = DatePickerField(
+            page=page,
+            label="Data do Rendimento",
+            data_inicial=date.today(),
+            on_change=lambda nova_dt: dt_sel_rend_ref.__setitem__(0, nova_dt.isoformat()),
+            mostrar_atalhos=True,
+            atalhos=("ontem", "hoje"),
+            titulo_modal="Data do Rendimento",
+            compacto=True,
         )
-
-        def _atualizar_dt_rend(nova_dt):
-            dt_iso = nova_dt.isoformat() if hasattr(nova_dt, "isoformat") else str(nova_dt)
-            dt_sel_rend_ref[0] = dt_iso
-            btn_data_rend.content = ft.Text(formatar_data_br(dt_iso))
-            btn_data_rend.update()
 
         txt_desc_rend = ft.TextField(
             label="Descrição (Opcional)",
@@ -1275,13 +1266,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                             ),
                         ),
                         txt_valor_rendimento,
-                        ft.Row(
-                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                            controls=[
-                                ft.Text("Data do Rendimento:", size=12, color=T.TEXT_MUTED),
-                                btn_data_rend,
-                            ],
-                        ),
+                        campo_data_rend,
                         txt_desc_rend,
                     ],
                 )
@@ -1406,18 +1391,16 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
         )
 
         dt_sel_resg_ref = [date.today().isoformat()]
-        btn_dt_resg = ft.OutlinedButton(
-            content=ft.Text(formatar_data_br(dt_sel_resg_ref[0])),
-            icon=ft.Icons.CALENDAR_MONTH_ROUNDED,
-            style=ft.ButtonStyle(color=T.TEXT_PRIMARY),
-            on_click=lambda _: abrir_seletor_data_modal(page, dt_sel_resg_ref[0], lambda nova_dt: _atualizar_dt_resg(nova_dt)),
+        campo_data_resg = DatePickerField(
+            page=page,
+            label="Data do Resgate",
+            data_inicial=date.today(),
+            on_change=lambda nova_dt: dt_sel_resg_ref.__setitem__(0, nova_dt.isoformat()),
+            mostrar_atalhos=True,
+            atalhos=("ontem", "hoje"),
+            titulo_modal="Data do Resgate",
+            compacto=True,
         )
-
-        def _atualizar_dt_resg(nova_dt):
-            dt_iso = nova_dt.isoformat() if hasattr(nova_dt, "isoformat") else str(nova_dt)
-            dt_sel_resg_ref[0] = dt_iso
-            btn_dt_resg.content = ft.Text(formatar_data_br(dt_iso))
-            btn_dt_resg.update()
 
         sw_creditar_conta = ft.Switch(value=False, active_color=T.PRIMARY)
         dropdown_conta_resg = ft.Dropdown(
@@ -1473,13 +1456,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                     controls=[
                         ft.Text(f"Saldo atual disponível: {formatar_moeda(saldo_disp)}", size=12, color=T.TEXT_MUTED),
                         txt_valor_resg,
-                        ft.Row(
-                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                            controls=[
-                                ft.Text("Data do Resgate:", size=12, color=T.TEXT_MUTED),
-                                btn_dt_resg,
-                            ],
-                        ),
+                        campo_data_resg,
                         ft.Divider(color=T.BORDER, height=1),
                         ft.Row(
                             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,

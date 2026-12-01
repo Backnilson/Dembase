@@ -3574,7 +3574,7 @@ def listar_faturas_opcoes_cartao(cartao_id: str) -> list[dict]:
 
 
 
-    for offset_mes in range(-1, 13):
+    for offset_mes in range(-3, 9):
 
 
 
@@ -16384,9 +16384,12 @@ def gerar_recorrentes_pendentes(ate: str = None) -> dict:
 
 
 def atualizar_serie(serie_id: str, dados: dict, a_partir_de: str = None) -> dict:
-
-
-
+    invalidar_cache('lancamentos')
+    invalidar_cache('cartoes')
+    invalidar_cache('faturas')
+    invalidar_cache('contas')
+    invalidar_cache('potes_resumo')
+    invalidar_cache('dashboard')
     _sanitizar_regra_lancamento(dados)
 
 

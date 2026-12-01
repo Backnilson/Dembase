@@ -400,6 +400,7 @@ def abrir_lancamento(
 
             # Resolução da Fatura Manual (se selecionada pelo usuário)
             fatura_id_final = None
+            fatura_destino_obj = None
             if state.eh_credito and cartao_id_final and state.fatura_id:
                 fat_str = str(state.fatura_id).strip()
                 if fat_str.startswith("futura_"):
@@ -411,19 +412,76 @@ def abrir_lancamento(
                         )
                         if fat_obj and fat_obj.get("id"):
                             fatura_id_final = str(fat_obj["id"])
+                            fatura_destino_obj = fat_obj
                     except Exception as ex_fat:
                         print(f"[LancamentoSheet] Aviso ao criar fatura futura: {ex_fat}")
                 else:
                     fatura_id_final = fat_str
+                    try:
+                        fatura_destino_obj = db.obter_fatura_por_id(fatura_id_final)
+                    except Exception:
+                        fatura_destino_obj = None
 
             if state.eh_credito:
-                status_final = (
-                    "Pago"
-                    if (is_edicao and str(state.fatura_status or "").lower() == "paga" and not state.fatura_foi_alterada)
-                    else "Pendente"
+                st_fat_dest = str((fatura_destino_obj or {}).get("status") or "").lower()
+                fat_dest_liquidada = (
+                    st_fat_dest == "paga"
+                    and (
+                        float((fatura_destino_obj or {}).get("valor_pago") or 0) > 0
+                        or bool((fatura_destino_obj or {}).get("data_pagamento"))
+                    )
                 )
+                if fat_dest_liquidada:
+                    status_final = "Pago"
+                elif is_edicao and str(state.fatura_status or "").lower() == "paga" and not state.fatura_foi_alterada:
+                    status_final = "Pago"
+                else:
+                    status_final = "Pendente"
             else:
                 status_final = "Pago" if (state.status_pago or state.eh_transferencia or eh_cx) else "Pendente"
+
+            pote_id_final = None
+            if state.eh_despesa:
+                import uuid as _uuid_mod
+
+                def _eh_uuid_valido(val) -> bool:
+                    if not val:
+                        return False
+                    try:
+                        _uuid_mod.UUID(str(val).strip())
+                        return True
+                    except (ValueError, TypeError, AttributeError):
+                        return False
+
+                potes_disp = getattr(form, "_potes_cache", None) or []
+                if not potes_disp:
+                    try:
+                        potes_disp = potes_svc.carregar_potes() or []
+                    except Exception:
+                        potes_disp = []
+
+                cand_pote = str(state.pote_id).strip() if state.pote_id else ""
+                if cand_pote and _eh_uuid_valido(cand_pote):
+                    ids_reais = {
+                        str(getattr(p, "id", None) or (p.get("id") if isinstance(p, dict) else "")).strip().lower():
+                        str(getattr(p, "id", None) or (p.get("id") if isinstance(p, dict) else "")).strip()
+                        for p in potes_disp
+                    }
+                    if ids_reais and cand_pote.lower() in ids_reais:
+                        pote_id_final = ids_reais[cand_pote.lower()]
+                    else:
+                        pote_id_final = cand_pote
+                elif potes_disp:
+                    regra_alvo = str(state.regra or "").strip().lower()
+                    for p in potes_disp:
+                        p_id_cand = str(getattr(p, "id", None) or (p.get("id") if isinstance(p, dict) else "")).strip()
+                        if _eh_uuid_valido(p_id_cand) and obter_regra_pote(p_id_cand, potes_disp).lower() == regra_alvo:
+                            pote_id_final = p_id_cand
+                            break
+                    if not pote_id_final:
+                        primeiro_id = str(getattr(potes_disp[0], "id", None) or (potes_disp[0].get("id") if isinstance(potes_disp[0], dict) else "")).strip()
+                        if _eh_uuid_valido(primeiro_id):
+                            pote_id_final = primeiro_id
 
             dados = {
                 "tipo": tipo_db,
@@ -440,11 +498,13 @@ def abrir_lancamento(
                 "categoria_id": cat_id_final,
                 "subcategoria_id": subcat_id_final,
                 "destino_id": destino_id_final,
-                "regra": obter_regra_pote(state.regra or state.pote_id, getattr(form, "_potes_cache", None)) if state.eh_despesa else None,
-                "pote_id": str(state.pote_id) if (state.eh_despesa and state.pote_id) else None,
+                "regra": obter_regra_pote(pote_id_final or state.regra or state.pote_id, getattr(form, "_potes_cache", None)) if state.eh_despesa else None,
+                "pote_id": pote_id_final,
                 "caixinha_id": caixinha_id_final,
                 "membro_id": state.membro_id if state.membro_id else None,
             }
+            if state.eh_credito and fatura_destino_obj and fatura_destino_obj.get("data_vencimento"):
+                dados["data_vencimento"] = str(fatura_destino_obj["data_vencimento"])[:10]
 
             if is_edicao:
                 if not state.lancamento_id:
@@ -466,11 +526,12 @@ def abrir_lancamento(
                         raise RuntimeError(res_redim.get("erro", "Erro ao redimensionar parcelas."))
 
                 # 2. Deslocamento de Fatura (se alterada)
-                if state.fatura_foi_alterada and state.fatura_id:
-                    if state.is_compra_parcelada and state.serie_id and not state.is_fixa and not state.recorrente_id:
+                faturas_para_recalcular: list[str] = []
+                if state.fatura_foi_alterada:
+                    if fatura_id_final and state.is_compra_parcelada and state.serie_id and not state.is_fixa and not state.recorrente_id:
                         res_desloc = db.deslocar_faturas_parcelamento(
                             state.lancamento_id,
-                            state.fatura_id,
+                            fatura_id_final,
                             aplicar_cascata=aplicar_cascata,
                         )
                         if not res_desloc.get("sucesso", True):
@@ -485,13 +546,12 @@ def abrir_lancamento(
                             max_d = calendar.monthrange(n_ano, n_mes)[1]
                             dados["data"] = str(date(n_ano, n_mes, min(d.day, max_d)))
                     else:
-                        dados["fatura_id"] = state.fatura_id
-                        fats_recalc = [f for f in [state.fatura_id_original, state.fatura_id] if f]
-                        if fats_recalc:
-                            try:
-                                db.recalcular_totais_faturas(fats_recalc)
-                            except Exception:
-                                pass
+                        # Lançamento único (inclui Ajuste de Fatura): garante UUID real resolvido
+                        dados["fatura_id"] = fatura_id_final
+                        faturas_para_recalcular = [
+                            str(f) for f in [state.fatura_id_original, fatura_id_final]
+                            if f and not str(f).startswith("futura_")
+                        ]
 
                 # 3. Atualização do registro corrente
                 if state.eh_credito and not state.is_fixa and state.quantidade > 1:
@@ -501,6 +561,13 @@ def abrir_lancamento(
                         dados["parcela_atual"] = state.parcela_atual
 
                 db.atualizar_lancamento(state.lancamento_id, dados)
+
+                # Recalcula totais das faturas envolvidas (origem e destino) APÓS persistir o update
+                if faturas_para_recalcular:
+                    try:
+                        db.recalcular_totais_faturas(list(dict.fromkeys(faturas_para_recalcular)))
+                    except Exception:
+                        pass
                 if hasattr(db, "registrar_memoria_evolutiva_lancamento"):
                     try:
                         db.registrar_memoria_evolutiva_lancamento(

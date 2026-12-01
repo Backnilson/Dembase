@@ -294,9 +294,9 @@ def test_4_gps_aportes_anti_negativo_e_radar_renda_extra():
 
 
 def test_5_modal_metas_dinamico_e_mes_fechado_intacto():
-    """Checklist #5: Modal Ajustar Metas sincronizado + histórico fechado preservado."""
-    # Histórico fechado (ex: Outubro/2026) mantém porcentagens salvas intactas
-    res_fech = P.calcular_arquitetura_unificada_potes(
+    """Checklist #5: Regra unificada em meses fechados (Out/Nov 2026) + Modal Ajustar Metas."""
+    # 1) Outubro/2026 (Mês fechado em déficit: Receitas 4.842,81 | Despesas 6.336,80)
+    res_out = P.calcular_arquitetura_unificada_potes(
         receitas=4842.81,
         potes=[
             {"posicao": 1, "nome": "Contas Fixas", "percentual": 35.0, "gasto": 2070.88},
@@ -308,8 +308,42 @@ def test_5_modal_metas_dinamico_e_mes_fechado_intacto():
         ],
         eh_mes_fechado=True,
     )
-    assert [p["percentual"] for p in res_fech["potes"]] == [35.0, 22.0, 10.0, 7.0, 1.0, 25.0]
-    assert all(p["modo_pote"] == "historico" for p in res_fech["potes"])
+    pm_out = {p["posicao"]: p for p in res_out["potes"]}
+    assert pm_out[1]["previsto"] == 2070.88 and pm_out[1]["disponivel_retido"] == 0.0
+    assert pm_out[2]["previsto"] == 697.96 and pm_out[2]["disponivel_retido"] == 0.0
+    assert pm_out[3]["previsto"] == 675.14 and pm_out[3]["disponivel_retido"] == 0.0
+    assert pm_out[5]["previsto"] == 0.0 and pm_out[5]["disponivel_retido"] == 0.0
+    assert pm_out[6]["previsto"] == 710.43 and pm_out[6]["restante"] == 0.0
+    assert pm_out[4]["previsto"] == 688.40
+    assert pm_out[4]["excedido"] is True and pm_out[4]["excedido_valor"] == 1493.99
+
+    # 2) Novembro/2026 (Mês fechado positivo: Receitas 7.634,63 | Despesas 7.303,14 -> Sobra real R$ 331,49)
+    res_nov = P.calcular_arquitetura_unificada_potes(
+        receitas=7634.63,
+        potes=[
+            {"posicao": 1, "nome": "Contas Fixas", "percentual": 35.0, "gasto": 1156.40},
+            {"posicao": 2, "nome": "Dia a Dia",    "percentual": 15.0, "gasto": 1332.72},
+            {"posicao": 3, "nome": "Metas",        "percentual": 10.0, "gasto": 1524.88},
+            {"posicao": 4, "nome": "Prazeres",     "percentual": 20.0, "gasto": 2334.93},
+            {"posicao": 5, "nome": "Evolução",     "percentual": 5.0,  "gasto": 65.17},
+            {"posicao": 6, "nome": "Liberdade",    "percentual": 15.0, "gasto": 889.04},
+        ],
+        slider_pct_investimento=0.0,
+        protecao_fluxo={"menor_saldo_futuro": 0.0, "teto_seguro_gasto": 0.0},
+        travar_pelo_teto_seguro=True,
+        eh_mes_fechado=True,
+    )
+    pm_nov = {p["posicao"]: p for p in res_nov["potes"]}
+    assert pm_nov[1]["previsto"] == 1156.40 and pm_nov[1]["disponivel_retido"] == 0.0
+    assert pm_nov[2]["previsto"] == 1332.72 and pm_nov[2]["disponivel_retido"] == 0.0
+    assert pm_nov[3]["previsto"] == 1524.88 and pm_nov[3]["disponivel_retido"] == 0.0
+    assert pm_nov[5]["previsto"] == 65.17 and pm_nov[5]["disponivel_retido"] == 0.0
+    assert pm_nov[6]["previsto"] == 889.04 and pm_nov[6]["restante"] == 0.0
+    assert pm_nov[4]["previsto"] == 2666.42
+    assert pm_nov[4]["restante"] == 331.49 and pm_nov[4]["excedido"] is False
+    assert res_nov["caixa_livre"]["prazeres_disponivel_hoje"] == 331.49
+    assert res_nov["caixa_livre"]["sobra_livre_disponivel"] == 331.49
+    assert res_nov["blindagem"]["tem_armadilha_fluxo"] is False
 
     # Modal 'Ajustar metas do mês' monta com modos Auto, botão 'Usar mês anterior' e slider '% Guardar'
     registros = [

@@ -444,61 +444,62 @@ def calcular_arquitetura_unificada_potes(
     bonus6 = 0.0
 
     if eh_mes_fechado:
-        # Preservação de meses passados fechados (histórico salvo intacto)
-        pct1 = round(max(0.0, min(100.0, p1["percentual_configurado"])), 2)
-        pct2 = round(max(0.0, min(100.0, p2["percentual_configurado"])), 2)
-        pct3 = round(max(0.0, min(100.0, p3["percentual_configurado"])), 2)
-        pct4 = round(max(0.0, min(100.0, p4["percentual_configurado"])), 2)
-        pct5 = round(max(0.0, min(100.0, p5["percentual_configurado"])), 2)
-        pct6 = round(max(0.0, min(100.0, p6["percentual_configurado"])), 2)
+        # ── Meses passados (já encerrados): regra unificada sem travas legadas
+        # Contas Fixas (1), Dia a Dia (2), Metas (3), Evolução (5): Auto-Ajustáveis (0 retido)
+        # Liberdade (6): Alocado = Já Guardado no mês (nunca infla Prazeres nem cria meta fantasma)
+        # Prazeres (4): Absorve a sobra ou estouro real do mês (único pote que pode ficar vermelho)
+        modo1, lim1 = "auto", g1
+        modo2, lim2 = "auto", g2
+        modo3, lim3 = "auto", g3
+        modo5, lim5 = "auto", g5
 
-        lim1 = round(rec * (pct1 / 100.0), 2) if rec > 0 else 0.0
-        lim2 = round(rec * (pct2 / 100.0), 2) if rec > 0 else 0.0
-        lim3 = round(rec * (pct3 / 100.0), 2) if rec > 0 else 0.0
-        lim4 = round(rec * (pct4 / 100.0), 2) if rec > 0 else 0.0
-        lim5 = round(rec * (pct5 / 100.0), 2) if rec > 0 else 0.0
-        lim6 = round(rec * (pct6 / 100.0), 2) if rec > 0 else 0.0
-
-        modo1 = modo2 = modo3 = modo4 = modo5 = modo6 = "historico"
-        sobra_mes = round(lim4 + lim6, 2)
+        comprometido = round(lim1 + lim2 + lim3 + lim5, 2)
+        sobra_mes = max(0.0, round(rec - comprometido, 2))
         teto_caixa_livre = sobra_mes
-        pct_caixa_livre = round(pct4 + pct6, 2)
+
+        modo6 = "fechado"
+        lim6 = g6
+        modo4 = "fechado"
+        lim4 = max(0.0, round(rec - (lim1 + lim2 + lim3 + lim5 + lim6), 2))
     else:
         # ── 1. Potes Auto-Ajustáveis (Zero Retenção): Contas Fixas (1), Metas (3), Evolução (5)
         manual_1 = _resolver_override_manual(modos_potes, 1)
         if manual_1 is not None:
-            modo1, lim1 = "manual", manual_1
+            modo1, lim1 = "manual", round(max(manual_1, g1), 2)
         else:
             modo1, lim1 = "auto", g1
 
         manual_3 = _resolver_override_manual(modos_potes, 3)
         if manual_3 is not None:
-            modo3, lim3 = "manual", manual_3
+            modo3, lim3 = "manual", round(max(manual_3, g3), 2)
         else:
             modo3, lim3 = "auto", g3
 
         manual_5 = _resolver_override_manual(modos_potes, 5)
         if manual_5 is not None:
-            modo5, lim5 = "manual", manual_5
+            modo5, lim5 = "manual", round(max(manual_5, g5), 2)
         else:
             modo5, lim5 = "auto", g5
 
         # ── 2. Dia a Dia (pos 2) — Base Mês Anterior (Com Colchão) ou Manual Rápido
+        # Se o gasto real ultrapassar o teto base, expande automaticamente para max(teto_base, g2)
+        # (absorvendo a diferença da sobra/Prazeres sem deixar Dia a Dia vermelho).
         manual_2 = (
             round(max(0.0, float(dia_a_dia_teto_manual)), 2)
             if dia_a_dia_teto_manual is not None
             else _resolver_override_manual(modos_potes, 2)
         )
         if manual_2 is not None:
-            modo2, lim2 = "manual", manual_2
+            modo2, teto_base_2 = "manual", manual_2
         elif gastos_ant[2] > 0:
-            modo2, lim2 = "base_anterior", gastos_ant[2]
+            modo2, teto_base_2 = "base_anterior", gastos_ant[2]
         elif media3m_p2 > 0:
-            modo2, lim2 = "media_3m", media3m_p2
+            modo2, teto_base_2 = "media_3m", media3m_p2
         elif rec > 0:
-            modo2, lim2 = "percentual", round(rec * (max(0.0, min(100.0, p2["percentual_configurado"])) / 100.0), 2)
+            modo2, teto_base_2 = "percentual", round(rec * (max(0.0, min(100.0, p2["percentual_configurado"])) / 100.0), 2)
         else:
-            modo2, lim2 = "base_anterior", 0.0
+            modo2, teto_base_2 = "base_anterior", 0.0
+        lim2 = round(max(teto_base_2, g2), 2)
 
         # Suporte opcional caso o usuário libere explicitamente sobra de um pote retido/manual (ex.: Dia a Dia)
         limites_map = {1: lim1, 2: lim2, 3: lim3, 5: lim5}
@@ -512,45 +513,44 @@ def calcular_arquitetura_unificada_potes(
         # ── 3. Sobra do Mês (Caixa Livre Total)
         # Sobra = Receitas - (Contas Fixas + Teto Dia a Dia + Metas + Evolução), mínimo R$ 0,00.
         # Nota: Prazeres (g4) NUNCA entra aqui (Regra de Isolamento Absoluto)!
-        comprometido = round(
-            max(lim1, g1) + max(lim2, g2) + max(lim3, g3) + max(lim5, g5),
-            2,
-        )
+        comprometido = round(lim1 + lim2 + lim3 + lim5, 2)
         sobra_mes = max(0.0, round(rec - comprometido, 2))
         teto_caixa_livre = sobra_mes
 
-        # ── 4. Divisão Dinâmica da Sobra: Liberdade (X%) & Prazeres (100 - X)%
+        # ── 4. Divisão Dinâmica da Sobra: Liberdade (X%) & Prazeres (Restante)
+        # REGRA INVIOLÁVEL: alocado em Liberdade NUNCA é menor que o valor JÁ GUARDADO no mês (g6).
         modo4 = "sobra"
         modo6 = "sobra"
-        lim6 = round(sobra_mes * (s_inv / 100.0), 2)
-        lim4 = max(0.0, round(sobra_mes - lim6, 2))
+        meta_slider_lib = round(sobra_mes * (s_inv / 100.0), 2)
+        lim6 = round(max(meta_slider_lib, g6), 2)
+        lim4 = max(0.0, round(rec - (lim1 + lim2 + lim3 + lim5 + lim6), 2))
 
         bonus_total_lib = round(sum(liberado_valor.values()), 2)
         if bonus_total_lib > 0.005:
             bonus6 = round(bonus_total_lib * (s_inv / 100.0), 2)
             bonus4 = round(bonus_total_lib - bonus6, 2)
 
-        # Porcentagens como consequência dos valores reais sobre a receita do mês
-        if rec > 0:
-            pcts_raw = [
-                round((lim1 / rec) * 100.0, 2),
-                round((lim2 / rec) * 100.0, 2),
-                round((lim3 / rec) * 100.0, 2),
-                round((lim4 / rec) * 100.0, 2),
-                round((lim5 / rec) * 100.0, 2),
-                round((lim6 / rec) * 100.0, 2),
-            ]
-            soma_lims = round(lim1 + lim2 + lim3 + lim4 + lim5 + lim6, 2)
-            if abs(soma_lims - rec) <= 0.02:
-                diff_pct = round(100.0 - sum(pcts_raw), 2)
-                if abs(diff_pct) <= 0.06 and diff_pct != 0:
-                    idx_maior = max(range(6), key=lambda i: pcts_raw[i])
-                    pcts_raw[idx_maior] = round(pcts_raw[idx_maior] + diff_pct, 2)
-            pct1, pct2, pct3, pct4, pct5, pct6 = pcts_raw
-            pct_caixa_livre = round((sobra_mes / rec) * 100.0, 2)
-        else:
-            pct1 = pct2 = pct3 = pct4 = pct5 = pct6 = 0.0
-            pct_caixa_livre = 0.0
+    # Porcentagens como consequência dos valores reais sobre a receita do mês
+    if rec > 0:
+        pcts_raw = [
+            round((lim1 / rec) * 100.0, 2),
+            round((lim2 / rec) * 100.0, 2),
+            round((lim3 / rec) * 100.0, 2),
+            round((lim4 / rec) * 100.0, 2),
+            round((lim5 / rec) * 100.0, 2),
+            round((lim6 / rec) * 100.0, 2),
+        ]
+        soma_lims = round(lim1 + lim2 + lim3 + lim4 + lim5 + lim6, 2)
+        if abs(soma_lims - rec) <= 0.02:
+            diff_pct = round(100.0 - sum(pcts_raw), 2)
+            if abs(diff_pct) <= 0.06 and diff_pct != 0:
+                idx_maior = max(range(6), key=lambda i: pcts_raw[i])
+                pcts_raw[idx_maior] = round(pcts_raw[idx_maior] + diff_pct, 2)
+        pct1, pct2, pct3, pct4, pct5, pct6 = pcts_raw
+        pct_caixa_livre = round((sobra_mes / rec) * 100.0, 2)
+    else:
+        pct1 = pct2 = pct3 = pct4 = pct5 = pct6 = 0.0
+        pct_caixa_livre = 0.0
 
     # Retenções reais (Potes Auto têm retido = 0.00 garantido!)
     retido1 = max(0.0, round(lim1 - g1, 2))
@@ -571,35 +571,50 @@ def calcular_arquitetura_unificada_potes(
     sobra_livre_real = round(disp4_proj + disp6_proj, 2)
 
     # ── 6. Blindagem pelo Pior Dia (Teto Seguro) ─────────────────────────────
-    pf = protecao_fluxo if isinstance(protecao_fluxo, dict) else {}
-    tem_pf = bool(pf and ("teto_seguro_gasto" in pf or "menor_saldo_futuro" in pf))
-    menor_saldo = round(float(pf.get("menor_saldo_futuro", sobra_livre_real) or 0.0), 2) if tem_pf else sobra_livre_real
-    data_gargalo = pf.get("data_gargalo") if tem_pf else None
-    prox_entrada_dt = pf.get("proxima_entrada_data") if tem_pf else None
-    prox_entrada_val = round(float(pf.get("proxima_entrada_valor", 0.0) or 0.0), 2) if tem_pf else 0.0
-
-    res_teto = calcular_teto_seguro_gastavel(
-        sobra_projetada=sobra_livre_real,
-        menor_saldo_futuro=menor_saldo,
-        pct_investimento=s_inv,
-        travar_pelo_pior_dia=travar_pelo_teto_seguro,
-    )
-    fica_negativo = res_teto["fica_negativo_no_meio"]
-    dt_gargalo = data_gargalo
-
-    # Liberdade é SAGRADA (nunca reduzida pelo Pior Dia nem por estouro de Prazeres)
-    disp6_efetivo = disp6_proj
-    if not travar_pelo_teto_seguro:
+    # Em meses passados já encerrados, não faz sentido travar pelo "Pior Dia" futuro.
+    if eh_mes_fechado:
+        menor_saldo = sobra_livre_real
+        data_gargalo = None
+        prox_entrada_dt = None
+        prox_entrada_val = 0.0
+        fica_negativo = False
+        dt_gargalo = None
+        disp6_efetivo = disp6_proj
         disp4_efetivo = disp4_proj
-    elif tem_pf:
-        disp4_efetivo = round(max(0.0, min(disp4_proj, menor_saldo)), 2)
+        teto_seguro = disp4_efetivo
+        valor_aguardando_blindagem = 0.0
+        sobra_falsa = 0.0
+        tem_armadilha = False
     else:
-        disp4_efetivo = disp4_proj
+        pf = protecao_fluxo if isinstance(protecao_fluxo, dict) else {}
+        tem_pf = bool(pf and ("teto_seguro_gasto" in pf or "menor_saldo_futuro" in pf))
+        menor_saldo = round(float(pf.get("menor_saldo_futuro", sobra_livre_real) or 0.0), 2) if tem_pf else sobra_livre_real
+        data_gargalo = pf.get("data_gargalo") if tem_pf else None
+        prox_entrada_dt = pf.get("proxima_entrada_data") if tem_pf else None
+        prox_entrada_val = round(float(pf.get("proxima_entrada_valor", 0.0) or 0.0), 2) if tem_pf else 0.0
 
-    teto_seguro = disp4_efetivo
-    valor_aguardando_blindagem = round(max(0.0, disp4_proj - disp4_efetivo), 2)
-    sobra_falsa = valor_aguardando_blindagem
-    tem_armadilha = bool(valor_aguardando_blindagem > 0.005 or fica_negativo)
+        res_teto = calcular_teto_seguro_gastavel(
+            sobra_projetada=sobra_livre_real,
+            menor_saldo_futuro=menor_saldo,
+            pct_investimento=s_inv,
+            travar_pelo_pior_dia=travar_pelo_teto_seguro,
+        )
+        fica_negativo = res_teto["fica_negativo_no_meio"]
+        dt_gargalo = data_gargalo
+
+        # Liberdade é SAGRADA (nunca reduzida pelo Pior Dia nem por estouro de Prazeres)
+        disp6_efetivo = disp6_proj
+        if not travar_pelo_teto_seguro:
+            disp4_efetivo = disp4_proj
+        elif tem_pf:
+            disp4_efetivo = round(max(0.0, min(disp4_proj, menor_saldo)), 2)
+        else:
+            disp4_efetivo = disp4_proj
+
+        teto_seguro = disp4_efetivo
+        valor_aguardando_blindagem = round(max(0.0, disp4_proj - disp4_efetivo), 2)
+        sobra_falsa = valor_aguardando_blindagem
+        tem_armadilha = bool(valor_aguardando_blindagem > 0.005 or fica_negativo)
 
     # ── 7. Montagem dos 6 Potes Consolidados ─────────────────────────────────
     potes_resultado = [
@@ -637,12 +652,12 @@ def calcular_arquitetura_unificada_potes(
             "qtd_transacoes": p2["qtd_transacoes"],
             "restante": round(lim2 - g2, 2),
             "modo_pote": modo2,
-            "tipo_comportamento": "base_mes_anterior",
+            "tipo_comportamento": "auto_ajustavel" if modo2 == "auto" else "base_mes_anterior",
             "disponivel_retido": retido2,
-            "liberavel": bool(retido2 > 0.005),
+            "liberavel": bool(retido2 > 0.005 and not eh_mes_fechado),
             "liberado": bool(liberado_valor[2] > 0 or 2 in liberados),
             "liberado_valor": liberado_valor[2],
-            "editavel_rapido": True,
+            "editavel_rapido": not eh_mes_fechado,
         },
         {
             "id": p3["id"],

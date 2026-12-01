@@ -72,12 +72,13 @@ def card_pote(
     tipo_comp = pote.get("tipo_comportamento") or ""
     modo_pote = pote.get("modo_pote") or ""
 
-    eh_auto = (modo_pote == "auto" or tipo_comp == "auto_ajustavel") and posicao in (1, 3, 5)
-    eh_dia_a_dia = (posicao == 2 or tipo_comp == "base_mes_anterior")
+    eh_auto = (modo_pote == "auto" or tipo_comp == "auto_ajustavel") and posicao in (1, 2, 3, 5)
+    eh_dia_a_dia = (posicao == 2 or tipo_comp == "base_mes_anterior") and not eh_auto
     eh_prazeres = (posicao == 4 or tipo_comp == "caixa_livre_prazeres")
     eh_liberdade = (posicao == 6 or tipo_comp == "caixa_livre_investimento")
 
-    excedido = (gasto - previsto) > 0.005 and (previsto > 0 or eh_prazeres)
+    # Regra unificada: apenas Prazeres pode ficar vermelho ("Excedido")
+    excedido = eh_prazeres and (gasto - previsto) > 0.005
     sem_receita = previsto <= 0 and gasto <= 0 and not eh_auto
 
     ancora_extra: list[ft.Control] = []
@@ -124,13 +125,25 @@ def card_pote(
                 ft.Text(f"Mês passado: {formatar_moeda(gasto_ant)}", color=T.TEXT_MUTED, size=10.5)
             )
     elif eh_liberdade:
-        # Liberdade (Pote 6): Divisão da Sobra (Meta para Guardar)
+        # Liberdade (Pote 6): Divisão da Sobra (Meta para Guardar) ou Guardado no mês fechado
         pct = (gasto / previsto * 100) if previsto > 0 else (100.0 if gasto > 0 else 0.0)
         cor_barra, cor_valor = cor_pote, T.TEXT_PRIMARY
         bg_b, txt_b = TT.estilo_badge_adaptativo(cor_pote, solido=True)
-        badge = _badge(f"{_pct_br(perc_pote)} · Guardar", txt_b, bg=bg_b)
+        eh_fech_lib = (modo_pote == "fechado")
+        badge = _badge(
+            f"{_pct_br(perc_pote)} · {'Guardado' if eh_fech_lib else 'Guardar'}",
+            txt_b,
+            bg=bg_b,
+        )
         borda_card = borda(color=f"{cor_pote}40")
-        if previsto > 0 and restante <= 0.005:
+        if eh_fech_lib:
+            txt_restante = ft.Text(
+                "Guardado no mês! 🎉" if gasto > 0.005 else "Sem aportes no mês",
+                color=T.RECEITA if gasto > 0.005 else T.TEXT_MUTED,
+                size=11,
+                weight=ft.FontWeight.W_600 if gasto > 0.005 else ft.FontWeight.NORMAL,
+            )
+        elif previsto > 0 and restante <= 0.005:
             txt_restante = ft.Text("Meta do mês atingida! 🎉", color=T.RECEITA, size=11, weight=ft.FontWeight.W_600)
         else:
             txt_restante = ft.Text(
@@ -383,14 +396,18 @@ class SecaoPotesController:
             try:
                 m_idx = int(mes_ref)
                 nm = MESES_NOMES[m_idx - 1][:3] if 1 <= m_idx <= 12 else str(mes_ref)
-                rot_mes = f"Histórico {nm}/{ano_ref}" if eh_fechado else f"Dinâmico · {nm}/{ano_ref}"
+                rot_mes = f"Encerrado · {nm}/{ano_ref}" if eh_fechado else f"Dinâmico · {nm}/{ano_ref}"
             except Exception:
                 pass
 
         if renda > 0:
             subtitulo = (
                 f"Receita do período: {formatar_moeda(renda)} · "
-                + ("Histórico fechado preservado" if eh_fechado else "Fixos/Metas/Evolução auto-ajustáveis · Sobra dividida entre Prazeres e Liberdade")
+                + (
+                    "Mês encerrado · Potes auto-ajustados · Sobra/estouro real em Prazeres"
+                    if eh_fechado
+                    else "Fixos/Metas/Evolução auto-ajustáveis · Sobra dividida entre Prazeres e Liberdade"
+                )
             )
             badge_header = _badge(f"Receita: {formatar_moeda(renda)}", T.PRIMARY)
         else:

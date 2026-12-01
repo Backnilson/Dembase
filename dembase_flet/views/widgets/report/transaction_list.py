@@ -512,7 +512,7 @@ class TransactionList(ft.Column):
         (somente este ou este e os próximos).
         Executa UPDATE no Supabase e recarrega a lista sem formulário complexo.
         """
-        pote_id_atual = str(item.get("pote_id") or "")
+        pote_id_atual = str(item.get("pote_id") or "").strip().lower()
         desc = item.get("descricao") or item.get("categoria_nome") or "Lançamento"
         valor = float(item.get("valor", 0) or 0)
         tem_serie = bool(item.get("serie_id") or item.get("recorrente_id"))
@@ -620,7 +620,7 @@ class TransactionList(ft.Column):
             pnome = p.get("nome") or "Pote"
             pcor = p.get("cor") or T.PRIMARY
             perc = p.get("percentual") or 0
-            selecionado = bool(pid and pid == pote_id_atual)
+            selecionado = bool(pid and pid.strip().lower() == pote_id_atual)
 
             linhas_potes.append(
                 ft.Container(
@@ -966,16 +966,20 @@ class TransactionList(ft.Column):
             (item.get("potes") or {}).get("cor") if isinstance(item.get("potes"), dict) else None
         ) or T.PRIMARY
         if not pote_nome and item.get("pote_id"):
-            pid_str = str(item.get("pote_id"))
-            pt_match = next((p for p in POTES_PADRAO if str(p.get("id")) == pid_str), None)
+            pid_norm = str(item.get("pote_id")).strip().lower()
+            pt_match = None
+            try:
+                for p_db in (db.listar_potes() or []):
+                    if isinstance(p_db, dict) and str(p_db.get("id") or "").strip().lower() == pid_norm:
+                        pt_match = p_db
+                        break
+            except Exception:
+                pass
             if not pt_match:
-                try:
-                    for p_db in (db.listar_potes() or []):
-                        if isinstance(p_db, dict) and str(p_db.get("id")) == pid_str:
-                            pt_match = p_db
-                            break
-                except Exception:
-                    pass
+                pt_match = next(
+                    (p for p in POTES_PADRAO if str(p.get("id") or "").strip().lower() == pid_norm),
+                    None,
+                )
             if pt_match:
                 pote_nome = pt_match.get("nome")
                 pote_cor = pt_match.get("cor") or T.PRIMARY

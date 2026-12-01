@@ -16,6 +16,7 @@ Formulário Ultra-Rápido (< 5s) de Novo / Edição de Lançamento:
 """
 from __future__ import annotations
 
+import asyncio
 import re
 import unicodedata
 import uuid
@@ -49,6 +50,21 @@ from views.widgets.custom_date_picker import (
 )
 import services.supabase_client as db
 import services.potes_service as potes_svc
+
+
+_MESES_ABREV_POTES = ("", "Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez")
+
+
+def _fmt_pct_br(valor: float) -> str:
+    """Formata porcentagem no padrão brasileiro com vírgula (ex: 34.49 -> '34,5%', 15.0 -> '15%')."""
+    try:
+        v = float(valor or 0.0)
+    except Exception:
+        v = 0.0
+    txt = f"{v:.1f}".replace(".", ",")
+    if txt.endswith(",0"):
+        txt = txt[:-2]
+    return f"{txt}%"
 
 
 def _norm(texto: Optional[str]) -> str:
@@ -218,6 +234,13 @@ class LancamentoForm(ft.Column):
         self._todas_subcategorias_carregadas: bool = False
         self._faturas_por_cartao_cache: dict[str, list[dict]] = {}
         self._ultimo_cartao_fatura_carregado: Optional[str] = None
+        self._resumo_potes_mes: Optional[dict] = None
+        self._resumo_potes_comp: tuple[int, int] = (0, 0)
+        self._mapa_potes_status: dict[str, dict] = {}
+        self._sim_pote_seq: int = 0
+        self._bg_potes_seq: int = 0
+        self._valor_original_edicao: float = float(state.valor or 0.0) if state.lancamento_id else 0.0
+        self._pote_original_edicao: str = str(state.pote_id or "") if state.lancamento_id else ""
 
         # 1. Pré-carrega dados de negócio e pré-instancia o calendário modal para abertura em 0ms
         self._precarregar_dados_base()
@@ -378,6 +401,7 @@ class LancamentoForm(ft.Column):
             self._potes_cache = potes_svc.carregar_potes() or []
         except Exception:
             self._potes_cache = []
+        self._carregar_resumo_potes_cache()
 
     # =========================================================================
     # CONSTRUÇÃO DOS CONTROLES (ARQUITETURA TELA ÚNICA < 5 SEGUNDOS)
@@ -974,7 +998,7 @@ class LancamentoForm(ft.Column):
                     return 0.0
 
             opcoes_regra = [
-                ft.dropdown.Option(key=_p_id(p), text=f"{_p_nome(p)} ({_p_perc(p):g}%)")
+                ft.dropdown.Option(key=_p_id(p), text=f"{_p_nome(p)} ({_fmt_pct_br(_p_perc(p))})")
                 for p in self._potes_cache
             ]
             val_pote = (
@@ -1011,6 +1035,34 @@ class LancamentoForm(ft.Column):
             italic=True,
             color=T.TEXT_MUTED,
         )
+        self.lbl_resumo_pote_base = ft.Text(
+            "",
+            size=11,
+            weight=ft.FontWeight.W_500,
+            color=T.TEXT_PRIMARY,
+        )
+        self.lbl_resumo_pote_simulacao = ft.Text(
+            "",
+            size=11,
+            weight=ft.FontWeight.BOLD,
+            color=T.RECEITA,
+            visible=False,
+        )
+        self.box_resumo_pote = ft.Container(
+            padding=pad(h=10, v=7),
+            bgcolor=T.SURFACE_ALT,
+            border_radius=10,
+            border=borda(1, T.BORDER),
+            visible=False,
+            content=ft.Column(
+                spacing=3,
+                tight=True,
+                controls=[
+                    self.lbl_resumo_pote_base,
+                    self.lbl_resumo_pote_simulacao,
+                ],
+            ),
+        )
         self.wrap_chips_potes = ft.Row(spacing=6, run_spacing=6, wrap=True)
         self.sec_potes = ft.Column(
             spacing=5,
@@ -1026,6 +1078,7 @@ class LancamentoForm(ft.Column):
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 self.wrap_chips_potes,
+                self.box_resumo_pote,
                 self.lbl_dica_pote,
             ],
         )
@@ -2127,8 +2180,256 @@ class LancamentoForm(ft.Column):
         self._atualizar_opcoes_caixinhas(atualizar_ui=False)
         self._atualizar_opcoes_fatura(atualizar_ui=False)
         self._sincronizar_estado_com_ui()
+        self._sincronizar_competencia_potes(atualizar_ui=False)
+        self._atualizar_faixa_resumo_pote(atualizar_ui=False)
         self._safe_update(self)
         self._notificar_mudanca()
+
+    def _obter_competencia_potes(self) -> tuple[int, int]:
+        """Determina o (ano, mes) de competência dos 6 Potes pela fatura selecionada ou data do lançamento."""
+        if self.state.eh_credito:
+            if getattr(self.state, "fatura_manual_ano", None) and getattr(self.state, "fatura_manual_mes", None):
+                try:
+                    return int(self.state.fatura_manual_ano), int(self.state.fatura_manual_mes)
+                except (TypeError, ValueError):
+                    pass
+            if self.state.fatura_id and self.state.cartao_id:
+                faturas = self._faturas_por_cartao_cache.get(str(self.state.cartao_id)) or []
+                for f in faturas:
+                    if str(f.get("id")) == str(self.state.fatura_id):
+                        m_ref = f.get("mes_referencia") or f.get("mes")
+                        a_ref = f.get("ano_referencia") or f.get("ano")
+                        if m_ref and a_ref:
+                            try:
+                                return int(a_ref), int(m_ref)
+                            except (TypeError, ValueError):
+                                pass
+                        dv = f.get("data_vencimento")
+                        if isinstance(dv, str) and len(dv) >= 7:
+                            try:
+                                return int(dv[:4]), int(dv[5:7])
+                            except (TypeError, ValueError):
+                                pass
+        dt = self.state.data_selecionada or date.today()
+        return dt.year, dt.month
+
+    def _indexar_resumo_potes(self, resumo: Optional[dict]) -> None:
+        self._resumo_potes_mes = resumo if isinstance(resumo, dict) and resumo.get("potes") else None
+        mapa: dict[str, dict] = {}
+        if self._resumo_potes_mes:
+            for item in self._resumo_potes_mes.get("potes") or []:
+                if not isinstance(item, dict):
+                    continue
+                pid = str(item.get("id") or "").strip()
+                pos = item.get("posicao")
+                if pid:
+                    mapa[pid] = item
+                if pos is not None:
+                    mapa[f"pos:{int(pos)}"] = item
+        self._mapa_potes_status = mapa
+
+    def _carregar_resumo_potes_cache(self) -> None:
+        """Lê o resumo dos 6 Potes exclusivamente da RAM (0 requisições HTTP)."""
+        ano, mes = self._obter_competencia_potes()
+        self._resumo_potes_comp = (ano, mes)
+        try:
+            resumo = potes_svc.obter_resumo_potes_cache_mes(ano, mes)
+        except Exception:
+            resumo = None
+        self._indexar_resumo_potes(resumo)
+
+    def _sincronizar_competencia_potes(self, atualizar_ui: bool = True) -> None:
+        """Atualiza saldos dos potes ao mudar data/fatura; busca em background sem travar a UI se não estiver em RAM."""
+        ano, mes = self._obter_competencia_potes()
+        if (ano, mes) == self._resumo_potes_comp and self._resumo_potes_mes is not None:
+            return
+        self._resumo_potes_comp = (ano, mes)
+        try:
+            resumo = potes_svc.obter_resumo_potes_cache_mes(ano, mes)
+        except Exception:
+            resumo = None
+
+        if resumo:
+            self._indexar_resumo_potes(resumo)
+            self._construir_chips_potes()
+            if atualizar_ui:
+                self._safe_update(self.sec_potes)
+            return
+
+        # Não está em RAM: limpa status do mês anterior e carrega em background sem travar a UI
+        self._indexar_resumo_potes(None)
+        self._construir_chips_potes()
+        if atualizar_ui:
+            self._safe_update(self.sec_potes)
+
+        self._bg_potes_seq += 1
+        seq = self._bg_potes_seq
+        fn_task = getattr(self._page, "run_task", None) if self._page is not None else None
+        if callable(fn_task):
+            async def _carregar_bg():
+                res = await asyncio.to_thread(potes_svc.carregar_resumo_potes_mes_bg, ano, mes)
+                if seq != self._bg_potes_seq or self._obter_competencia_potes() != (ano, mes):
+                    return
+                if res:
+                    self._indexar_resumo_potes(res)
+                    self._construir_chips_potes()
+                    self._safe_update(self.sec_potes)
+            try:
+                fn_task(_carregar_bg)
+            except Exception:
+                pass
+
+    def _extrair_status_pote(self, pid: str, pos: int, pperc_fallback: float = 0.0) -> Optional[dict]:
+        st = self._mapa_potes_status.get(pid) or self._mapa_potes_status.get(f"pos:{pos}")
+        if not isinstance(st, dict):
+            return None
+        gasto = float(st.get("gasto") or 0.0)
+        previsto = float(st.get("previsto") or 0.0)
+        restante = round(previsto - gasto, 2)
+        perc_cfg = float(st.get("percentual") if st.get("percentual") is not None else pperc_fallback)
+        modo_pote = str(st.get("modo_pote") or "").strip().lower()
+        tipo_comp = str(st.get("tipo_comportamento") or "").strip().lower()
+        eh_auto = (modo_pote == "auto" or tipo_comp == "auto_ajustavel") and pos in (1, 3, 5)
+        if not eh_auto and not modo_pote and not tipo_comp and pos in (1, 3, 5):
+            # Fallback quando resumo veio direto da RPC sem mesclagem do painel_sobra
+            if previsto > 0 and abs(previsto - gasto) < 0.005:
+                eh_auto = True
+        excedido = (not eh_auto) and (restante < -0.005)
+        pct_usado = (gasto / previsto * 100.0) if previsto > 0.005 else (100.0 if gasto > 0.005 else 0.0)
+        return {
+            "gasto": gasto,
+            "previsto": previsto,
+            "restante": restante,
+            "percentual": perc_cfg,
+            "pct_usado": pct_usado,
+            "eh_auto": eh_auto,
+            "excedido": excedido,
+        }
+
+    def _atualizar_faixa_resumo_pote(self, atualizar_ui: bool = False) -> None:
+        if not hasattr(self, "box_resumo_pote"):
+            return
+        if not self.state.eh_despesa:
+            self.box_resumo_pote.visible = False
+            if atualizar_ui:
+                self._safe_update(self.box_resumo_pote)
+            return
+
+        potes_lista = self._potes_cache if self._potes_cache else POTES_PADRAO
+        pote_sel = str(self.state.pote_id or self.state.regra or "")
+        st_ativo = None
+        for idx, p in enumerate(potes_lista, start=1):
+            pid = str(getattr(p, "id", None) or (p.get("id") if isinstance(p, dict) else "") or f"pote-{idx}")
+            pos = int(getattr(p, "posicao", None) or (p.get("posicao") if isinstance(p, dict) else idx) or idx)
+            pnome = str(getattr(p, "nome", None) or (p.get("nome") if isinstance(p, dict) else f"Pote {pos}"))
+            try:
+                pperc = float(getattr(p, "percentual", None) or (p.get("percentual") if isinstance(p, dict) else 0.0) or 0.0)
+            except Exception:
+                pperc = 0.0
+            if pid == pote_sel or pnome.lower() == pote_sel.lower():
+                st_ativo = self._extrair_status_pote(pid, pos, pperc)
+                break
+
+        if not st_ativo:
+            self.box_resumo_pote.visible = False
+            if atualizar_ui:
+                self._safe_update(self.box_resumo_pote)
+            return
+
+        ano, mes = self._obter_competencia_potes()
+        mes_abrev = _MESES_ABREV_POTES[mes] if 1 <= mes <= 12 else f"{mes:02d}"
+        ref_txt = f"{mes_abrev}/{ano}"
+
+        gasto = st_ativo["gasto"]
+        previsto = st_ativo["previsto"]
+        restante = st_ativo["restante"]
+        eh_auto = st_ativo["eh_auto"]
+        excedido = st_ativo["excedido"]
+        pct_usado = st_ativo["pct_usado"]
+
+        if eh_auto:
+            self.lbl_resumo_pote_base.value = (
+                f"{ref_txt} · Auto-ajustável · Gasto atual: {formatar_moeda(gasto)}"
+            )
+            self.lbl_resumo_pote_base.color = T.TEXT_PRIMARY
+        elif excedido:
+            self.lbl_resumo_pote_base.value = (
+                f"{ref_txt} · Gasto: {formatar_moeda(gasto)} de {formatar_moeda(previsto)} "
+                f"({_fmt_pct_br(pct_usado)}) · Ultrapassou {formatar_moeda(abs(restante))}"
+            )
+            self.lbl_resumo_pote_base.color = T.ERROR
+        else:
+            self.lbl_resumo_pote_base.value = (
+                f"{ref_txt} · Gasto: {formatar_moeda(gasto)} de {formatar_moeda(previsto)} "
+                f"({_fmt_pct_br(pct_usado)}) · Disponível: +{formatar_moeda(max(0.0, restante))}"
+            )
+            self.lbl_resumo_pote_base.color = T.TEXT_PRIMARY
+
+        # Simulação ao vivo (com exceção explícita para consumo neutro DemBox / Caixinha)
+        valor_atual = float(self.state.valor or 0.0)
+        if self.state.eh_caixinha:
+            self.lbl_resumo_pote_simulacao.value = "Neutro no pote (consumo DemBox já provisionado)"
+            self.lbl_resumo_pote_simulacao.color = T.TEXT_MUTED
+            self.lbl_resumo_pote_simulacao.visible = True
+            self.box_resumo_pote.border = borda(1, T.BORDER)
+        elif valor_atual > 0.005:
+            # Em edição no mesmo pote, considera a diferença líquida; em novo lançamento, o valor cheio
+            if self.state.lancamento_id and self._pote_original_edicao and str(self.state.pote_id or "") == self._pote_original_edicao:
+                delta = round(valor_atual - self._valor_original_edicao, 2)
+            else:
+                delta = valor_atual
+
+            if eh_auto:
+                novo_gasto = max(0.0, round(gasto + delta, 2))
+                self.lbl_resumo_pote_simulacao.value = (
+                    f"→ Após este lançamento: {formatar_moeda(novo_gasto)} acumulados no mês"
+                )
+                self.lbl_resumo_pote_simulacao.color = T.TEXT_MUTED
+                self.lbl_resumo_pote_simulacao.visible = True
+                self.box_resumo_pote.border = borda(1, T.BORDER)
+            else:
+                novo_restante = round(restante - delta, 2)
+                if novo_restante >= -0.005:
+                    self.lbl_resumo_pote_simulacao.value = (
+                        f"→ Após este lançamento: +{formatar_moeda(max(0.0, novo_restante))} disponível"
+                    )
+                    self.lbl_resumo_pote_simulacao.color = T.RECEITA
+                    self.lbl_resumo_pote_simulacao.visible = True
+                    self.box_resumo_pote.border = borda(1, f"{T.RECEITA}55")
+                else:
+                    self.lbl_resumo_pote_simulacao.value = (
+                        f"⚠️ Após este lançamento: passará {formatar_moeda(abs(novo_restante))} do limite"
+                    )
+                    self.lbl_resumo_pote_simulacao.color = T.ERROR
+                    self.lbl_resumo_pote_simulacao.visible = True
+                    self.box_resumo_pote.border = borda(1, f"{T.ERROR}75")
+        else:
+            self.lbl_resumo_pote_simulacao.value = ""
+            self.lbl_resumo_pote_simulacao.visible = False
+            self.box_resumo_pote.border = borda(1, f"{T.ERROR}55" if excedido else T.BORDER)
+
+        self.box_resumo_pote.visible = True
+        if atualizar_ui:
+            self._safe_update(self.box_resumo_pote)
+
+    def _agendar_simulacao_pote(self) -> None:
+        """Debounce leve (220ms) para atualizar somente a faixa de resumo sem tocar em txt_valor."""
+        self._sim_pote_seq += 1
+        seq = self._sim_pote_seq
+        fn_task = getattr(self._page, "run_task", None) if self._page is not None else None
+        if callable(fn_task):
+            async def _rodar_debounce():
+                await asyncio.sleep(0.22)
+                if seq != self._sim_pote_seq:
+                    return
+                self._atualizar_faixa_resumo_pote(atualizar_ui=True)
+            try:
+                fn_task(_rodar_debounce)
+                return
+            except Exception:
+                pass
+        # Fallback síncrono (ex: ambiente de testes sem event loop)
+        self._atualizar_faixa_resumo_pote(atualizar_ui=False)
 
     def _construir_chips_potes(self):
         potes_lista = self._potes_cache if self._potes_cache else POTES_PADRAO
@@ -2153,29 +2454,72 @@ class LancamentoForm(ft.Column):
             if ativo and dica_txt:
                 dica_ativa = f"{emj} {pnome}: {dica_txt}"
 
+            st = self._extrair_status_pote(pid, pos, pperc)
+            if st is not None:
+                if st["eh_auto"]:
+                    txt_status = f"Auto · {formatar_moeda(st['gasto'])}"
+                    cor_status = T.TEXT_MUTED
+                elif st["excedido"]:
+                    txt_status = f"-{formatar_moeda(abs(st['restante']))}"
+                    cor_status = T.ERROR
+                else:
+                    txt_status = f"+{formatar_moeda(max(0.0, st['restante']))}"
+                    cor_status = T.RECEITA
+                pct_label = _fmt_pct_br(st["percentual"])
+            else:
+                txt_status = _fmt_pct_br(pperc)
+                cor_status = cor_vis
+                pct_label = ""
+
+            linha_topo = ft.Row(
+                spacing=4,
+                tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Icon(
+                        ft.Icons.CHECK_CIRCLE_ROUNDED,
+                        size=13.5,
+                        color=cor_vis,
+                    ) if ativo else ft.Text(emj, size=12),
+                    ft.Text(
+                        f"{pnome}",
+                        size=11.5,
+                        weight=ft.FontWeight.BOLD if ativo else ft.FontWeight.W_600,
+                        color=T.TEXT_PRIMARY if ativo else T.TEXT_MUTED,
+                    ),
+                ],
+            )
+            linha_status_controls: list[ft.Control] = [
+                ft.Text(
+                    txt_status,
+                    size=10.5,
+                    weight=ft.FontWeight.BOLD if (st is not None and not st["eh_auto"]) else ft.FontWeight.W_600,
+                    color=cor_status,
+                ),
+            ]
+            if pct_label:
+                linha_status_controls.append(
+                    ft.Text(
+                        pct_label,
+                        size=9.5,
+                        weight=ft.FontWeight.W_500,
+                        color=T.TEXT_MUTED,
+                    )
+                )
+
             chips.append(
                 ft.Container(
-                    content=ft.Row(
-                        spacing=5,
+                    content=ft.Column(
+                        spacing=2,
                         tight=True,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        horizontal_alignment=ft.CrossAxisAlignment.START,
                         controls=[
-                            ft.Icon(
-                                ft.Icons.CHECK_CIRCLE_ROUNDED,
-                                size=14,
-                                color=cor_vis,
-                            ) if ativo else ft.Text(emj, size=12.5),
-                            ft.Text(
-                                f"{pnome}",
-                                size=11.5,
-                                weight=ft.FontWeight.BOLD if ativo else ft.FontWeight.W_500,
-                                color=T.TEXT_PRIMARY if ativo else T.TEXT_MUTED,
-                            ),
-                            ft.Text(
-                                f"{pperc:g}%",
-                                size=10,
-                                weight=ft.FontWeight.W_600,
-                                color=cor_vis,
+                            linha_topo,
+                            ft.Row(
+                                spacing=5,
+                                tight=True,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=linha_status_controls,
                             ),
                         ],
                     ),
@@ -2195,16 +2539,38 @@ class LancamentoForm(ft.Column):
         if hasattr(self, "lbl_dica_pote"):
             self.lbl_dica_pote.value = dica_ativa
             self.lbl_dica_pote.visible = bool(dica_ativa)
+        self._atualizar_faixa_resumo_pote(atualizar_ui=False)
 
     def _selecionar_pote_chip(self, pote_id: str, manual: bool = True):
         if manual:
             self._pote_escolhido_manualmente = True
         potes = getattr(self, "_potes_cache", None)
+        if not potes:
+            try:
+                potes = potes_svc.carregar_potes() or []
+                self._potes_cache = potes
+            except Exception:
+                potes = []
         if potes:
-            self.state.pote_id = str(pote_id) if pote_id else None
-            self.state.regra = obter_regra_pote(pote_id, potes)
+            pid_str = str(pote_id).strip() if pote_id else ""
+            # Garante que pote_id seja sempre um UUID real existente em public.potes
+            pote_match = None
+            for p in potes:
+                cand_id = str(getattr(p, "id", None) or (p.get("id") if isinstance(p, dict) else "")).strip()
+                cand_nome = str(getattr(p, "nome", None) or (p.get("nome") if isinstance(p, dict) else "")).strip()
+                if pid_str and (cand_id.lower() == pid_str.lower() or cand_nome.lower() == pid_str.lower()):
+                    pote_match = cand_id
+                    break
+            if pote_match and _is_uuid(pote_match):
+                self.state.pote_id = pote_match
+            elif _is_uuid(pid_str):
+                self.state.pote_id = pid_str
+            else:
+                primeiro_id = str(getattr(potes[0], "id", None) or (potes[0].get("id") if isinstance(potes[0], dict) else "")).strip()
+                self.state.pote_id = primeiro_id if _is_uuid(primeiro_id) else None
+            self.state.regra = obter_regra_pote(self.state.pote_id or pid_str, potes)
         else:
-            self.state.pote_id = None
+            self.state.pote_id = str(pote_id).strip() if _is_uuid(pote_id) else None
             self.state.regra = obter_regra_pote(pote_id)
         self.dd_regra.value = self.state.pote_id or self.state.regra
         self._construir_chips_potes()
@@ -2894,6 +3260,9 @@ class LancamentoForm(ft.Column):
         elif self.state.is_repetir:
             self._atualizar_resumo_repetir(atualizar_ui=True)
 
+        if self.state.eh_despesa:
+            self._agendar_simulacao_pote()
+
         self._notificar_mudanca()
 
     def _ao_sair_do_valor(self, e):
@@ -2914,6 +3283,7 @@ class LancamentoForm(ft.Column):
     def _selecionar_data_rapida(self, dt: date):
         self.state.atualizar_data(dt)
         self._sincronizar_estado_com_ui()
+        self._sincronizar_competencia_potes(atualizar_ui=True)
         self._safe_update(self.card_seletor_data)
         self._safe_update(self.row_chips_data)
         self._safe_update(self.switch_status)
@@ -2923,6 +3293,7 @@ class LancamentoForm(ft.Column):
         def _ao_selecionar(d: date):
             self.state.atualizar_data(d)
             self._sincronizar_estado_com_ui()
+            self._sincronizar_competencia_potes(atualizar_ui=True)
             self._safe_update(self.card_seletor_data)
             self._safe_update(self.row_chips_data)
             self._safe_update(self.switch_status)
@@ -2988,6 +3359,7 @@ class LancamentoForm(ft.Column):
             opt = cache.get(val, {})
             self.state.fatura_manual_mes = opt.get("mes")
             self.state.fatura_manual_ano = opt.get("ano")
+        self._sincronizar_competencia_potes(atualizar_ui=True)
         self._notificar_mudanca()
 
     def _ao_mudar_modo_calculo_parcela(self, e):
