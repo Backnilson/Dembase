@@ -389,20 +389,25 @@ def criar_view_dashboard(
                 txt_sub_caixa_livre.color = "#06B6D4" if teto_seguro > 0 else T.WARNING
 
             elif eh_fechado:
-
+                saldo_em_conta = 0.0
+                try:
+                    saldo_em_conta = float(db.obter_saldo_consolidado_contas() or 0.0)
+                except Exception:
+                    saldo_em_conta = 0.0
+                saldo_ant_est = round(saldo_em_conta - livre_val, 2)
                 txt_caixa_livre.color = T.PRIMARY
-
                 txt_sub_caixa_livre.value = (
-
-                    "Sobra real do mês · Ocultar detalhes"
-
+                    f"Resultado do mês · Em conta: {formatar_moeda(saldo_em_conta)} · Ocultar"
                     if expandido
-
-                    else "Sobra real do mês · Toque p/ ver detalhes"
-
+                    else f"Resultado do mês · Em conta: {formatar_moeda(saldo_em_conta)}"
                 )
-
                 txt_sub_caixa_livre.color = T.TEXT_MUTED
+                if card_kpi_caixa_livre_ref:
+                    card_kpi_caixa_livre_ref[0].tooltip = (
+                        f"Sobra isolada do mês: {formatar_moeda(livre_val)} | "
+                        f"Saldo anterior ({formatar_moeda(saldo_ant_est)}) + Resultado ({formatar_moeda(livre_val)}) "
+                        f"= {formatar_moeda(saldo_em_conta)} em conta"
+                    )
 
             else:
 

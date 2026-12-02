@@ -982,11 +982,24 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
         )
 
         dt_sel_ref = [date.today().isoformat()]
+        from core.potes import obter_pote_investimento, eh_pote_investimento
+        from views.widgets.competencia_pote6_widget import CompetenciaPote6Selector
+
+        seletor_comp_aporte = CompetenciaPote6Selector(
+            data_ref=date.today(),
+            competencia_inicial=None,
+            visible=False,
+        )
+
+        def _ao_mudar_data_aporte(nova_dt: date):
+            dt_sel_ref[0] = nova_dt.isoformat()
+            seletor_comp_aporte.atualizar_data_ref(nova_dt, atualizar_ui=True)
+
         campo_data_aporte = DatePickerField(
             page=page,
             label="Data do Aporte",
             data_inicial=date.today(),
-            on_change=lambda nova_dt: dt_sel_ref.__setitem__(0, nova_dt.isoformat()),
+            on_change=_ao_mudar_data_aporte,
             mostrar_atalhos=True,
             atalhos=("ontem", "hoje"),
             titulo_modal="Data do Aporte",
@@ -1032,7 +1045,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
             row_cofres.controls = _criar_opcoes_cofres()
             row_cofres.update()
 
-        # Debitar da Conta Bancária e vincular a um dos 6 Potes (Etapa A)
+        # Debitar da Conta Bancária e vincular a um dos 6 Potes (identificação por posicao == 6)
         potes_disp = []
         try:
             potes_disp = db.listar_potes() or []
@@ -1040,10 +1053,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
             potes_disp = []
         pote_padrao_id = None
         if potes_disp:
-            p_inv = next(
-                (p for p in potes_disp if any(k in str(p.get("nome", "")).lower() for k in ("liberdade", "invest", "meta"))),
-                potes_disp[0],
-            )
+            p_inv = obter_pote_investimento(potes_disp) or potes_disp[0]
             pote_padrao_id = str(p_inv["id"])
 
         sw_debitar_conta = ft.Switch(value=True, active_color=T.PRIMARY)
@@ -1065,13 +1075,24 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
             **T.dropdown_estilo(),
         )
 
+        def _atualizar_comp_aporte_vis(_=None):
+            mostrar = bool(sw_debitar_conta.value) and eh_pote_investimento(dropdown_pote.value, potes_disp)
+            seletor_comp_aporte.definir_visivel(mostrar, resetar_se_oculto=True, atualizar_ui=True)
+
         def _toggle_debitar(_):
             dropdown_conta.visible = sw_debitar_conta.value
             dropdown_pote.visible = sw_debitar_conta.value
             dropdown_conta.update()
             dropdown_pote.update()
+            _atualizar_comp_aporte_vis()
 
         sw_debitar_conta.on_change = _toggle_debitar
+        dropdown_pote.on_select = _atualizar_comp_aporte_vis
+        seletor_comp_aporte.definir_visivel(
+            bool(sw_debitar_conta.value) and eh_pote_investimento(pote_padrao_id, potes_disp),
+            resetar_se_oculto=False,
+            atualizar_ui=False,
+        )
 
         def _salvar_aporte(_):
             val = parse_moeda_seguro(txt_valor.value)
@@ -1085,6 +1106,11 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                 mostrar_feedback(page, "Selecione o Pote Financeiro (6 Potes).", "alerta")
                 return
 
+            comp_sel = (
+                seletor_comp_aporte.competencia_mes.isoformat()
+                if (sw_debitar_conta.value and seletor_comp_aporte.visible and seletor_comp_aporte.competencia_mes)
+                else None
+            )
             fechar_dialogo(page, dlg)
             try:
                 db.registrar_aporte_cofre(
@@ -1095,6 +1121,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                     conta_origem_id=dropdown_conta.value if sw_debitar_conta.value else None,
                     lancar_no_extrato=sw_debitar_conta.value,
                     pote_id=dropdown_pote.value if sw_debitar_conta.value else None,
+                    competencia_mes=comp_sel,
                 )
                 mostrar_feedback(page, f"Aporte de {formatar_moeda(val)} registrado com sucesso!", "sucesso")
                 carregar_dados(forcar=True)
@@ -1110,10 +1137,11 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                 ],
             ),
             content=ft.Container(
-                width=420,
+                width=440,
                 content=ft.Column(
                     spacing=12,
                     tight=True,
+                    scroll=ft.ScrollMode.AUTO,
                     controls=[
                         ft.Text("Escolha o cofre de destino:", size=12, color=T.TEXT_MUTED),
                         row_cofres,
@@ -1130,6 +1158,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                         ),
                         dropdown_conta,
                         dropdown_pote,
+                        seletor_comp_aporte,
                     ],
                 ),
             ),
@@ -1995,6 +2024,9 @@ def abrir_modal_aporte_sobra_dashboard(
     except Exception:
         pass
 
+    from core.potes import obter_pote_investimento, eh_pote_investimento
+    from views.widgets.competencia_pote6_widget import CompetenciaPote6Selector
+
     potes_disp = []
     try:
         potes_disp = db.listar_potes() or []
@@ -2002,11 +2034,14 @@ def abrir_modal_aporte_sobra_dashboard(
         potes_disp = []
     pote_padrao_id = None
     if potes_disp:
-        p_inv = next(
-            (p for p in potes_disp if any(k in str(p.get("nome", "")).lower() for k in ("liberdade", "invest", "meta"))),
-            potes_disp[0],
-        )
+        p_inv = obter_pote_investimento(potes_disp) or potes_disp[0]
         pote_padrao_id = str(p_inv["id"])
+
+    seletor_comp_sobra = CompetenciaPote6Selector(
+        data_ref=date.today(),
+        competencia_inicial=None,
+        visible=False,
+    )
 
     sw_debitar = ft.Switch(value=False, active_color=T.PRIMARY)
     dropdown_c = ft.Dropdown(
@@ -2026,12 +2061,19 @@ def abrir_modal_aporte_sobra_dashboard(
         visible=False,
         **T.dropdown_estilo(),
     )
+
+    def _atualizar_comp_sobra_vis(_=None):
+        mostrar = bool(sw_debitar.value) and eh_pote_investimento(dropdown_pote_sobra.value, potes_disp)
+        seletor_comp_sobra.definir_visivel(mostrar, resetar_se_oculto=True, atualizar_ui=True)
+
     def _toggle_deb(_):
         dropdown_c.visible = sw_debitar.value
         dropdown_pote_sobra.visible = sw_debitar.value
         dropdown_c.update()
         dropdown_pote_sobra.update()
+        _atualizar_comp_sobra_vis()
     sw_debitar.on_change = _toggle_deb
+    dropdown_pote_sobra.on_select = _atualizar_comp_sobra_vis
 
     def _salvar(_):
         vp = parse_moeda_seguro(txt_val_porquinho.value)
@@ -2040,6 +2082,11 @@ def abrir_modal_aporte_sobra_dashboard(
             mostrar_feedback(page, "Defina ao menos um valor para o Porquinho ou Renda Fixa.", "alerta")
             return
 
+        comp_sel = (
+            seletor_comp_sobra.competencia_mes.isoformat()
+            if (sw_debitar.value and seletor_comp_sobra.visible and seletor_comp_sobra.competencia_mes)
+            else None
+        )
         fechar_dialogo(page, dlg)
         try:
             dt_hoje = date.today().isoformat()
@@ -2057,6 +2104,7 @@ def abrir_modal_aporte_sobra_dashboard(
                     conta_origem_id=conta_id,
                     lancar_no_extrato=deb,
                     pote_id=pote_id_sel,
+                    competencia_mes=comp_sel,
                 )
                 msgs.append(f"{formatar_moeda(vp)} no Porquinho")
 
@@ -2069,6 +2117,7 @@ def abrir_modal_aporte_sobra_dashboard(
                     conta_origem_id=conta_id,
                     lancar_no_extrato=deb,
                     pote_id=pote_id_sel,
+                    competencia_mes=comp_sel,
                 )
                 msgs.append(f"{formatar_moeda(vc)} no 102% CDI")
 
@@ -2091,6 +2140,7 @@ def abrir_modal_aporte_sobra_dashboard(
             content=ft.Column(
                 spacing=12,
                 tight=True,
+                scroll=ft.ScrollMode.AUTO,
                 controls=[
                     ft.Text(
                         "Distribua o valor separado da sua sobra entre sua Reserva de Emergência e sua Renda Fixa 102% CDI.",
@@ -2119,6 +2169,7 @@ def abrir_modal_aporte_sobra_dashboard(
                     ),
                     dropdown_c,
                     dropdown_pote_sobra,
+                    seletor_comp_sobra,
                 ],
             ),
         ),

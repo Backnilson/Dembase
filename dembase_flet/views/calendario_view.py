@@ -25,6 +25,8 @@ import flet.canvas as cv
 
 from core import theme as T
 from core.theme import pad, borda, mostrar_feedback, abrir_dialogo, fechar_dialogo
+from core.theme_tokens import cor_investimento_adaptativa
+from core.potes import eh_lancamento_investimento
 from core.constants import formatar_moeda, formatar_data_br, formatar_rastreio_datas, hoje, inicio_mes_atual
 
 MESES_NOMES = [
@@ -337,13 +339,20 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
         rec_ac = float(acum.get("receitas_acum", 0) or 0)
         desp_tot_ac = float(acum.get("despesas_total_acum", 0) or 0)
         desp_crt_ac = float(acum.get("despesas_cartao_acum", 0) or 0)
+        inv_ac = float(acum.get("investimentos_acum", 0) or 0)
         saldo_ac = float(acum.get("saldo_acum", rec_ac - desp_tot_ac) or 0)
         teto_apos = float(acum.get("teto_seguro_apos_dia", max(0.0, saldo_ac)) or 0)
         menor_apos = float(acum.get("menor_saldo_apos_dia", saldo_ac) or 0)
         dt_garg_apos = acum.get("data_gargalo_apos_dia")
         eh_garg_princ = bool(dia_info.get("eh_gargalo_principal") or acum.get("eh_gargalo_principal"))
+        eh_neg_aporte = bool(dia_info.get("eh_negativo_por_aporte") or acum.get("eh_negativo_por_aporte"))
+        cor_inv_hv = cor_investimento_adaptativa(solido=False)
 
-        tag_garg = " · ⚠️ GARGALO DO PERÍODO" if eh_garg_princ else ""
+        tag_garg = (
+            " · 🚀 APORTE PRÉ-ENTRADA"
+            if eh_neg_aporte
+            else (" · ⚠️ GARGALO DO PERÍODO" if eh_garg_princ else "")
+        )
         txt_hover_data.value = (
             f"📅 Acumulado {formatar_data_br(d_ini_ac)[:5]} → {formatar_data_br(dt_str)} "
             f"(Dia: {qtd_d} mov. | {formatar_moeda(saldo_d)}){tag_garg}"
@@ -361,6 +370,23 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 bgcolor=f"{T.DESPESA}18",
                 content=ft.Text(f"Desp. Acum: {formatar_moeda(desp_tot_ac)}", size=11, weight=ft.FontWeight.BOLD, color=T.DESPESA),
             ),
+            *(
+                [
+                    ft.Container(
+                        padding=pad(h=8, v=3),
+                        border_radius=6,
+                        bgcolor=f"{cor_inv_hv}22",
+                        content=ft.Text(
+                            f"🚀 Invest. Acum: {formatar_moeda(inv_ac)}",
+                            size=11,
+                            weight=ft.FontWeight.BOLD,
+                            color=cor_inv_hv,
+                        ),
+                    )
+                ]
+                if inv_ac > 0.005
+                else []
+            ),
             ft.Container(
                 padding=pad(h=8, v=3),
                 border_radius=6,
@@ -370,13 +396,13 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             ft.Container(
                 padding=pad(h=9, v=3),
                 border_radius=6,
-                bgcolor=f"{T.RECEITA}22" if saldo_ac >= 0 else f"{T.DESPESA}22",
-                border=borda(1.2, T.RECEITA if saldo_ac >= 0 else T.DESPESA),
+                bgcolor=f"{T.RECEITA}22" if saldo_ac >= 0 else (f"{cor_inv_hv}22" if eh_neg_aporte else f"{T.DESPESA}22"),
+                border=borda(1.2, T.RECEITA if saldo_ac >= 0 else (cor_inv_hv if eh_neg_aporte else T.DESPESA)),
                 content=ft.Text(
                     f"Saldo Acumulado: {formatar_moeda(saldo_ac)}",
                     size=11.5,
                     weight=ft.FontWeight.BOLD,
-                    color=T.RECEITA if saldo_ac >= 0 else T.DESPESA,
+                    color=T.RECEITA if saldo_ac >= 0 else (cor_inv_hv if eh_neg_aporte else T.DESPESA),
                 ),
             ),
             ft.Container(
@@ -519,13 +545,27 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
         eh_hoje = (dt_atual == hoje_d)
         rec_d = float(dia_info.get("total_receitas", 0) or 0)
         desp_d = float(dia_info.get("total_despesas", 0) or 0)
+        inv_d = float(dia_info.get("total_investimentos", 0) or 0)
+        if inv_d <= 0.0 and "total_investimentos" not in dia_info:
+            inv_d = round(
+                sum(
+                    float(l.get("valor", 0) or 0)
+                    for l in (dia_info.get("lancamentos") or [])
+                    if eh_lancamento_investimento(l)
+                ),
+                2,
+            )
+        desp_cons_d = float(dia_info.get("total_despesas_consumo", max(0.0, desp_d - inv_d)) or 0)
         qtd_d = int(dia_info.get("qtd_lancamentos", 0) or 0)
+        cor_inv_suave = cor_investimento_adaptativa(solido=False)
+        cor_inv_solido = cor_investimento_adaptativa(solido=True)
 
         modo = modo_heatmap[0]
 
         # Cor de fundo baseada no Modo de Mapa de Calor e no Filtro de Período Ativo
+        # Aportes em investimento (Pote 6) NUNCA pintam o dia de vermelho no Mapa de Calor!
         if modo == "saidas":
-            bg_celula, cor_borda_base = calcular_cor_heatmap_saida(desp_d if ativo_visual else 0.0, maior_saida)
+            bg_celula, cor_borda_base = calcular_cor_heatmap_saida(desp_cons_d if ativo_visual else 0.0, maior_saida)
             if not ativo_visual:
                 bg_celula = f"{T.SURFACE_ALT}50"
         elif modo == "entradas":
@@ -534,10 +574,12 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 bg_celula = f"{T.SURFACE_ALT}50"
         else:
             # Modo Completo (estilo Imagem 1 + sutil heatmap)
-            if desp_d > 0 and rec_d == 0 and ativo_visual:
-                bg_celula, cor_borda_base = calcular_cor_heatmap_saida(desp_d * 0.45, max(1.0, maior_saida))
-            elif rec_d > 0 and desp_d == 0 and ativo_visual:
+            if desp_cons_d > 0 and rec_d == 0 and ativo_visual:
+                bg_celula, cor_borda_base = calcular_cor_heatmap_saida(desp_cons_d * 0.45, max(1.0, maior_saida))
+            elif rec_d > 0 and desp_cons_d == 0 and ativo_visual:
                 bg_celula, cor_borda_base = calcular_cor_heatmap_entrada(rec_d * 0.45, max(1.0, maior_entrada))
+            elif inv_d > 0 and desp_cons_d == 0 and rec_d == 0 and ativo_visual:
+                bg_celula, cor_borda_base = (f"{cor_inv_suave}14", f"{cor_inv_suave}45")
             else:
                 bg_celula = T.SURFACE if ativo_visual else f"{T.SURFACE_ALT}45"
                 cor_borda_base = f"{T.PRIMARY}55" if (eh_parcial and ativo_visual) else T.BORDER
@@ -552,13 +594,13 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
         pilulas: list[ft.Control] = []
 
         if modo == "saidas":
-            # Estilo Imagem 2 ("Saídas por dia" — número no topo e valor ou "–" embaixo)
+            # Estilo Imagem 2 ("Saídas por dia" — considera apenas despesas de consumo)
             pilulas.append(
                 ft.Text(
-                    formatar_moeda_heatmap(desp_d) if not mobile else (formatar_moeda_heatmap(desp_d).replace("R$ ", "") if desp_d > 0 else "–"),
+                    formatar_moeda_heatmap(desp_cons_d) if not mobile else (formatar_moeda_heatmap(desp_cons_d).replace("R$ ", "") if desp_cons_d > 0 else "–"),
                     size=9.5 if mobile else 11.5,
-                    weight=ft.FontWeight.BOLD if desp_d > 0 else ft.FontWeight.NORMAL,
-                    color=T.TEXT_PRIMARY if desp_d > 0 else T.TEXT_MUTED,
+                    weight=ft.FontWeight.BOLD if desp_cons_d > 0 else ft.FontWeight.NORMAL,
+                    color=T.TEXT_PRIMARY if desp_cons_d > 0 else T.TEXT_MUTED,
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
                 )
@@ -575,18 +617,22 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 )
             )
         else:
-            # Estilo Imagem 1: Pílula vermelha para saídas e pílula verde para entradas!
+            # Pílulas separadas e cristalinas: Verde (Entradas), Vermelha (Despesas) e Roxa (Investido/Pote 6)
+            tem_3_pilulas = (rec_d > 0 and desp_cons_d > 0 and inv_d > 0)
+            pad_pil_h = (3 if mobile else 5) if tem_3_pilulas else (4 if mobile else 6)
+            pad_pil_v = (0.5 if mobile else 1) if tem_3_pilulas else (1 if mobile else 2)
+            sz_pil = (7.8 if mobile else 9.0) if tem_3_pilulas else (8.5 if mobile else 10)
             if rec_d > 0:
                 txt_r = formatar_moeda_heatmap(rec_d) if mobile else formatar_moeda_curta_cal(rec_d)
                 pilulas.append(
                     ft.Container(
-                        padding=pad(h=4 if mobile else 6, v=1 if mobile else 2),
-                        border_radius=8,
+                        padding=pad(h=pad_pil_h, v=pad_pil_v),
+                        border_radius=7 if tem_3_pilulas else 8,
                         bgcolor=T.RECEITA,
                         alignment=ft.Alignment(0, 0),
                         content=ft.Text(
                             txt_r,
-                            size=8.5 if mobile else 10,
+                            size=sz_pil,
                             weight=ft.FontWeight.BOLD,
                             color="#FFFFFF",
                             max_lines=1,
@@ -594,17 +640,39 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                         ),
                     )
                 )
-            if desp_d > 0:
-                txt_d = formatar_moeda_heatmap(desp_d) if mobile else formatar_moeda_curta_cal(desp_d)
+            if desp_cons_d > 0:
+                txt_d = formatar_moeda_heatmap(desp_cons_d) if mobile else formatar_moeda_curta_cal(desp_cons_d)
                 pilulas.append(
                     ft.Container(
-                        padding=pad(h=4 if mobile else 6, v=1 if mobile else 2),
-                        border_radius=8,
+                        padding=pad(h=pad_pil_h, v=pad_pil_v),
+                        border_radius=7 if tem_3_pilulas else 8,
                         bgcolor=T.DESPESA,
                         alignment=ft.Alignment(0, 0),
                         content=ft.Text(
                             txt_d,
-                            size=8.5 if mobile else 10,
+                            size=sz_pil,
+                            weight=ft.FontWeight.BOLD,
+                            color="#FFFFFF",
+                            max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                        ),
+                    )
+                )
+            if inv_d > 0:
+                txt_i = (
+                    f"🚀 {formatar_moeda_heatmap(inv_d).replace('R$ ', '')}"
+                    if mobile
+                    else f"🚀 {formatar_moeda_curta_cal(inv_d)}"
+                )
+                pilulas.append(
+                    ft.Container(
+                        padding=pad(h=pad_pil_h, v=pad_pil_v),
+                        border_radius=7 if tem_3_pilulas else 8,
+                        bgcolor=cor_inv_solido,
+                        alignment=ft.Alignment(0, 0),
+                        content=ft.Text(
+                            txt_i,
+                            size=sz_pil,
                             weight=ft.FontWeight.BOLD,
                             color="#FFFFFF",
                             max_lines=1,
@@ -660,13 +728,14 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 )
             )
 
-        # Destaque visual de Gargalo (Pior Dia) ou Dia Negativo
+        # Destaque visual de Gargalo (Pior Dia), Dia Negativo ou Aporte pré-entrada
         acum_cel = _obter_acum_dia(dt_iso, dia_info)
         eh_garg_princ = bool(dia_info.get("eh_gargalo_principal") or acum_cel.get("eh_gargalo_principal"))
         eh_garg_jan = bool(dia_info.get("eh_gargalo_janela") or acum_cel.get("eh_gargalo_janela"))
-        eh_neg_dia = bool(dia_info.get("eh_dia_negativo") or acum_cel.get("eh_dia_negativo"))
+        eh_neg_aporte = bool(dia_info.get("eh_negativo_por_aporte") or acum_cel.get("eh_negativo_por_aporte"))
+        eh_neg_dia = bool((dia_info.get("eh_dia_negativo") or acum_cel.get("eh_dia_negativo")) and not eh_neg_aporte)
 
-        if ativo_visual and (eh_garg_princ or eh_neg_dia):
+        if ativo_visual and (eh_neg_dia or (eh_garg_princ and not eh_neg_aporte)):
             cor_garg = T.DESPESA if eh_neg_dia else "#F59E0B"
             borda_normal = borda(2.0, cor_garg)
             icones_topo_dir.append(
@@ -688,6 +757,39 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                                 size=8 if mobile else 9,
                                 weight=ft.FontWeight.BOLD,
                                 color=cor_garg,
+                            ),
+                        ],
+                    ),
+                )
+            )
+        elif ativo_visual and eh_neg_aporte:
+            borda_normal = borda(1.5, cor_inv_suave)
+            icones_topo_dir.append(
+                ft.Container(
+                    padding=pad(h=4, v=1),
+                    border_radius=5,
+                    bgcolor=f"{cor_inv_suave}22",
+                    tooltip="Aporte/Investimento antes da entrada do mês (não é estouro de despesa)",
+                    content=ft.Row(
+                        spacing=2,
+                        tight=True,
+                        controls=[
+                            ft.Icon(
+                                ft.Icons.ROCKET_LAUNCH_ROUNDED,
+                                size=9.5 if mobile else 11,
+                                color=cor_inv_suave,
+                            ),
+                            *(
+                                [
+                                    ft.Text(
+                                        "Aporte",
+                                        size=8.5,
+                                        weight=ft.FontWeight.BOLD,
+                                        color=cor_inv_suave,
+                                    )
+                                ]
+                                if not mobile
+                                else []
                             ),
                         ],
                     ),
@@ -717,8 +819,8 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
 
         celula = ft.Container(
             expand=1,
-            height=64 if mobile else 82,
-            padding=pad(h=4 if mobile else 7, v=4 if mobile else 6),
+            height=84 if mobile else 102,
+            padding=pad(h=4 if mobile else 6, v=3 if mobile else 5),
             bgcolor=bg_celula,
             border_radius=8 if mobile else 10,
             border=borda_normal,
@@ -727,7 +829,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             tooltip=_montar_tooltip_dia(dia_info, vencimentos_dia),
             on_click=lambda _, di=dia_info, vf=vencimentos_dia: _abrir_modal_dia(di, vf),
             content=ft.Column(
-                spacing=2 if mobile else 4,
+                spacing=1.5 if mobile else 3,
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 controls=[
                     ft.Row(
@@ -744,7 +846,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                         ],
                     ),
                     ft.Column(
-                        spacing=2,
+                        spacing=1.5 if len(pilulas) >= 3 else 2,
                         tight=True,
                         horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                         controls=pilulas,
@@ -780,6 +882,8 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
 
         rec_mes = float(kpis_m.get("receitas_mes", 0) or 0)
         desp_mes = float(kpis_m.get("despesas_mes", 0) or 0)
+        inv_mes = float(kpis_m.get("investimentos_mes", 0) or 0)
+        desp_cons_mes = float(kpis_m.get("despesas_consumo_mes", max(0.0, desp_mes - inv_mes)) or 0)
         dias_saida = int(kpis_m.get("dias_com_saida", 0) or 0)
         dias_entrada = int(kpis_m.get("dias_com_entrada", 0) or 0)
         maior_saida = float(kpis_m.get("maior_saida_dia", 0) or 0)
@@ -951,15 +1055,34 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             )
 
         # Cabeçalho dinâmico estilo Imagem 1 + Imagem 2
+        cor_inv_hdr = cor_investimento_adaptativa(solido=False)
         if modo_heatmap[0] == "saidas":
             titulo_bloco_cal = "Saídas por dia"
-            sub_bloco_cal = f"{rotulo_periodo_cal} · quanto saiu em cada dia"
+            sub_bloco_cal = f"{rotulo_periodo_cal} · despesas de consumo em cada dia (aportes em investimento não inflam o calor)"
             destaque_valor_cal = ft.Row(
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.END,
+                wrap=True,
                 controls=[
-                    ft.Text(formatar_moeda(desp_mes), size=22 if mobile else 26, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY),
-                    ft.Text(f"em {dias_saida} dia(s) com saída", size=12, color=T.TEXT_MUTED),
+                    ft.Text(formatar_moeda(desp_cons_mes), size=22 if mobile else 26, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY),
+                    ft.Text(f"em {dias_saida} dia(s) com despesa", size=12, color=T.TEXT_MUTED),
+                    *(
+                        [
+                            ft.Container(
+                                padding=pad(h=8, v=2),
+                                border_radius=8,
+                                bgcolor=f"{cor_inv_hdr}1F",
+                                content=ft.Text(
+                                    f"🚀 Investido: {formatar_moeda(inv_mes)}",
+                                    size=11,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=cor_inv_hdr,
+                                ),
+                            )
+                        ]
+                        if inv_mes > 0.005
+                        else []
+                    ),
                 ],
             )
         elif modo_heatmap[0] == "entradas":
@@ -980,7 +1103,21 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 else "Calendário Financeiro"
             )
             sub_bloco_cal = f"{rotulo_periodo_cal} · consolidação diária e vencimentos de faturas"
-            destaque_valor_cal = ft.Container(height=0)
+            destaque_valor_cal = (
+                ft.Row(
+                    spacing=8,
+                    wrap=True,
+                    controls=[
+                        ft.Text(f"Despesas: {formatar_moeda(desp_cons_mes)}", size=11.5, color=T.DESPESA, weight=ft.FontWeight.W_600),
+                        ft.Text("·", size=11.5, color=T.TEXT_MUTED),
+                        ft.Text(f"🚀 Investido: {formatar_moeda(inv_mes)}", size=11.5, color=cor_inv_hdr, weight=ft.FontWeight.BOLD),
+                        ft.Text("·", size=11.5, color=T.TEXT_MUTED),
+                        ft.Text(f"Entradas: {formatar_moeda(rec_mes)}", size=11.5, color=T.RECEITA, weight=ft.FontWeight.W_600),
+                    ],
+                )
+                if inv_mes > 0.005
+                else ft.Container(height=0)
+            )
 
         card_calendario_principal = ft.Container(
             col={"xs": 12, "md": 7, "lg": 7},

@@ -18,7 +18,7 @@ from typing import Callable, Optional
 import flet as ft
 
 from core.lancamento_state import LancamentoFormState
-from core.potes import obter_regra_pote
+from core.potes import obter_regra_pote, eh_pote_investimento
 from core.responsive import is_mobile
 import core.theme as T
 from core.theme import pad, mostrar_feedback
@@ -221,6 +221,17 @@ def abrir_lancamento(
                 state.data_pagamento = None
         elif isinstance(dp_raw, (date, datetime)):
             state.data_pagamento = dp_raw if isinstance(dp_raw, date) else dp_raw.date()
+
+        cm_raw = lancamento.get("competencia_mes")
+        if isinstance(cm_raw, str) and cm_raw[:10]:
+            try:
+                cm_dt = datetime.fromisoformat(cm_raw[:10]).date()
+                state.competencia_mes = date(cm_dt.year, cm_dt.month, 1)
+            except Exception:
+                state.competencia_mes = None
+        elif isinstance(cm_raw, (date, datetime)):
+            cm_dt = cm_raw if isinstance(cm_raw, date) else cm_raw.date()
+            state.competencia_mes = date(cm_dt.year, cm_dt.month, 1)
 
         if lancamento.get("tipo_recorrencia") == "fixa" or bool(lancamento.get("recorrente_id")):
             state.is_fixa = True
@@ -483,12 +494,21 @@ def abrir_lancamento(
                         if _eh_uuid_valido(primeiro_id):
                             pote_id_final = primeiro_id
 
+            comp_mes_final = None
+            if state.eh_despesa and state.competencia_mes and eh_pote_investimento(pote_id_final, potes_disp):
+                if (state.competencia_mes.year, state.competencia_mes.month) != (
+                    state.data_selecionada.year,
+                    state.data_selecionada.month,
+                ):
+                    comp_mes_final = date(state.competencia_mes.year, state.competencia_mes.month, 1).isoformat()
+
             dados = {
                 "tipo": tipo_db,
                 "subtipo": subtipo_final,
                 "forma_movimentacao": "Caixinha" if eh_cx else state.forma_movimentacao,
                 "valor": state.valor,
                 "data": str(state.data_selecionada),
+                "competencia_mes": comp_mes_final,
                 "hora": state.hora,
                 "descricao": desc_final,
                 "status": status_final,

@@ -145,6 +145,21 @@ def cor_pote_adaptativa(
     return adaptar_cor(cor_salva or "#60A5FA", is_dark=escuro)
 
 
+def cor_investimento_adaptativa(
+    is_dark: bool | None = None,
+    solido: bool = False,
+) -> str:
+    """
+    Cor oficial roxa/índigo da seção de Investimentos (Pote 6), calibrada para Dark & Light Mode:
+    - Suave / texto / borda (solido=False): #818CF8 (Dark) | #4F46E5 (Light)
+    - Pílula sólida com texto branco #FFFFFF (solido=True): #5B56E8 (Dark, WCAG AA > 5:1) | #4F46E5 (Light, WCAG AA > 6:1)
+    """
+    escuro = T.IS_DARK if is_dark is None else bool(is_dark)
+    if solido:
+        return "#5B56E8" if escuro else "#4F46E5"
+    return MAPA_POTES_VISUAL[6]["dark" if escuro else "light"]
+
+
 # =============================================================================
 # 3. CATEGORIAS (Mapa Semântico das 9 Macro-Categorias + Fallback Determinístico)
 # =============================================================================

@@ -27329,177 +27329,129 @@ def obter_saldo_consolidado_contas(contas_lista: list | None = None) -> float:
 
 
 
+def _calcular_saldo_abertura_com_saldo(
+    dias_lista: list[dict],
+    d_ini_str: str,
+    d_fim_str: str,
+    saldo_contas_atual: float,
+    data_hoje=None,
+) -> float:
+    """
+    Calcula o saldo bancário de abertura no 1º dia do período (`d_ini_str`) para o modo
+    'com_saldo', evitando o desconto em dobro de lançamentos JÁ PAGOS no próprio mês.
+    Regra matemática:
+      - O `saldo_contas_atual` de hoje JÁ reflete todas as receitas e despesas pagas
+        no mês corrente até hoje.
+      - Logo, no mês corrente (`d_ini <= hoje <= d_fim`):
+          saldo_abertura(01/MM) = saldo_contas_atual - receitas_pagas_no_periodo + despesas_pagas_no_periodo
+      - Ao percorrer o mês dia a dia a partir de `saldo_abertura`, no dia de hoje o
+        saldo acumulado crava exatamente em `saldo_contas_atual` (sem desconto em dobro).
+    """
+    from datetime import date as _date
+
+    s_atual = round(float(saldo_contas_atual or 0.0), 2)
+    try:
+        dt_ini = _date.fromisoformat(str(d_ini_str)[:10])
+        dt_fim = _date.fromisoformat(str(d_fim_str)[:10])
+    except Exception:
+        return s_atual
+
+    hoje_ref = data_hoje if isinstance(data_hoje, _date) else _date.today()
+    if not (dt_ini <= hoje_ref <= dt_fim):
+        return s_atual
+
+    rec_pagas = 0.0
+    desp_pagas = 0.0
+    for d_it in (dias_lista or []):
+        dt_s = str(d_it.get("data") or "")[:10]
+        if not dt_s:
+            continue
+        try:
+            dt_d = _date.fromisoformat(dt_s)
+        except Exception:
+            continue
+        if not (dt_ini <= dt_d <= dt_fim):
+            continue
+        for l_it in (d_it.get("lancamentos") or []):
+            if not isinstance(l_it, dict):
+                continue
+            if l_it.get("neutro_caixinha"):
+                continue
+            if str(l_it.get("status") or "").strip().lower() != "pago":
+                continue
+            val = float(l_it.get("valor", 0) or 0)
+            if val <= 0:
+                continue
+            tp = str(l_it.get("tipo") or "").strip().lower()
+            if tp.startswith("rec"):
+                rec_pagas += val
+            elif tp.startswith("desp"):
+                desp_pagas += val
+
+    return round(s_atual - rec_pagas + desp_pagas, 2)
+
+
 def recalcular_modo_calendario(
-
-
-
     pacote: dict,
-
-
-
     modo: str,
-
-
-
     saldo_contas: float | None = None,
-
-
-
 ) -> dict:
-
-
-
     """
-
-
-
     Recalcula instantaneamente em O(N) client-side o Calendário Financeiro e a Proteção de Fluxo:
-
-
-
     - 'isolado': Começa do R$ 0,00 no primeiro dia do filtro (resultado operacional puro).
-
-
-
-    - 'com_saldo': Começa do saldo real consolidado das contas bancárias (posição real de caixa).
-
-
-
+    - 'com_saldo': Começa do saldo real de abertura do 1º dia do mês (revertendo itens já
+      pagos no mês corrente para não descontar em dobro, cravando hoje no saldo real do banco).
     """
-
-
-
     if not isinstance(pacote, dict) or "dias" not in pacote:
-
-
-
         return pacote
 
-
-
-
-
-
-
     m_modo = "com_saldo" if modo == "com_saldo" else "isolado"
-
-
-
     s_contas = float(
-
-
-
         saldo_contas
-
-
-
         if saldo_contas is not None
-
-
-
         else (pacote.get("saldo_contas_consolidado") or 0.0)
-
-
-
     )
-
-
-
-    s_base = s_contas if m_modo == "com_saldo" else 0.0
-
-
-
-
-
-
 
     dias_lista = pacote.get("dias") or []
     primeiro_d = str(dias_lista[0].get("data") or "")[:10] if dias_lista else ""
     ultimo_d = str(dias_lista[-1].get("data") or "")[:10] if dias_lista else ""
     d_ini_str = str(pacote.get("filtro_inicio") or pacote.get("data_inicio") or primeiro_d)[:10]
     d_fim_str = str(pacote.get("filtro_fim") or pacote.get("data_fim") or ultimo_d)[:10]
-
-
-
     grid_ini_s = str(pacote.get("grid_inicio") or d_ini_str)[:10]
-
-
-
     grid_fim_s = str(pacote.get("grid_fim") or d_fim_str)[:10]
 
-
-
-    dias_lista = pacote.get("dias") or []
-
-
-
-
-
-
+    s_base = (
+        _calcular_saldo_abertura_com_saldo(dias_lista, d_ini_str, d_fim_str, s_contas)
+        if m_modo == "com_saldo"
+        else 0.0
+    )
 
     pacote["modo_saldo"] = m_modo
-
-
-
     pacote["saldo_base_inicial"] = s_base
-
-
-
+    pacote["saldo_abertura_mes"] = s_base
     pacote["saldo_contas_consolidado"] = s_contas
 
-
-
     pacote["acumulados_por_dia"] = _calcular_acumulados_calendario(
-
-
-
-        dias_lista, d_ini_str, d_fim_str, grid_ini_s, grid_fim_s, saldo_base_inicial=s_base
-
-
-
+        dias_lista,
+        d_ini_str,
+        d_fim_str,
+        grid_ini_s,
+        grid_fim_s,
+        saldo_base_inicial=s_base,
+        modo_saldo=m_modo,
     )
-
-
 
     pacote["protecao_fluxo"] = calcular_protecao_fluxo_caixa(
-
-
-
         dias_lista, pacote["acumulados_por_dia"], d_ini_str, d_fim_str
-
-
-
     )
 
-
-
     if isinstance(pacote.get("kpis"), dict):
-
-
-
         pacote["kpis"]["modo_saldo"] = m_modo
-
-
-
         pacote["kpis"]["saldo_base_inicial"] = s_base
-
-
-
+        pacote["kpis"]["saldo_abertura_mes"] = s_base
         pacote["kpis"]["saldo_contas_consolidado"] = s_contas
-
-
-
         res_m = float(pacote["kpis"].get("resultado_mes", 0.0) or 0.0)
-
-
-
-        pacote["kpis"]["saldo_projetado_com_contas"] = round(s_contas + res_m, 2)
-
-
-
-
-
-
+        pacote["kpis"]["saldo_projetado_com_contas"] = round(s_base + res_m, 2)
 
     return pacote
 
@@ -27513,437 +27465,255 @@ def recalcular_modo_calendario(
 
 
 
+def _extrair_metricas_dia_calendario(
+    info_c: dict,
+    dt_ini_f,
+    dt_fim_f,
+) -> tuple[float, float, float, float, float, float, float, int]:
+    """
+    Extrai e normaliza as métricas financeiras de um dia do calendário:
+    (receitas, desp_conta, desp_cartao, desp_consumo, investimentos,
+     inv_outra_comp, desp_outra_comp, qtd_lancamentos).
+    Identifica investimentos/aportes exclusivamente via posicao == 6 ou subtipo
+    investimento/aporte (nunca por nome de pote), com fallback seguro a partir de
+    `lancamentos` quando os campos agregados não vieram pré-calculados da RPC.
+    """
+    from datetime import date as _date
+    from core.potes import eh_lancamento_investimento
+
+    r_d = float(info_c.get("total_receitas", 0) or 0)
+    sc_d = float(info_c.get("despesas_conta", 0) or 0)
+    sr_d = float(info_c.get("despesas_cartao", 0) or 0)
+    st_d = float(info_c.get("total_despesas", sc_d + sr_d) or 0)
+    q_d = int(info_c.get("qtd_lancamentos", 0) or 0)
+
+    tem_campos_rpc = (
+        "total_investimentos" in info_c
+        and "total_despesas_consumo" in info_c
+    )
+    if tem_campos_rpc:
+        inv_d = float(info_c.get("total_investimentos", 0) or 0)
+        desp_cons_d = float(info_c.get("total_despesas_consumo", max(0.0, st_d - inv_d)) or 0)
+        inv_outra_d = float(info_c.get("total_investimentos_outra_comp", 0) or 0)
+        desp_outra_d = float(info_c.get("total_despesas_outra_comp", 0) or 0)
+        return r_d, sc_d, sr_d, desp_cons_d, inv_d, inv_outra_d, desp_outra_d, q_d
+
+    lancs = info_c.get("lancamentos") or []
+    if not lancs:
+        info_c["total_investimentos"] = 0.0
+        info_c["total_despesas_consumo"] = round(st_d, 2)
+        info_c["total_investimentos_outra_comp"] = 0.0
+        info_c["total_despesas_outra_comp"] = 0.0
+        return r_d, sc_d, sr_d, st_d, 0.0, 0.0, 0.0, q_d
+
+    inv_d = 0.0
+    desp_cons_d = 0.0
+    inv_outra_d = 0.0
+    desp_outra_d = 0.0
+    for l_it in lancs:
+        if not isinstance(l_it, dict):
+            continue
+        if l_it.get("neutro_caixinha"):
+            continue
+        tp = str(l_it.get("tipo") or "").strip().lower()
+        if not tp.startswith("desp"):
+            continue
+        val = float(l_it.get("valor", 0) or 0)
+        if val <= 0:
+            continue
+        eh_inv = eh_lancamento_investimento(l_it)
+        # Verifica se há competencia_mes explícita fora do período ativo [dt_ini_f, dt_fim_f]
+        # (faturas pagas no dia continuam refletindo o movimento real do dia no Movimento Puro)
+        fora_comp = bool(l_it.get("competencia_fora_periodo", False))
+        if not fora_comp:
+            comp_raw = str(l_it.get("competencia_mes") or "")[:10]
+            if comp_raw:
+                try:
+                    dt_comp = _date.fromisoformat(comp_raw)
+                    if not (dt_ini_f <= dt_comp <= dt_fim_f):
+                        fora_comp = True
+                except Exception:
+                    pass
+        if eh_inv:
+            inv_d += val
+            if fora_comp:
+                inv_outra_d += val
+        else:
+            desp_cons_d += val
+            if fora_comp:
+                desp_outra_d += val
+
+    inv_d = round(inv_d, 2)
+    desp_cons_d = round(desp_cons_d, 2)
+    inv_outra_d = round(inv_outra_d, 2)
+    desp_outra_d = round(desp_outra_d, 2)
+    info_c["total_investimentos"] = inv_d
+    info_c["total_despesas_consumo"] = desp_cons_d
+    info_c["total_investimentos_outra_comp"] = inv_outra_d
+    info_c["total_despesas_outra_comp"] = desp_outra_d
+    return r_d, sc_d, sr_d, desp_cons_d, inv_d, inv_outra_d, desp_outra_d, q_d
+
+
 def _calcular_acumulados_calendario(
-
-
-
     dias_lista: list[dict],
-
-
-
     d_ini_str: str,
-
-
-
     d_fim_str: str,
-
-
-
     grid_ini_str: str,
-
-
-
     grid_fim_str: str,
-
-
-
     saldo_base_inicial: float = 0.0,
-
-
-
+    modo_saldo: str | None = None,
 ) -> dict[str, dict]:
-
-
-
     """
-
-
-
     Pré-calcula em O(N) a soma contínua acumulada (Running Sum) de receitas,
-
-
-
-    despesas em conta, despesas no cartão e saldo líquido desde o primeiro dia
-
-
-
-    do filtro ativo (`d_ini_str`) até cada data da grade.
-
-
-
-    Garante performance instantânea (O(1)) no Hover/Tooltip sem recalcular nada no movimento do mouse.
-
-
-
+    despesas de consumo, investimentos/aportes (Pote 6) e saldo líquido desde o
+    primeiro dia do filtro ativo (`d_ini_str`) até cada data da grade.
+    - No modo 'isolado' (Movimento Puro):
+      * Aportes/faturas com competência de outro mês aparecem visualmente no dia,
+        mas NÃO são subtraídos do saldo acumulado puro do mês nem derrubam o Teto Seguro.
+      * Aportes do próprio mês antes da entrada sinalizam `eh_negativo_por_aporte=True`
+        (informativo em roxo) sem disparar falso alarme vermelho (`eh_dia_negativo=False`).
+    - No modo 'com_saldo':
+      * Parte do saldo real consolidado das contas e reflete toda saída real de caixa.
     """
-
-
-
     from datetime import date as _date, timedelta as _td
 
-
-
-
-
-
+    m_modo = (
+        modo_saldo
+        if modo_saldo in ("isolado", "com_saldo")
+        else ("com_saldo" if abs(saldo_base_inicial) > 0.001 else "isolado")
+    )
+    eh_puro = (m_modo == "isolado")
 
     mapa_por_data: dict[str, dict] = {}
-
-
-
     for d_it in (dias_lista or []):
-
-
-
         dt_k = str(d_it.get("data") or "")[:10]
-
-
-
         if dt_k:
-
-
-
             mapa_por_data[dt_k] = d_it
 
-
-
-
-
-
-
     try:
-
-
-
         dt_ini_f = _date.fromisoformat(d_ini_str[:10])
-
-
-
         dt_fim_f = _date.fromisoformat(d_fim_str[:10])
-
-
-
         dt_grid_i = _date.fromisoformat(grid_ini_str[:10])
-
-
-
         dt_grid_f = _date.fromisoformat(grid_fim_str[:10])
-
-
-
     except Exception:
-
-
-
         return {}
 
-
-
-
-
-
-
     dt_start = min(dt_ini_f, dt_grid_i)
-
-
-
     dt_end = max(dt_fim_f, dt_grid_f)
 
-
-
-
-
-
-
     acumulados: dict[str, dict] = {}
-
-
-
     rec_acum = 0.0
-
-
-
     desp_cta_acum = 0.0
-
-
-
     desp_crt_acum = 0.0
-
-
-
+    desp_cons_acum = 0.0
+    inv_acum = 0.0
     desp_tot_acum = 0.0
-
-
-
     qtd_acum = 0
 
-
-
-
-
-
-
     cur = dt_start
-
-
-
     while cur <= dt_end:
-
-
-
         iso_c = cur.isoformat()
-
-
-
         info_c = mapa_por_data.get(iso_c) or {}
+        r_d, sc_d, sr_d, desp_cons_d, inv_d, inv_outra_d, desp_outra_d, q_d = _extrair_metricas_dia_calendario(
+            info_c, dt_ini_f, dt_fim_f
+        )
 
-
-
-        r_d = float(info_c.get("total_receitas", 0) or 0)
-
-
-
-        sc_d = float(info_c.get("despesas_conta", 0) or 0)
-
-
-
-        sr_d = float(info_c.get("despesas_cartao", 0) or 0)
-
-
-
-        st_d = float(info_c.get("total_despesas", sc_d + sr_d) or 0)
-
-
-
-        q_d = int(info_c.get("qtd_lancamentos", 0) or 0)
-
-
-
-
-
-
+        if eh_puro:
+            desp_cons_ef = max(0.0, round(desp_cons_d - desp_outra_d, 2))
+            inv_ef = max(0.0, round(inv_d - inv_outra_d, 2))
+            st_ef = round(desp_cons_ef + inv_ef, 2)
+            desp_cta_ef = max(0.0, round(sc_d - inv_outra_d - desp_outra_d, 2))
+        else:
+            desp_cons_ef = desp_cons_d
+            inv_ef = inv_d
+            st_ef = round(desp_cons_d + inv_d, 2)
+            desp_cta_ef = sc_d
 
         if dt_ini_f <= cur <= dt_fim_f:
-
-
-
             rec_acum += r_d
-
-
-
-            desp_cta_acum += sc_d
-
-
-
+            desp_cta_acum += desp_cta_ef
             desp_crt_acum += sr_d
-
-
-
-            desp_tot_acum += st_d
-
-
-
+            desp_cons_acum += desp_cons_ef
+            inv_acum += inv_ef
+            desp_tot_acum += st_ef
             qtd_acum += q_d
 
-
-
             saldo_acum_calc = round(saldo_base_inicial + rec_acum - desp_tot_acum, 2)
-
-
+            saldo_oper_calc = round(saldo_base_inicial + rec_acum - desp_cons_acum, 2)
+            neg_por_aporte = bool(eh_puro and saldo_acum_calc < -0.005 and saldo_oper_calc >= -0.005)
+            eh_neg_real = bool(saldo_acum_calc < -0.005 and not neg_por_aporte)
 
             acum_item = {
-
-
-
                 "data_inicio_filtro": d_ini_str[:10],
-
-
-
                 "data_ate": iso_c,
-
-
-
                 "no_periodo_filtro": True,
-
-
-
                 "dias_corridos": (cur - dt_ini_f).days + 1,
-
-
-
                 "receitas_acum": round(rec_acum, 2),
-
-
-
                 "despesas_conta_acum": round(desp_cta_acum, 2),
-
-
-
                 "despesas_cartao_acum": round(desp_crt_acum, 2),
-
-
-
+                "despesas_consumo_acum": round(desp_cons_acum, 2),
+                "investimentos_acum": round(inv_acum, 2),
                 "despesas_total_acum": round(desp_tot_acum, 2),
-
-
-
+                "saldo_operacional_acum": saldo_oper_calc,
                 "saldo_acum": saldo_acum_calc,
-
-
-
                 "saldo_base_inicial": round(saldo_base_inicial, 2),
-
-
-
-                "modo_saldo": "com_saldo" if abs(saldo_base_inicial) > 0.001 else "isolado",
-
-
-
+                "modo_saldo": m_modo,
+                "eh_negativo_por_aporte": neg_por_aporte,
+                "eh_dia_negativo": eh_neg_real,
+                "despesa_efetiva_dia": st_ef,
                 "qtd_lancamentos_acum": qtd_acum,
-
-
-
             }
-
-
-
         elif cur < dt_ini_f:
-
-
-
             acum_item = {
-
-
-
                 "data_inicio_filtro": d_ini_str[:10],
-
-
-
                 "data_ate": iso_c,
-
-
-
                 "no_periodo_filtro": False,
-
-
-
                 "dias_corridos": 0,
-
-
-
                 "receitas_acum": round(r_d, 2),
-
-
-
                 "despesas_conta_acum": round(sc_d, 2),
-
-
-
                 "despesas_cartao_acum": round(sr_d, 2),
-
-
-
-                "despesas_total_acum": round(st_d, 2),
-
-
-
-                "saldo_acum": round(r_d - st_d, 2),
-
-
-
+                "despesas_consumo_acum": round(desp_cons_d, 2),
+                "investimentos_acum": round(inv_d, 2),
+                "despesas_total_acum": round(desp_cons_d + inv_d, 2),
+                "saldo_operacional_acum": round(r_d - desp_cons_d, 2),
+                "saldo_acum": round(r_d - (desp_cons_d + inv_d), 2),
+                "eh_negativo_por_aporte": False,
+                "eh_dia_negativo": False,
+                "despesa_efetiva_dia": st_ef,
                 "qtd_lancamentos_acum": q_d,
-
-
-
             }
-
-
-
         else:
-
-
-
-            # Data após o fim do filtro mantém o acumulado final fechado do período
-
-
-
             saldo_acum_calc = round(saldo_base_inicial + rec_acum - desp_tot_acum, 2)
-
-
+            saldo_oper_calc = round(saldo_base_inicial + rec_acum - desp_cons_acum, 2)
+            neg_por_aporte = bool(eh_puro and saldo_acum_calc < -0.005 and saldo_oper_calc >= -0.005)
+            eh_neg_real = bool(saldo_acum_calc < -0.005 and not neg_por_aporte)
 
             acum_item = {
-
-
-
                 "data_inicio_filtro": d_ini_str[:10],
-
-
-
                 "data_ate": iso_c,
-
-
-
                 "no_periodo_filtro": False,
-
-
-
                 "dias_corridos": (dt_fim_f - dt_ini_f).days + 1,
-
-
-
                 "receitas_acum": round(rec_acum, 2),
-
-
-
                 "despesas_conta_acum": round(desp_cta_acum, 2),
-
-
-
                 "despesas_cartao_acum": round(desp_crt_acum, 2),
-
-
-
+                "despesas_consumo_acum": round(desp_cons_acum, 2),
+                "investimentos_acum": round(inv_acum, 2),
                 "despesas_total_acum": round(desp_tot_acum, 2),
-
-
-
+                "saldo_operacional_acum": saldo_oper_calc,
                 "saldo_acum": saldo_acum_calc,
-
-
-
                 "saldo_base_inicial": round(saldo_base_inicial, 2),
-
-
-
-                "modo_saldo": "com_saldo" if abs(saldo_base_inicial) > 0.001 else "isolado",
-
-
-
+                "modo_saldo": m_modo,
+                "eh_negativo_por_aporte": neg_por_aporte,
+                "eh_dia_negativo": eh_neg_real,
+                "despesa_efetiva_dia": st_ef,
                 "qtd_lancamentos_acum": qtd_acum,
-
-
-
             }
-
-
-
-
-
-
 
         acumulados[iso_c] = acum_item
-
-
-
         if iso_c in mapa_por_data:
-
-
-
             mapa_por_data[iso_c]["acumulado"] = acum_item
 
-
-
-
-
-
-
         cur += _td(days=1)
-
-
-
-
-
-
 
     return acumulados
 
@@ -28316,10 +28086,8 @@ def calcular_protecao_fluxo_caixa(
 
 
 
-        if (r_d > 0.005 or s_d > 0.005) and primeiro_mov_dt is None:
-
-
-
+        s_d_ef = float(ac_info.get("despesa_efetiva_dia", s_d) or 0)
+        if (r_d > 0.005 or s_d_ef > 0.005) and primeiro_mov_dt is None:
             primeiro_mov_dt = cur
 
 
@@ -28488,46 +28256,23 @@ def calcular_protecao_fluxo_caixa(
 
 
         iso_k = item["iso"]
-
-
+        ac_k = (acumulados_por_dia or {}).get(iso_k) or {}
+        neg_aporte_k = bool(ac_k.get("eh_negativo_por_aporte", False))
+        eh_neg_k = bool(s_val < -0.005 and not neg_aporte_k)
 
         if iso_k in (acumulados_por_dia or {}):
-
-
-
             acumulados_por_dia[iso_k]["menor_saldo_apos_dia"] = menor_apos
-
-
-
             acumulados_por_dia[iso_k]["teto_seguro_apos_dia"] = teto_apos
-
-
-
             acumulados_por_dia[iso_k]["data_gargalo_apos_dia"] = min_iso_running
-
-
-
-            acumulados_por_dia[iso_k]["eh_dia_negativo"] = bool(s_val < -0.005)
-
-
+            acumulados_por_dia[iso_k]["eh_negativo_por_aporte"] = neg_aporte_k
+            acumulados_por_dia[iso_k]["eh_dia_negativo"] = eh_neg_k
 
         if iso_k in mapa_dias:
-
-
-
             mapa_dias[iso_k]["menor_saldo_apos_dia"] = menor_apos
-
-
-
             mapa_dias[iso_k]["teto_seguro_apos_dia"] = teto_apos
-
-
-
             mapa_dias[iso_k]["data_gargalo_apos_dia"] = min_iso_running
-
-
-
-            mapa_dias[iso_k]["eh_dia_negativo"] = bool(s_val < -0.005)
+            mapa_dias[iso_k]["eh_negativo_por_aporte"] = neg_aporte_k
+            mapa_dias[iso_k]["eh_dia_negativo"] = eh_neg_k
 
 
 
@@ -29343,22 +29088,24 @@ def _aplicar_filtro_periodo_ao_calendario(
 
 
 
-    dados["saldo_base_inicial"] = round(saldo_base_inicial, 2)
-
-
-
-    dados["modo_saldo"] = "com_saldo" if abs(saldo_base_inicial) > 0.001 else "isolado"
-
-
+    m_modo_init = "com_saldo" if abs(saldo_base_inicial) > 0.001 else "isolado"
+    s_base_efetivo = (
+        _calcular_saldo_abertura_com_saldo(dias_lista, d_ini_str, d_fim_str, saldo_base_inicial)
+        if m_modo_init == "com_saldo"
+        else 0.0
+    )
+    dados["saldo_base_inicial"] = round(s_base_efetivo, 2)
+    dados["saldo_abertura_mes"] = round(s_base_efetivo, 2)
+    dados["modo_saldo"] = m_modo_init
 
     dados["acumulados_por_dia"] = _calcular_acumulados_calendario(
-
-
-
-        dias_lista, d_ini_str, d_fim_str, grid_ini_s, grid_fim_s, saldo_base_inicial=saldo_base_inicial
-
-
-
+        dias_lista,
+        d_ini_str,
+        d_fim_str,
+        grid_ini_s,
+        grid_fim_s,
+        saldo_base_inicial=s_base_efetivo,
+        modo_saldo=m_modo_init,
     )
 
 
@@ -31645,9 +31392,11 @@ def registrar_aporte_cofre(
     conta_origem_id: str = None,
     lancar_no_extrato: bool = False,
     pote_id: str = None,
+    competencia_mes: str | None = None,
 ) -> dict:
     """Registra um aporte (saiu do bolso) no cofre, opcionalmente debitando a conta e consumindo um Pote Financeiro."""
     from datetime import date
+    from core.potes import obter_pote_investimento
 
     val = round(float(valor or 0.0), 2)
     if val <= 0:
@@ -31666,20 +31415,24 @@ def registrar_aporte_cofre(
     saldo_pos = round(saldo_ant + val, 2)
     tot_aport = round(cofre["total_aportado"] + val, 2)
     dt = (data.isoformat() if hasattr(data, "isoformat") else str(data)[:10]) if data else date.today().isoformat()
+    comp_iso = None
+    if competencia_mes:
+        comp_iso = (
+            competencia_mes.isoformat()[:10]
+            if hasattr(competencia_mes, "isoformat")
+            else str(competencia_mes)[:10]
+        )
 
     lanc_id = None
     if lancar_no_extrato and conta_origem_id:
         try:
-            # Resolve pote_id (se não informado, busca o pote padrão de Liberdade Financeira / Investimento / Metas)
+            # Resolve pote_id exclusivamente por posicao == 6 (nunca por nome fixo)
             pote_id_efetivo = str(pote_id) if pote_id else None
             if not pote_id_efetivo:
                 try:
                     potes_disp = listar_potes() or []
                     if potes_disp:
-                        p_inv = next(
-                            (p for p in potes_disp if any(k in str(p.get("nome", "")).lower() for k in ("liberdade", "invest", "meta"))),
-                            potes_disp[0],
-                        )
+                        p_inv = obter_pote_investimento(potes_disp) or potes_disp[0]
                         pote_id_efetivo = str(p_inv["id"])
                 except Exception:
                     pass
@@ -31700,6 +31453,7 @@ def registrar_aporte_cofre(
                 "forma_movimentacao": "Débito",
                 "valor": val,
                 "data": dt,
+                "competencia_mes": comp_iso,
                 "conta_id": str(conta_origem_id),
                 "descricao": descricao or f"Aporte: {cofre['nome']}",
                 "regra": "Investimento",

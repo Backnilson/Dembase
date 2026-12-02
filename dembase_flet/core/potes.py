@@ -126,6 +126,158 @@ def obter_regra_pote(pote_ref: str | int | None, potes: list | None = None) -> s
 
 
 # =============================================================================
+# REGRA DE OURO: IDENTIFICAÇÃO DO POTE 6 (INVESTIMENTO/APORTE) POR posicao == 6
+# =============================================================================
+_MESES_ABREV_PT = ("", "Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez")
+_MESES_NOMES_PT = (
+    "", "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+)
+
+
+def obter_posicao_pote(pote_ref: Any, potes: Iterable | None = None) -> int | None:
+    """Resolve a posição numérica (1..6) de um pote a partir do objeto, dict, posição ou UUID."""
+    if pote_ref is None:
+        return None
+    if isinstance(pote_ref, int) and not isinstance(pote_ref, bool):
+        return pote_ref if 1 <= pote_ref <= 6 else None
+    if isinstance(pote_ref, dict):
+        pos = pote_ref.get("posicao")
+        if pos is not None:
+            try:
+                return int(pos)
+            except (TypeError, ValueError):
+                pass
+        pote_ref = pote_ref.get("id")
+    elif hasattr(pote_ref, "posicao"):
+        try:
+            return int(getattr(pote_ref, "posicao"))
+        except (TypeError, ValueError):
+            pass
+
+    ref_str = str(pote_ref or "").strip().lower()
+    if not ref_str:
+        return None
+    if ref_str.isdigit():
+        val = int(ref_str)
+        return val if 1 <= val <= 6 else None
+
+    if potes:
+        for p in potes:
+            pid = str(getattr(p, "id", None) or (p.get("id") if isinstance(p, dict) else "") or "").strip().lower()
+            if pid and pid == ref_str:
+                pos = getattr(p, "posicao", None) if not isinstance(p, dict) else p.get("posicao")
+                if pos is not None:
+                    try:
+                        return int(pos)
+                    except (TypeError, ValueError):
+                        return None
+    return None
+
+
+def eh_pote_investimento(pote_ref: Any, potes: Iterable | None = None) -> bool:
+    """
+    Regra de Ouro: identifica o pote de investimento EXCLUSIVAMENTE por `posicao == 6`
+    (NUNCA comparando strings fixas como 'Liberdade').
+    """
+    return obter_posicao_pote(pote_ref, potes) == 6
+
+
+def obter_pote_investimento(potes: Iterable | None) -> Any | None:
+    """Retorna o pote de `posicao == 6` na lista fornecida (NUNCA por nome fixo)."""
+    if not potes:
+        return None
+    for p in potes:
+        pos = getattr(p, "posicao", None) if not isinstance(p, dict) else p.get("posicao")
+        try:
+            if pos is not None and int(pos) == 6:
+                return p
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def eh_lancamento_investimento(lanc: dict | None, potes: Iterable | None = None) -> bool:
+    """
+    Identifica se um lançamento representa um aporte/investimento (Pote 6 ou subtipo nativo
+    de investimento/aporte), sem depender do nome customizado do pote.
+    """
+    if not isinstance(lanc, dict):
+        return False
+    if lanc.get("neutro_caixinha"):
+        return False
+    tipo = str(lanc.get("tipo") or "").strip().lower()
+    if tipo and not tipo.startswith("desp"):
+        return False
+    if lanc.get("eh_investimento") is True:
+        return True
+    pos_raw = lanc.get("pote_posicao")
+    if pos_raw is not None:
+        try:
+            if int(pos_raw) == 6:
+                return True
+        except (TypeError, ValueError):
+            pass
+    subtipo = str(lanc.get("subtipo") or "").strip().lower()
+    if subtipo in ("investimento", "aporte"):
+        return True
+    if lanc.get("pote_id") and potes:
+        return eh_pote_investimento(lanc.get("pote_id"), potes)
+    return False
+
+
+def mes_anterior_de(ref_date: date) -> tuple[int, int]:
+    """Retorna (ano, mes) do mês imediatamente anterior a `ref_date`."""
+    if ref_date.month == 1:
+        return ref_date.year - 1, 12
+    return ref_date.year, ref_date.month - 1
+
+
+def calcular_mes_competencia(
+    data_lanc: date,
+    modo: str,
+    mes_custom: int | None = None,
+    ano_custom: int | None = None,
+) -> date | None:
+    """
+    Converte a escolha do seletor de competência em `competencia_mes` (date | None):
+    - 'este_mes' -> None (padrão retrocompatível no banco = mesmo mês de `data`)
+    - 'mes_anterior' -> 1º dia do mês anterior a `data_lanc`
+    - 'outro_mes' -> 1º dia do (ano_custom, mes_custom); se coincidir com `data_lanc`, retorna None.
+    """
+    m = str(modo or "este_mes").strip().lower()
+    if m == "mes_anterior":
+        ano_a, mes_a = mes_anterior_de(data_lanc)
+        return date(ano_a, mes_a, 1)
+    if m == "outro_mes" and mes_custom and ano_custom:
+        mc = max(1, min(12, int(mes_custom)))
+        ac = int(ano_custom)
+        if ac == data_lanc.year and mc == data_lanc.month:
+            return None
+        return date(ac, mc, 1)
+    return None
+
+
+def descrever_competencia_pote6(data_lanc: date, competencia_mes: date | None) -> str:
+    """Micro-legenda humana de 1 linha explicando o efeito bancário vs. orçamentário."""
+    dia_mm = f"{data_lanc.day:02d}/{data_lanc.month:02d}"
+    mes_atual_lbl = f"{_MESES_ABREV_PT[data_lanc.month]}/{data_lanc.year}"
+    if competencia_mes is None or (competencia_mes.year == data_lanc.year and competencia_mes.month == data_lanc.month):
+        return f"Sai do banco em {dia_mm} e entra na sua meta de guardar de {mes_atual_lbl}."
+    comp_lbl = f"{_MESES_ABREV_PT[competencia_mes.month]}/{competencia_mes.year}"
+    ano_ant, mes_ant = mes_anterior_de(data_lanc)
+    if competencia_mes.year == ano_ant and competencia_mes.month == mes_ant:
+        return (
+            f"Sai do banco em {dia_mm}, mas abate da sobra de {comp_lbl} — "
+            f"sem consumir seu Caixa Livre nem a meta de {mes_atual_lbl}."
+        )
+    return (
+        f"Sai do banco em {dia_mm}, mas entra na competência e na meta de guardar de {comp_lbl} "
+        f"(sem afetar o Caixa Livre de {mes_atual_lbl})."
+    )
+
+
+# =============================================================================
 # EXCEÇÕES / MODELOS
 # =============================================================================
 class ErroPotes(ValueError):

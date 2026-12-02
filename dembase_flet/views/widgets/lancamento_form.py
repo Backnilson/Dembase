@@ -38,8 +38,9 @@ from core.constants import (
 )
 from core.lancamento_state import LancamentoFormState, is_caixinha_str, is_credito_str
 from core.recorrencia import resumo_parcelas
-from core.potes import obter_regra_pote, POTES_PADRAO
+from core.potes import obter_regra_pote, POTES_PADRAO, eh_pote_investimento
 from core.theme_tokens import emoji_pote, dica_pote, cor_pote_adaptativa
+from views.widgets.competencia_pote6_widget import CompetenciaPote6Selector
 import core.theme as T
 from core.theme import pad, borda, mostrar_feedback
 from views.widgets.custom_date_picker import (
@@ -1064,6 +1065,12 @@ class LancamentoForm(ft.Column):
             ),
         )
         self.wrap_chips_potes = ft.Row(spacing=6, run_spacing=6, wrap=True)
+        self.seletor_competencia_pote6 = CompetenciaPote6Selector(
+            data_ref=self.state.data_selecionada,
+            competencia_inicial=self.state.competencia_mes,
+            on_change=self._ao_mudar_competencia_pote6,
+            visible=False,
+        )
         self.sec_potes = ft.Column(
             spacing=5,
             tight=True,
@@ -1078,6 +1085,7 @@ class LancamentoForm(ft.Column):
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 self.wrap_chips_potes,
+                self.seletor_competencia_pote6,
                 self.box_resumo_pote,
                 self.lbl_dica_pote,
             ],
@@ -2185,8 +2193,33 @@ class LancamentoForm(ft.Column):
         self._safe_update(self)
         self._notificar_mudanca()
 
+    def _ao_mudar_competencia_pote6(self, nova_comp: Optional[date]) -> None:
+        self.state.competencia_mes = nova_comp
+        self._sincronizar_competencia_potes(atualizar_ui=True)
+        self._notificar_mudanca()
+
+    def _eh_pote6_selecionado(self) -> bool:
+        if not self.state.eh_despesa:
+            return False
+        potes_lista = self._potes_cache if self._potes_cache else POTES_PADRAO
+        return eh_pote_investimento(self.state.pote_id, potes_lista)
+
+    def _atualizar_visibilidade_competencia_pote6(self, atualizar_ui: bool = False) -> None:
+        if not hasattr(self, "seletor_competencia_pote6"):
+            return
+        eh_p6 = self._eh_pote6_selecionado()
+        self.seletor_competencia_pote6.definir_visivel(
+            eh_p6,
+            resetar_se_oculto=True,
+            atualizar_ui=atualizar_ui,
+        )
+        if not eh_p6:
+            self.state.competencia_mes = None
+
     def _obter_competencia_potes(self) -> tuple[int, int]:
-        """Determina o (ano, mes) de competência dos 6 Potes pela fatura selecionada ou data do lançamento."""
+        """Determina o (ano, mes) de competência dos 6 Potes pela competência do Pote 6, fatura ou data."""
+        if self._eh_pote6_selecionado() and isinstance(self.state.competencia_mes, date):
+            return self.state.competencia_mes.year, self.state.competencia_mes.month
         if self.state.eh_credito:
             if getattr(self.state, "fatura_manual_ano", None) and getattr(self.state, "fatura_manual_mes", None):
                 try:
@@ -2539,6 +2572,7 @@ class LancamentoForm(ft.Column):
         if hasattr(self, "lbl_dica_pote"):
             self.lbl_dica_pote.value = dica_ativa
             self.lbl_dica_pote.visible = bool(dica_ativa)
+        self._atualizar_visibilidade_competencia_pote6(atualizar_ui=False)
         self._atualizar_faixa_resumo_pote(atualizar_ui=False)
 
     def _selecionar_pote_chip(self, pote_id: str, manual: bool = True):
@@ -3282,21 +3316,29 @@ class LancamentoForm(ft.Column):
 
     def _selecionar_data_rapida(self, dt: date):
         self.state.atualizar_data(dt)
+        if hasattr(self, "seletor_competencia_pote6"):
+            self.seletor_competencia_pote6.atualizar_data_ref(dt, atualizar_ui=False)
         self._sincronizar_estado_com_ui()
         self._sincronizar_competencia_potes(atualizar_ui=True)
         self._safe_update(self.card_seletor_data)
         self._safe_update(self.row_chips_data)
         self._safe_update(self.switch_status)
+        if hasattr(self, "seletor_competencia_pote6") and self.seletor_competencia_pote6.visible:
+            self._safe_update(self.seletor_competencia_pote6)
         self._notificar_mudanca()
 
     def _abrir_seletor_data(self, _=None):
         def _ao_selecionar(d: date):
             self.state.atualizar_data(d)
+            if hasattr(self, "seletor_competencia_pote6"):
+                self.seletor_competencia_pote6.atualizar_data_ref(d, atualizar_ui=False)
             self._sincronizar_estado_com_ui()
             self._sincronizar_competencia_potes(atualizar_ui=True)
             self._safe_update(self.card_seletor_data)
             self._safe_update(self.row_chips_data)
             self._safe_update(self.switch_status)
+            if hasattr(self, "seletor_competencia_pote6") and self.seletor_competencia_pote6.visible:
+                self._safe_update(self.seletor_competencia_pote6)
             self._notificar_mudanca()
 
         abrir_seletor_data_modal(

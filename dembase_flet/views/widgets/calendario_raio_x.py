@@ -23,8 +23,29 @@ import flet.canvas as cv
 from core import theme as T
 from core.constants import formatar_data_br, formatar_moeda, formatar_rastreio_datas
 from core.theme import abrir_dialogo, fechar_dialogo
-from core.potes import calcular_teto_seguro_gastavel
+from core.potes import calcular_teto_seguro_gastavel, eh_lancamento_investimento
 from core.theme import borda, pad
+from core.theme_tokens import cor_investimento_adaptativa
+
+_MESES_ABREV_RX = ("", "Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez")
+
+
+def _fmt_tag_competencia(comp_raw: str | None, data_ref_iso: str | None) -> str:
+    """Retorna 'Comp. Nov/26' se competencia_mes diferir do mês de data_ref_iso, senão ''."""
+    c_str = str(comp_raw or "")[:10]
+    d_str = str(data_ref_iso or "")[:10]
+    if len(c_str) < 7:
+        return ""
+    if len(d_str) >= 7 and c_str[:7] == d_str[:7]:
+        return ""
+    try:
+        ano = int(c_str[:4])
+        mes = int(c_str[5:7])
+        if 1 <= mes <= 12:
+            return f"Comp. {_MESES_ABREV_RX[mes]}/{str(ano)[-2:]}"
+    except (TypeError, ValueError):
+        pass
+    return ""
 
 
 def calcular_raio_x_dia(
@@ -46,6 +67,17 @@ def calcular_raio_x_dia(
     dt_str = str(dia_info.get("data") or "")[:10]
     rec_d = float(dia_info.get("total_receitas", 0) or 0.0)
     desp_d = float(dia_info.get("total_despesas", 0) or 0.0)
+    inv_d = float(dia_info.get("total_investimentos", 0) or 0.0)
+    if inv_d <= 0.0 and "total_investimentos" not in dia_info:
+        inv_d = round(
+            sum(
+                float(l.get("valor", 0) or 0)
+                for l in (dia_info.get("lancamentos") or [])
+                if eh_lancamento_investimento(l)
+            ),
+            2,
+        )
+    desp_cons_d = float(dia_info.get("total_despesas_consumo", max(0.0, desp_d - inv_d)) or 0.0)
     desp_cta = float(dia_info.get("despesas_conta", 0) or 0.0)
     desp_crt = float(dia_info.get("despesas_cartao", 0) or 0.0)
     saldo_d = rec_d - desp_d
@@ -85,13 +117,19 @@ def calcular_raio_x_dia(
 
     eh_garg_princ = bool(dia_info.get("eh_gargalo_principal") or acum.get("eh_gargalo_principal"))
     eh_garg_jan = bool(dia_info.get("eh_gargalo_janela") or acum.get("eh_gargalo_janela"))
-    eh_neg_dia = bool(dia_info.get("eh_dia_negativo") or (saldo_ac < 0))
+    eh_neg_aporte = bool(dia_info.get("eh_negativo_por_aporte") or acum.get("eh_negativo_por_aporte"))
+    eh_neg_dia = bool(
+        (dia_info.get("eh_dia_negativo") or acum.get("eh_dia_negativo") or (saldo_ac < -0.005))
+        and not eh_neg_aporte
+    )
     dia_fora_mes = bool(dia_info.get("fora_do_mes", False) or not dia_info.get("no_mes_atual", True))
 
-    if eh_garg_princ:
+    if eh_garg_princ and not eh_neg_aporte:
         status_dia = "PIOR DIA (GARGALO)"
     elif eh_neg_dia:
         status_dia = "SALDO NEGATIVO"
+    elif eh_neg_aporte:
+        status_dia = "APORTE PRÉ-ENTRADA"
     elif eh_garg_jan:
         status_dia = "PISO DA JANELA"
     else:
@@ -110,6 +148,7 @@ def calcular_raio_x_dia(
         "eh_gargalo_principal": eh_garg_princ,
         "eh_gargalo_janela": eh_garg_jan,
         "eh_negativo": eh_neg_dia,
+        "eh_negativo_por_aporte": eh_neg_aporte,
         "dia_fora_mes": dia_fora_mes,
         "qtd_movimentacoes": qtd_d,
         # Acumulado
@@ -119,6 +158,7 @@ def calcular_raio_x_dia(
         "despesas_conta_acum": desp_cta_ac,
         "despesas_cartao_acum": desp_crt_ac,
         "despesas_total_acum": desp_tot_ac,
+        "investimentos_acum": float(acum.get("investimentos_acum", inv_d) or 0.0),
         "saldo_acum": saldo_ac,
         # Teto Seguro Gastável
         "teto_seguro": teto_apos,
@@ -134,6 +174,10 @@ def calcular_raio_x_dia(
         # Movimento Isolado do Dia
         "receita_dia": rec_d,
         "despesa_dia": desp_d,
+        "despesa_consumo_dia": desp_cons_d,
+        "investimento_dia": inv_d,
+        "investimento_outra_comp_dia": float(dia_info.get("total_investimentos_outra_comp", 0) or 0.0),
+        "modo_saldo": str(acum.get("modo_saldo") or "isolado"),
         "despesa_conta_dia": desp_cta,
         "despesa_cartao_dia": desp_crt,
         "saldo_dia": saldo_d,
@@ -165,11 +209,15 @@ def montar_texto_tooltip_raio_x(raio_x: dict) -> str:
     dt_garg_apos = raio_x["data_menor_saldo"]
     rec_d = raio_x["receita_dia"]
     desp_d = raio_x["despesa_dia"]
+    desp_cons_d = float(raio_x.get("despesa_consumo_dia", desp_d) or 0.0)
+    inv_d = float(raio_x.get("investimento_dia", 0.0) or 0.0)
     desp_cta = raio_x["despesa_conta_dia"]
     desp_crt = raio_x["despesa_cartao_dia"]
     saldo_d = raio_x["saldo_dia"]
+    eh_neg_aporte = bool(raio_x.get("eh_negativo_por_aporte", False))
     vencimentos_dia = raio_x["vencimentos"]
     caixinhas = raio_x["caixinhas"]
+    lancs_dia = raio_x.get("lancamentos") or []
 
     sub_inv = f"Já descontado {pct_inv:g}% para investir"
     detalhe_garg = (
@@ -178,17 +226,48 @@ def montar_texto_tooltip_raio_x(raio_x: dict) -> str:
         else ""
     )
 
+    sufixo_topo = (
+        " — 🚀 APORTE PRÉ-ENTRADA"
+        if eh_neg_aporte
+        else (" — ⚠️ PIOR DIA (GARGALO)" if eh_garg_princ else "")
+    )
     linhas = [
-        f"📅 {formatar_data_br(dt_str)} ({qtd_d} mov. no dia)" + (" — ⚠️ PIOR DIA (GARGALO)" if eh_garg_princ else ""),
+        f"📅 {formatar_data_br(dt_str)} ({qtd_d} mov. no dia){sufixo_topo}",
         f"── Acumulado ({formatar_data_br(d_ini_ac)} até {formatar_data_br(dt_str)}) ──",
         f"💰 Receitas Acum.: {formatar_moeda(rec_ac)}",
         f"💳 Despesas Acum.: {formatar_moeda(desp_tot_ac)} (Conta: {formatar_moeda(desp_cta_ac)} | Faturas: {formatar_moeda(desp_crt_ac)})",
         f"💵 SALDO ACUMULADO: {formatar_moeda(saldo_ac)}",
         f"🛡️ TETO SEGURO P/ GASTAR: {formatar_moeda(teto_apos)} ({sub_inv}){detalhe_garg}",
-        f"── Movimento Isolado do Dia ──",
-        f"   • Entradas Dia: {formatar_moeda(rec_d)} | Saídas Dia: {formatar_moeda(desp_d)} (Conta: {formatar_moeda(desp_cta)} | Cartão: {formatar_moeda(desp_crt)})",
-        f"   • Saldo do Dia: {formatar_moeda(saldo_d)}",
     ]
+    if eh_neg_aporte:
+        linhas.append("🚀 Aporte/Investimento antes da entrada do mês (não é estouro de despesa).")
+    linhas.append("── Movimento Isolado do Dia ──")
+    if inv_d > 0.005:
+        tags_comp = [
+            _fmt_tag_competencia(l.get("competencia_mes"), dt_str)
+            for l in lancs_dia
+            if eh_lancamento_investimento(l)
+        ]
+        tags_comp = [t for t in dict.fromkeys(tags_comp) if t]
+        tag_inv_txt = f" ({', '.join(tags_comp)})" if tags_comp else ""
+        inv_outra = float(raio_x.get("investimento_outra_comp_dia", 0.0) or 0.0)
+        modo_s = str(raio_x.get("modo_saldo") or "isolado")
+        if inv_outra > 0.005 and modo_s == "isolado" and tags_comp:
+            try:
+                m_curto = _MESES_ABREV_RX[int(dt_str[5:7])]
+            except Exception:
+                m_curto = "mês"
+            linhas.append(
+                f"   • 🚀 Aporte ({', '.join(tags_comp)}): {formatar_moeda(inv_outra)} — fora do fluxo de {m_curto}"
+            )
+        else:
+            linhas.append(f"   • 🚀 Investido/Guardado: {formatar_moeda(inv_d)}{tag_inv_txt}")
+        linhas.append(f"   • Entradas Dia: {formatar_moeda(rec_d)} | Despesas Dia: {formatar_moeda(desp_cons_d)} (Cartão: {formatar_moeda(desp_crt)})")
+    else:
+        linhas.append(
+            f"   • Entradas Dia: {formatar_moeda(rec_d)} | Saídas Dia: {formatar_moeda(desp_d)} (Conta: {formatar_moeda(desp_cta)} | Cartão: {formatar_moeda(desp_crt)})"
+        )
+    linhas.append(f"   • Saldo do Dia: {formatar_moeda(saldo_d)}")
     for vf in vencimentos_dia:
         st_f = str(vf.get("status") or "aberta").upper()
         dt_pg_vf = str(vf.get("data_pagamento") or "")[:10]
@@ -807,12 +886,15 @@ def abrir_modal_raio_x_dia(
             )
         )
     else:
+        cor_inv_modal = cor_investimento_adaptativa(solido=False)
         for l_it in lancs_dia:
             tp_l = str(l_it.get("tipo") or "Despesa")
             eh_rec = (tp_l == "Receita")
+            eh_inv_it = eh_lancamento_investimento(l_it)
             val_l = float(l_it.get("valor", 0) or 0)
-            cor_l = T.RECEITA if eh_rec else T.DESPESA
-            sinal_l = "+" if eh_rec else "-"
+            cor_l = T.RECEITA if eh_rec else (cor_inv_modal if eh_inv_it else T.DESPESA)
+            sinal_l = "+" if eh_rec else ("🚀" if eh_inv_it else "-")
+            tag_comp_it = _fmt_tag_competencia(l_it.get("competencia_mes"), dt_str)
             cat_n = l_it.get("categoria_nome") or (l_it.get("categorias") or {}).get("nome") or "Sem Categoria"
             sub_n = l_it.get("subcategoria_nome") or (l_it.get("subcategorias") or {}).get("nome") or ""
             cta_n = l_it.get("conta_nome") or (l_it.get("contas") or {}).get("nome") or ""
@@ -849,10 +931,16 @@ def abrir_modal_raio_x_dia(
                     ], spacing=3, tight=True),
                 )
 
-            icone_modal = ft.Icons.SAVINGS_ROUNDED if eh_caixinha else (
-                ft.Icons.ARROW_UPWARD_ROUNDED if eh_rec else ft.Icons.ARROW_DOWNWARD_ROUNDED
+            icone_modal = (
+                ft.Icons.ROCKET_LAUNCH_ROUNDED
+                if eh_inv_it
+                else (
+                    ft.Icons.SAVINGS_ROUNDED
+                    if eh_caixinha
+                    else (ft.Icons.ARROW_UPWARD_ROUNDED if eh_rec else ft.Icons.ARROW_DOWNWARD_ROUNDED)
+                )
             )
-            cor_icone_box = T.INFO if eh_caixinha else cor_l
+            cor_icone_box = cor_inv_modal if eh_inv_it else (T.INFO if eh_caixinha else cor_l)
 
             linha_titulo = [
                 ft.Text(
@@ -864,6 +952,21 @@ def abrir_modal_raio_x_dia(
                     overflow=ft.TextOverflow.ELLIPSIS,
                 ),
             ]
+            if eh_inv_it:
+                linha_titulo.append(
+                    ft.Container(
+                        padding=pad(h=6, v=2),
+                        bgcolor=f"{cor_inv_modal}1F",
+                        border_radius=4,
+                        border=borda(1, f"{cor_inv_modal}45"),
+                        content=ft.Text(
+                            tag_comp_it or "Investido",
+                            size=9.5,
+                            color=cor_inv_modal,
+                            weight=ft.FontWeight.W_700,
+                        ),
+                    )
+                )
             if badge_membro:
                 linha_titulo.append(badge_membro)
 

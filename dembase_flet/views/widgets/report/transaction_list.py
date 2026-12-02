@@ -173,6 +173,9 @@ class TransactionList(ft.Column):
     @staticmethod
     def _data_competencia(item: dict) -> str:
         fatura_rel = item.get("faturas") if isinstance(item.get("faturas"), dict) else {}
+        tipo = str(item.get("tipo") or "Despesa").strip().lower()
+        if "desp" in tipo and item.get("competencia_mes"):
+            return str(item.get("competencia_mes"))[:10]
         return str(
             item.get("data_vencimento")
             or item.get("fatura_data_vencimento")
@@ -983,6 +986,40 @@ class TransactionList(ft.Column):
             if pt_match:
                 pote_nome = pt_match.get("nome")
                 pote_cor = pt_match.get("cor") or T.PRIMARY
+
+        # Badge de Competência Orçamentária (ex: Pago em 02/12 · Comp. Nov/26)
+        comp_raw = str(item.get("competencia_mes") or "")[:10]
+        dt_real_raw = str(item.get("data_pagamento") or item.get("data") or "")[:10]
+        if comp_raw and len(comp_raw) >= 7 and (not dt_real_raw or comp_raw[:7] != dt_real_raw[:7]):
+            try:
+                from core.theme_tokens import cor_investimento_adaptativa
+
+                cor_comp = cor_investimento_adaptativa(solido=False)
+                m_c = int(comp_raw[5:7])
+                a_c = comp_raw[2:4]
+                comp_abrev = f"{MESES_NOMES[m_c - 1][:3]}/{a_c}" if 1 <= m_c <= 12 else comp_raw[:7]
+                dt_pg_curto = formatar_data_curta_br(dt_real_raw) if dt_real_raw else ""
+                lbl_comp_badge = (
+                    f"🚀 Pago em {dt_pg_curto} · Comp. {comp_abrev}"
+                    if dt_pg_curto
+                    else f"🚀 Comp. {comp_abrev}"
+                )
+                badges.append(
+                    ft.Container(
+                        padding=pad(h=7, v=2),
+                        bgcolor=f"{cor_comp}1F",
+                        border_radius=6,
+                        border=borda(1, f"{cor_comp}4D"),
+                        content=ft.Text(
+                            lbl_comp_badge,
+                            size=10.5,
+                            color=cor_comp,
+                            weight=ft.FontWeight.BOLD,
+                        ),
+                    )
+                )
+            except Exception:
+                pass
 
         rastreio_datas_txt = formatar_rastreio_datas(item)
         if rastreio_datas_txt:

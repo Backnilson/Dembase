@@ -77,6 +77,7 @@ class LancamentoFormState:
     lancamento_id: Optional[str] = None
     data_vencimento: Optional[date] = None
     data_pagamento: Optional[date] = None
+    competencia_mes: Optional[date] = None  # Competência orçamentária (1º dia do mês) p/ Pote 6 (NULL = mesmo mês da data)
     fatura_status: Optional[str] = None
     mais_detalhes_aberto: bool = True
 

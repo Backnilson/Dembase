@@ -19,6 +19,8 @@ import services.supabase_client as db
 
 from core import theme as T
 from core.theme import pad, borda, abrir_dialogo, fechar_dialogo
+from core.theme_tokens import cor_investimento_adaptativa
+from core.potes import eh_lancamento_investimento
 from core.constants import formatar_moeda, formatar_data_br, hoje
 from core.responsive import is_mobile
 from core.router import navegar
@@ -89,6 +91,8 @@ def secao_calendario_dashboard(
 
     rec_mes = float(kpis_m.get("receitas_mes", 0) or 0)
     desp_mes = float(kpis_m.get("despesas_mes", 0) or 0)
+    inv_mes = float(kpis_m.get("investimentos_mes", 0) or 0)
+    desp_cons_mes = float(kpis_m.get("despesas_consumo_mes", max(0.0, desp_mes - inv_mes)) or 0)
     dias_saida = int(kpis_m.get("dias_com_saida", 0) or 0)
     maior_saida = float(kpis_m.get("maior_saida_dia", 0) or 0)
 
@@ -541,16 +545,31 @@ def secao_calendario_dashboard(
                 vencs_d = mapa_vencimentos.get(dt_iso) or []
                 rec_d = float(info_d.get("total_receitas", 0) or 0)
                 desp_d = float(info_d.get("total_despesas", 0) or 0)
+                inv_d = float(info_d.get("total_investimentos", 0) or 0)
+                if inv_d <= 0.0 and "total_investimentos" not in info_d:
+                    inv_d = round(
+                        sum(
+                            float(l.get("valor", 0) or 0)
+                            for l in (info_d.get("lancamentos") or [])
+                            if eh_lancamento_investimento(l)
+                        ),
+                        2,
+                    )
+                desp_cons_d = float(info_d.get("total_despesas_consumo", max(0.0, desp_d - inv_d)) or 0)
+                cor_inv_suave = cor_investimento_adaptativa(solido=False)
+                cor_inv_solido = cor_investimento_adaptativa(solido=True)
 
                 if modo_cal[0] == "saidas":
-                    bg_c, bd_c = calcular_cor_heatmap_saida(desp_d if ativo_visual else 0.0, maior_saida)
+                    bg_c, bd_c = calcular_cor_heatmap_saida(desp_cons_d if ativo_visual else 0.0, maior_saida)
                     if not ativo_visual:
                         bg_c = f"{T.SURFACE_ALT}50"
                 else:
-                    if desp_d > 0 and rec_d == 0 and ativo_visual:
-                        bg_c, bd_c = calcular_cor_heatmap_saida(desp_d * 0.45, max(1.0, maior_saida))
-                    elif rec_d > 0 and desp_d == 0 and ativo_visual:
+                    if desp_cons_d > 0 and rec_d == 0 and ativo_visual:
+                        bg_c, bd_c = calcular_cor_heatmap_saida(desp_cons_d * 0.45, max(1.0, maior_saida))
+                    elif rec_d > 0 and desp_cons_d == 0 and ativo_visual:
                         bg_c, bd_c = calcular_cor_heatmap_entrada(rec_d * 0.45, max(1.0, maior_entrada))
+                    elif inv_d > 0 and desp_cons_d == 0 and rec_d == 0 and ativo_visual:
+                        bg_c, bd_c = (f"{cor_inv_suave}14", f"{cor_inv_suave}45")
                     else:
                         bg_c = T.BG if ativo_visual else f"{T.SURFACE_ALT}45"
                         bd_c = f"{T.PRIMARY}55" if ((eh_parcial or eh_multi_mes) and ativo_visual) else T.BORDER
@@ -564,25 +583,29 @@ def secao_calendario_dashboard(
                 if modo_cal[0] == "saidas":
                     pilulas.append(
                         ft.Text(
-                            formatar_moeda_heatmap(desp_d) if not mobile else (formatar_moeda_heatmap(desp_d).replace("R$ ", "") if desp_d > 0 else "–"),
+                            formatar_moeda_heatmap(desp_cons_d) if not mobile else (formatar_moeda_heatmap(desp_cons_d).replace("R$ ", "") if desp_cons_d > 0 else "–"),
                             size=9 if mobile else 11,
-                            weight=ft.FontWeight.BOLD if desp_d > 0 else ft.FontWeight.NORMAL,
-                            color=T.TEXT_PRIMARY if desp_d > 0 else T.TEXT_MUTED,
+                            weight=ft.FontWeight.BOLD if desp_cons_d > 0 else ft.FontWeight.NORMAL,
+                            color=T.TEXT_PRIMARY if desp_cons_d > 0 else T.TEXT_MUTED,
                             max_lines=1,
                             overflow=ft.TextOverflow.ELLIPSIS,
                         )
                     )
                 else:
+                    tem_3_pil = (rec_d > 0 and desp_cons_d > 0 and inv_d > 0)
+                    p_h = (2.5 if mobile else 4) if tem_3_pil else (3 if mobile else 5)
+                    p_v = 0.5 if tem_3_pil else 1
+                    sz_p = (7.4 if mobile else 8.6) if tem_3_pil else (8 if mobile else 9.5)
                     if rec_d > 0:
                         pilulas.append(
                             ft.Container(
-                                padding=pad(h=3 if mobile else 5, v=1),
-                                border_radius=6,
+                                padding=pad(h=p_h, v=p_v),
+                                border_radius=5 if tem_3_pil else 6,
                                 bgcolor=T.RECEITA,
                                 alignment=ft.Alignment(0, 0),
                                 content=ft.Text(
                                     formatar_moeda_heatmap(rec_d) if mobile else formatar_moeda_curta_cal(rec_d),
-                                    size=8 if mobile else 9.5,
+                                    size=sz_p,
                                     weight=ft.FontWeight.BOLD,
                                     color="#FFFFFF",
                                     max_lines=1,
@@ -590,16 +613,37 @@ def secao_calendario_dashboard(
                                 ),
                             )
                         )
-                    if desp_d > 0:
+                    if desp_cons_d > 0:
                         pilulas.append(
                             ft.Container(
-                                padding=pad(h=3 if mobile else 5, v=1),
-                                border_radius=6,
+                                padding=pad(h=p_h, v=p_v),
+                                border_radius=5 if tem_3_pil else 6,
                                 bgcolor=T.DESPESA,
                                 alignment=ft.Alignment(0, 0),
                                 content=ft.Text(
-                                    formatar_moeda_heatmap(desp_d) if mobile else formatar_moeda_curta_cal(desp_d),
-                                    size=8 if mobile else 9.5,
+                                    formatar_moeda_heatmap(desp_cons_d) if mobile else formatar_moeda_curta_cal(desp_cons_d),
+                                    size=sz_p,
+                                    weight=ft.FontWeight.BOLD,
+                                    color="#FFFFFF",
+                                    max_lines=1,
+                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                ),
+                            )
+                        )
+                    if inv_d > 0:
+                        pilulas.append(
+                            ft.Container(
+                                padding=pad(h=p_h, v=p_v),
+                                border_radius=5 if tem_3_pil else 6,
+                                bgcolor=cor_inv_solido,
+                                alignment=ft.Alignment(0, 0),
+                                content=ft.Text(
+                                    (
+                                        f"🚀 {formatar_moeda_heatmap(inv_d).replace('R$ ', '')}"
+                                        if mobile
+                                        else f"🚀 {formatar_moeda_curta_cal(inv_d)}"
+                                    ),
+                                    size=sz_p,
                                     weight=ft.FontWeight.BOLD,
                                     color="#FFFFFF",
                                     max_lines=1,
@@ -634,8 +678,9 @@ def secao_calendario_dashboard(
 
                 acum_cel = _obter_acum_dash(dt_iso, info_d)
                 eh_garg_princ = bool(info_d.get("eh_gargalo_principal") or acum_cel.get("eh_gargalo_principal"))
-                eh_neg_dia = bool(info_d.get("eh_dia_negativo") or acum_cel.get("eh_dia_negativo"))
-                if ativo_visual and (eh_garg_princ or eh_neg_dia):
+                eh_neg_aporte = bool(info_d.get("eh_negativo_por_aporte") or acum_cel.get("eh_negativo_por_aporte"))
+                eh_neg_dia = bool((info_d.get("eh_dia_negativo") or acum_cel.get("eh_dia_negativo")) and not eh_neg_aporte)
+                if ativo_visual and (eh_neg_dia or (eh_garg_princ and not eh_neg_aporte)):
                     cor_g_cel = T.DESPESA if eh_neg_dia else "#F59E0B"
                     borda_norm = borda(1.8, cor_g_cel)
                     ic_venc.append(
@@ -643,6 +688,15 @@ def secao_calendario_dashboard(
                             ft.Icons.WARNING_AMBER_ROUNDED if eh_neg_dia else ft.Icons.SHIELD_ROUNDED,
                             size=9.5 if mobile else 10.5,
                             color=cor_g_cel,
+                        )
+                    )
+                elif ativo_visual and eh_neg_aporte:
+                    borda_norm = borda(1.4, cor_inv_suave)
+                    ic_venc.append(
+                        ft.Icon(
+                            ft.Icons.ROCKET_LAUNCH_ROUNDED,
+                            size=9.5 if mobile else 10.5,
+                            color=cor_inv_suave,
                         )
                     )
 
@@ -654,8 +708,8 @@ def secao_calendario_dashboard(
 
                 cel = ft.Container(
                     expand=1,
-                    height=54 if mobile else 68,
-                    padding=pad(h=3 if mobile else 6, v=3 if mobile else 5),
+                    height=78 if mobile else 92,
+                    padding=pad(h=3 if mobile else 5, v=2.5 if mobile else 4),
                     bgcolor=bg_c,
                     border_radius=8,
                     border=borda_norm,
@@ -664,7 +718,7 @@ def secao_calendario_dashboard(
                     tooltip=_tooltip_dia(info_d, vencs_d),
                     on_click=lambda _, di=info_d, vf=vencs_d: _abrir_modal_dia_dash(di, vf),
                     content=ft.Column(
-                        spacing=2,
+                        spacing=1.5,
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         controls=[
                             ft.Row(
@@ -680,7 +734,7 @@ def secao_calendario_dashboard(
                                 ],
                             ),
                             ft.Column(
-                                spacing=1.5,
+                                spacing=1 if len(pilulas) >= 3 else 1.5,
                                 tight=True,
                                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                                 controls=pilulas,
@@ -785,10 +839,37 @@ def secao_calendario_dashboard(
                                                 ),
                                             ],
                                         ),
-                                        ft.Text(
-                                            f"Saídas: {formatar_moeda(desp_mes)} ({dias_saida} dias) · Entradas: {formatar_moeda(rec_mes)}",
-                                            size=11.5,
-                                            color=T.TEXT_MUTED,
+                                        (
+                                            ft.Row(
+                                                spacing=6,
+                                                wrap=True,
+                                                controls=[
+                                                    ft.Text(
+                                                        f"Despesas: {formatar_moeda(desp_cons_mes)} ({dias_saida} dias)",
+                                                        size=11.5,
+                                                        color=T.TEXT_MUTED,
+                                                    ),
+                                                    ft.Text("·", size=11.5, color=T.TEXT_MUTED),
+                                                    ft.Text(
+                                                        f"🚀 Investido: {formatar_moeda(inv_mes)}",
+                                                        size=11.5,
+                                                        weight=ft.FontWeight.BOLD,
+                                                        color=cor_investimento_adaptativa(solido=False),
+                                                    ),
+                                                    ft.Text("·", size=11.5, color=T.TEXT_MUTED),
+                                                    ft.Text(
+                                                        f"Entradas: {formatar_moeda(rec_mes)}",
+                                                        size=11.5,
+                                                        color=T.TEXT_MUTED,
+                                                    ),
+                                                ],
+                                            )
+                                            if inv_mes > 0.005
+                                            else ft.Text(
+                                                f"Saídas: {formatar_moeda(desp_mes)} ({dias_saida} dias) · Entradas: {formatar_moeda(rec_mes)}",
+                                                size=11.5,
+                                                color=T.TEXT_MUTED,
+                                            )
                                         ),
                                     ],
                                 ),
