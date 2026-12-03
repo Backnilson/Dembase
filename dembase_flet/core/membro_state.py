@@ -16,16 +16,11 @@ import services.supabase_client as db
 
 def obter_visao_membro_atual(page: ft.Page | None) -> dict:
     """
-    Recupera (ou inicializa) o estado global da visão de membro na sessão.
-    Retorno:
-        {
-            "modo": "casa" | "membro",
-            "membro_id": str | None,
-            "nome": str,
-            "cor": str,
-            "icone": str,
-            "eh_casa": bool,
-        }
+    Recupera (ou inicializa) o estado global da visão de perfil na sessão.
+    Suporta 3 modos:
+      - "casa": visão familiar consolidada (Casa / Todos)
+      - "membro": visão pessoal individual (ex: Denilson, Erika)
+      - "trabalho": visão de Perfil de Trabalho vinculado a uma pessoa (ex: Denilson · Motoboy)
     """
     if page is None:
         return {
@@ -35,6 +30,11 @@ def obter_visao_membro_atual(page: ft.Page | None) -> dict:
             "cor": "#818CF8",
             "icone": "home",
             "eh_casa": True,
+            "eh_trabalho": False,
+            "trabalho_id": None,
+            "trabalho_nome": None,
+            "trabalho_tipo": None,
+            "trabalho_icone": None,
         }
 
     modo = session_get(page, "visao_membro_modo", "casa") or "casa"
@@ -42,8 +42,28 @@ def obter_visao_membro_atual(page: ft.Page | None) -> dict:
     nome = session_get(page, "visao_membro_nome", "Casa (Todos)")
     cor = session_get(page, "visao_membro_cor", "#818CF8")
     icone = session_get(page, "visao_membro_icone", "home")
+    t_id = session_get(page, "visao_trabalho_id", None)
+    t_nome = session_get(page, "visao_trabalho_nome", None)
+    t_tipo = session_get(page, "visao_trabalho_tipo", None)
+    t_icone = session_get(page, "visao_trabalho_icone", None)
 
-    eh_casa = (modo == "casa" or not m_id)
+    eh_trabalho = (modo == "trabalho" and bool(t_id))
+    eh_casa = (not eh_trabalho) and (modo == "casa" or not m_id)
+
+    if eh_trabalho:
+        return {
+            "modo": "trabalho",
+            "membro_id": str(m_id) if m_id else None,
+            "nome": nome or t_nome or "Trabalho",
+            "cor": cor or "#38BDF8",
+            "icone": icone or "work",
+            "eh_casa": False,
+            "eh_trabalho": True,
+            "trabalho_id": str(t_id),
+            "trabalho_nome": t_nome or nome or "Trabalho",
+            "trabalho_tipo": t_tipo or "veiculo_app",
+            "trabalho_icone": t_icone,
+        }
 
     return {
         "modo": "casa" if eh_casa else "membro",
@@ -52,6 +72,11 @@ def obter_visao_membro_atual(page: ft.Page | None) -> dict:
         "cor": "#818CF8" if eh_casa else (cor or "#6366F1"),
         "icone": "home" if eh_casa else (icone or "person"),
         "eh_casa": eh_casa,
+        "eh_trabalho": False,
+        "trabalho_id": None,
+        "trabalho_nome": None,
+        "trabalho_tipo": None,
+        "trabalho_icone": None,
     }
 
 
@@ -64,6 +89,7 @@ def definir_visao_membro_atual(
     Atualiza a visão ativa no PostgreSQL (definir_visao_membros) e na sessão do Flet.
     Se membro_id for None ou vazio: visão familiar consolidada (Casa/Todos).
     Se membro_id for UUID: visão restrita àquele membro.
+    Sempre limpa eventual contexto de Perfil de Trabalho ativo.
     """
     eh_casa = not bool(membro_id)
 
@@ -98,6 +124,10 @@ def definir_visao_membro_atual(
         session_set(page, "visao_membro_nome", nome)
         session_set(page, "visao_membro_cor", cor)
         session_set(page, "visao_membro_icone", icone)
+        session_set(page, "visao_trabalho_id", None)
+        session_set(page, "visao_trabalho_nome", None)
+        session_set(page, "visao_trabalho_tipo", None)
+        session_set(page, "visao_trabalho_icone", None)
 
     # Executa a RPC no Supabase para sincronizar a RLS e os cálculos em tempo real
     try:
@@ -112,6 +142,11 @@ def definir_visao_membro_atual(
         "cor": cor,
         "icone": icone,
         "eh_casa": eh_casa,
+        "eh_trabalho": False,
+        "trabalho_id": None,
+        "trabalho_nome": None,
+        "trabalho_tipo": None,
+        "trabalho_icone": None,
     }
 
     # Se a página possuir um listener global registrado para perfil, notifica
@@ -123,6 +158,80 @@ def definir_visao_membro_atual(
             pass
 
     return estado
+
+
+def definir_visao_trabalho_atual(
+    page: ft.Page | None,
+    perfil_trabalho: dict,
+    membro_nome: Optional[str] = None,
+) -> dict:
+    """
+    Ativa a visão de um Perfil de Trabalho específico na sessão (ex: Denilson · Motoboy),
+    mantendo o membro dono sincronizado no PostgreSQL.
+    """
+    pt = perfil_trabalho if isinstance(perfil_trabalho, dict) else {}
+    t_id = str(pt.get("id") or "")
+    m_id = str(pt.get("membro_id") or "") or None
+    t_nome = str(pt.get("nome") or "Trabalho").strip()
+    t_tipo = str(pt.get("tipo") or "veiculo_app").strip()
+    t_icone = pt.get("icone")
+    cor = str(pt.get("cor") or ("#38BDF8" if t_tipo == "veiculo_app" else "#C084FC"))
+
+    dono_nome = (membro_nome or pt.get("membro_nome") or "").strip()
+    if not dono_nome and m_id:
+        try:
+            m_dados = db.obter_membro(m_id)
+            if m_dados and m_dados.get("nome"):
+                dono_nome = str(m_dados["nome"]).strip()
+        except Exception:
+            pass
+
+    rotulo = f"{dono_nome} · {t_nome}" if dono_nome else t_nome
+
+    if page is not None:
+        session_set(page, "visao_membro_modo", "trabalho")
+        session_set(page, "visao_membro_id", m_id)
+        session_set(page, "visao_membro_nome", rotulo)
+        session_set(page, "visao_membro_cor", cor)
+        session_set(page, "visao_membro_icone", "work")
+        session_set(page, "visao_trabalho_id", t_id)
+        session_set(page, "visao_trabalho_nome", t_nome)
+        session_set(page, "visao_trabalho_tipo", t_tipo)
+        session_set(page, "visao_trabalho_icone", t_icone)
+
+    try:
+        db.definir_visao_membros([m_id] if m_id else None)
+    except Exception as ex:
+        print(f"[MembroState] Aviso ao sincronizar membro do perfil de trabalho: {ex}")
+
+    estado = {
+        "modo": "trabalho",
+        "membro_id": m_id,
+        "nome": rotulo,
+        "cor": cor,
+        "icone": "work",
+        "eh_casa": False,
+        "eh_trabalho": True,
+        "trabalho_id": t_id,
+        "trabalho_nome": t_nome,
+        "trabalho_tipo": t_tipo,
+        "trabalho_icone": t_icone,
+    }
+
+    fn_hook = getattr(page, "_shell_atualizar_visao_membro", None) if page else None
+    if callable(fn_hook):
+        try:
+            fn_hook()
+        except Exception:
+            pass
+
+    return estado
+
+
+def obter_trabalho_ativo_id(page: ft.Page | None) -> Optional[str]:
+    """Retorna o ID do Perfil de Trabalho ativo ou None se estiver em visão pessoal/casa."""
+    vis = obter_visao_membro_atual(page)
+    return vis.get("trabalho_id") if vis.get("eh_trabalho") else None
 
 
 def obter_membro_ativo_id(page: ft.Page | None) -> Optional[str]:

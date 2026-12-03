@@ -32,6 +32,9 @@ class VoiceUserContext:
     potes: list[dict[str, Any]] = field(default_factory=list)
     caixinhas: list[dict[str, Any]] = field(default_factory=list)
     membros: list[dict[str, Any]] = field(default_factory=list)
+    perfis_trabalho: list[dict[str, Any]] = field(default_factory=list)
+    fontes_trabalho: list[dict[str, Any]] = field(default_factory=list)
+    historico_recente: list[dict[str, Any]] = field(default_factory=list)
     data_referencia: str = field(default_factory=lambda: date.today().isoformat())
 
 
@@ -45,6 +48,17 @@ class VoiceParseResult:
     avisos: list[str] = field(default_factory=list)
     completo: bool = False
     provedor: str = "gemini"
+
+
+@dataclass
+class VoiceBatchParseResult:
+    """Resultado validado em lote (1 ou múltiplos lançamentos) de um comando de voz ou texto."""
+
+    transcricao: str
+    itens: list[VoiceParseResult] = field(default_factory=list)
+    avisos: list[str] = field(default_factory=list)
+    provedor: str = "gemini"
+    latencia_ms: int = 0
 
 
 @runtime_checkable

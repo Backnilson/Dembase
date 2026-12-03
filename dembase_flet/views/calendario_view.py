@@ -25,7 +25,7 @@ import flet.canvas as cv
 
 from core import theme as T
 from core.theme import pad, borda, mostrar_feedback, abrir_dialogo, fechar_dialogo
-from core.theme_tokens import cor_investimento_adaptativa
+from core.theme_tokens import cor_investimento_adaptativa, cor_trabalho_adaptativa, estilo_badge_adaptativo
 from core.potes import eh_lancamento_investimento
 from core.constants import formatar_moeda, formatar_data_br, formatar_rastreio_datas, hoje, inicio_mes_atual
 
@@ -724,6 +724,34 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                         ft.Icons.SAVINGS_ROUNDED,
                         size=9.5 if mobile else 11,
                         color=cor_ic_cx,
+                    ),
+                )
+            )
+
+        tem_repasse_pendente_dia = any(
+            bool(l.get("eh_repasse_pendente"))
+            or (
+                bool(l.get("perfil_trabalho_id"))
+                and str(l.get("tipo") or "").strip().lower() == "receita"
+                and str(l.get("status") or "").strip().lower() != "pago"
+            )
+            for l in lancs_cel_list
+        )
+        if tem_repasse_pendente_dia:
+            cor_rep = cor_trabalho_adaptativa("pendente_repasse")
+            bg_rep, fg_rep = estilo_badge_adaptativo(cor_rep, solido=False)
+            icones_topo_dir.append(
+                ft.Container(
+                    padding=pad(h=4, v=1),
+                    border_radius=5,
+                    bgcolor=bg_rep,
+                    border=borda(0.8, f"{cor_rep}65"),
+                    tooltip="Repasse pendente de Perfil de Trabalho previsto nesta data",
+                    content=ft.Text(
+                        "⏳" if mobile else "⏳ Repasse",
+                        size=8 if mobile else 8.5,
+                        weight=ft.FontWeight.BOLD,
+                        color=fg_rep,
                     ),
                 )
             )

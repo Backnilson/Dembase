@@ -292,3 +292,66 @@ def estilo_banner_adaptativo(
     bg_alpha = "22" if escuro else "18"      # ~13% Dark | ~9% Light
     border_alpha = "55" if escuro else "48"  # ~33% Dark | ~28% Light
     return f"{cor}{bg_alpha}", f"{cor}{border_alpha}", cor
+
+
+# =============================================================================
+# 5. PERFIS DE TRABALHO (Tokens Adaptativos Dark & Light - WCAG AA)
+# =============================================================================
+TOKENS_TRABALHO: dict[str, dict[str, str]] = {
+    "veiculo_app": {
+        "nome": "Veículo / App",
+        "emoji": "🏍️",
+        "dark": "#38BDF8",
+        "light": "#0369A1",
+    },
+    "servicos": {
+        "nome": "Renda Extra / Serviços",
+        "emoji": "🎧",
+        "dark": "#C084FC",
+        "light": "#7C3AED",
+    },
+    "pendente_repasse": {
+        "nome": "A Receber (Pendente)",
+        "emoji": "⏳",
+        "dark": "#FBBF24",
+        "light": "#B45309",
+    },
+}
+
+for _trab_cfg in TOKENS_TRABALHO.values():
+    _HEX_PARA_FAMILIA.setdefault(_trab_cfg["dark"].lower(), _trab_cfg)
+    _HEX_PARA_FAMILIA.setdefault(_trab_cfg["light"].lower(), _trab_cfg)
+
+
+def emoji_trabalho(tipo: str | None = None, icone_salvo: str | None = None) -> str:
+    """Retorna emoji semântico para Perfil de Trabalho (veiculo_app ou servicos)."""
+    if _eh_emoji_real(icone_salvo):
+        return str(icone_salvo).strip()
+    chave = _norm(tipo)
+    if chave in TOKENS_TRABALHO:
+        return TOKENS_TRABALHO[chave]["emoji"]
+    if any(k in chave for k in ("moto", "veic", "uber", "99", "entreg", "app", "carro")):
+        return TOKENS_TRABALHO["veiculo_app"]["emoji"]
+    if any(k in chave for k in ("serv", "dj", "freela", "vend", "extra")):
+        return TOKENS_TRABALHO["servicos"]["emoji"]
+    return "💼"
+
+
+def cor_trabalho_adaptativa(
+    tipo: str | None = None,
+    cor_salva: str | None = None,
+    is_dark: bool | None = None,
+) -> str:
+    """Retorna cor hex calibrada WCAG AA para Dark & Light Mode em Perfis de Trabalho."""
+    escuro = T.IS_DARK if is_dark is None else bool(is_dark)
+    c_raw = str(cor_salva or "").strip().lower()
+    if c_raw and c_raw not in _CORES_GENERICAS:
+        return adaptar_cor(c_raw, is_dark=escuro)
+    chave = _norm(tipo)
+    if chave in TOKENS_TRABALHO:
+        return TOKENS_TRABALHO[chave]["dark" if escuro else "light"]
+    if any(k in chave for k in ("moto", "veic", "uber", "99", "entreg", "app")):
+        return TOKENS_TRABALHO["veiculo_app"]["dark" if escuro else "light"]
+    if any(k in chave for k in ("pend", "repasse", "aguard")):
+        return TOKENS_TRABALHO["pendente_repasse"]["dark" if escuro else "light"]
+    return TOKENS_TRABALHO["servicos"]["dark" if escuro else "light"]

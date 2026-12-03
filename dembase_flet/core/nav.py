@@ -211,6 +211,18 @@ def ir_investimentos(page: ft.Page) -> None:
     navegar(page, "/investimentos")
 
 
+def ir_trabalho(page: ft.Page, perfil_trabalho_id: str) -> None:
+    navegar(page, f"/trabalho/{perfil_trabalho_id}")
+
+
 def ir_voz(page: ft.Page) -> None:
     from core.constants import ROTA_VOZ
     navegar(page, ROTA_VOZ)
+
+
+def ir_notificacoes(page: ft.Page, aba: str = "para_aprovar") -> None:
+    from core.constants import ROTA_NOTIFICACOES
+    aba_norm = str(aba or "para_aprovar").strip().lower()
+    if aba_norm not in ("para_aprovar", "avisos"):
+        aba_norm = "para_aprovar"
+    navegar(page, montar_url(ROTA_NOTIFICACOES, {"aba": aba_norm}))

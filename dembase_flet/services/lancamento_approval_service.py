@@ -7,13 +7,9 @@ Regras invioláveis:
   1. Revalida o rascunho estritamente contra os cadastros reais do usuário
      (`validar_e_normalizar_rascunho`) antes de qualquer escrita. Se incompleto,
      bloqueia com ValueError listando os `campos_faltantes`.
-  2. Monta o payload canônico idêntico ao `LancamentoSheet` para todos os 5
-     cenários da V1:
-       - Despesa comum (Pix, Débito, Crédito à vista, Dinheiro)
-       - Parcelado no cartão (`modo="parcelada"`, `valor_modo="parcelado"`)
-       - DemBox (`forma_movimentacao="Caixinha"`, `subtipo="Consumo Caixinha"`)
-       - Receita (`regra=None`, `pote_id=None`, distribuição nos 6 Potes)
-       - Investimento Pote 6 (`posicao == 6`, preservando `competencia_mes`)
+  2. Monta o payload canônico idêntico ao `LancamentoSheet` para todos os
+     cenários (Despesa comum, Parcelado, DemBox, Receita, Investimento Pote 6
+     e Perfis de Trabalho Card #3).
   3. Persiste exclusivamente pelo motor oficial `criar_lancamento_recorrente`
      e executa TODOS os pós-hooks obrigatórios (memória evolutiva, distribuição
      de receita nos 6 Potes, recálculo de saldo DemBox, invalidação completa de
@@ -72,7 +68,7 @@ def _parse_competencia_iso(valor: Any) -> Optional[date]:
         return date(valor.year, valor.month, 1)
     if isinstance(valor, datetime):
         return date(valor.year, valor.month, 1)
-    texto = str(valor).strip()[:10]
+    texto = str(valor or "").strip()[:10]
     if not texto:
         return None
     if len(texto) == 7:  # YYYY-MM
@@ -165,6 +161,23 @@ def _montar_payload_canonico(
         if dados_validados.get("membro_id")
         else None
     )
+
+    # Vínculos de Perfil de Trabalho (Card #3)
+    perfil_trabalho_id_final = (
+        str(dados_validados["perfil_trabalho_id"]).strip()
+        if _eh_uuid_valido(dados_validados.get("perfil_trabalho_id"))
+        else None
+    )
+    fonte_trabalho_id_final = (
+        str(dados_validados["fonte_trabalho_id"]).strip()
+        if (eh_receita and _eh_uuid_valido(dados_validados.get("fonte_trabalho_id")))
+        else None
+    )
+    data_trabalho_final: Optional[str] = None
+    if perfil_trabalho_id_final:
+        data_trabalho_final = _parse_data_iso(
+            dados_validados.get("data_trabalho"), fallback=data_lanc
+        ).isoformat()
 
     potes_disp = list(contexto.potes or [])
     pote_id_final: Optional[str] = None
@@ -272,6 +285,9 @@ def _montar_payload_canonico(
         "pote_id": pote_id_final,
         "caixinha_id": caixinha_id_final,
         "membro_id": membro_id_final,
+        "perfil_trabalho_id": perfil_trabalho_id_final,
+        "fonte_trabalho_id": fonte_trabalho_id_final,
+        "data_trabalho": data_trabalho_final,
         "fonte_importacao": str(origem or "voz").strip() or "voz",
     }
 
@@ -369,6 +385,8 @@ def aprovar_rascunho_inbox(
         db.invalidar_cache("contas")
     if caixinha_id_final:
         db.invalidar_cache("caixinhas")
+    if dados_db.get("perfil_trabalho_id"):
+        db.invalidar_cache("perfis_trabalho")
     db.invalidar_cache("potes_resumo")
     db.invalidar_cache("dashboard")
 
@@ -379,4 +397,49 @@ def aprovar_rascunho_inbox(
     return {
         "lancamento_id": lanc_id,
         "item_id": str(item_id) if item_id else None,
+    }
+
+
+def aprovar_rascunhos_em_lote(
+    itens: list[dict],
+    contexto: VoiceUserContext | None = None,
+) -> dict[str, Any]:
+    """
+    Aprova em lote apenas os rascunhos da Caixa de Entrada marcados como `completo=True`
+    (sem `campos_faltantes`). Itens incompletos são ignorados com segurança.
+    Retorna `{"aprovados": int, "falhas": list[dict], "ignorados_incompletos": int}`.
+    """
+    aprovados = 0
+    ignorados_incompletos = 0
+    falhas: list[dict[str, Any]] = []
+
+    lista = [it for it in (itens or []) if isinstance(it, dict)]
+    if not lista:
+        return {
+            "aprovados": 0,
+            "falhas": [],
+            "ignorados_incompletos": 0,
+        }
+
+    ctx = contexto or carregar_contexto_leve_voz()
+
+    for item in lista:
+        faltantes = item.get("campos_faltantes") or []
+        if not bool(item.get("completo")) or len(faltantes) > 0:
+            ignorados_incompletos += 1
+            continue
+        try:
+            aprovar_rascunho_inbox(item, contexto=ctx)
+            aprovados += 1
+        except Exception as exc:
+            falhas.append({
+                "item_id": str(item.get("id") or ""),
+                "descricao": str((item.get("dados_estruturados") or {}).get("descricao") or ""),
+                "erro": str(exc),
+            })
+
+    return {
+        "aprovados": aprovados,
+        "falhas": falhas,
+        "ignorados_incompletos": ignorados_incompletos,
     }

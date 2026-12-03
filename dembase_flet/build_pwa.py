@@ -6,20 +6,148 @@ Gera o diretório 'dist/' pronto para publicação no Cloudflare Workers / Pages
 Vercel ou GitHub Pages, com:
 - Nome configurado como "DemBase Finanças"
 - Ícones personalizados (192, 512, maskable e apple-touch-icon)
-- manifest.json no padrão PWA standalone
+- manifest.json com shortcut 1-toque para /voz
+- manifest-voz.json + dist/voz/index.html para atalho standalone 1-toque (Android/iOS)
 - 200.html e 404.html para SPA routing nativo (sem loops de redirecionamento)
 =============================================================================
 """
+from __future__ import annotations
+
 import os
-import sys
+import re
 import shutil
 import subprocess
+import sys
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
 ASSETS_DIR = os.path.join(CURRENT_DIR, "assets")
 ICONS_DIR = os.path.join(ASSETS_DIR, "icons")
 DIST_DIR = os.path.join(PROJECT_ROOT, "dist")
+
+
+def _gerar_html_atalho_voz(html_index: str) -> str:
+    """
+    Adapta `index.html` para `dist/voz/index.html`:
+      - Aponta `<link rel="manifest" href="/manifest-voz.json">`
+      - Define `<meta name="apple-mobile-web-app-title" content="DemBase Voz">`
+      - Ajusta `<title>` para `DemBase Voz`
+    Garante que 'Adicionar à Tela de Início' em `/voz` no Android e iOS crie
+    um ícone standalone 1-toque abrindo diretamente em `/voz`.
+    """
+    html = str(html_index or "")
+
+    # Substitui ou injeta link do manifest para /manifest-voz.json
+    if re.search(r'<link[^>]+rel=["\']manifest["\'][^>]*>', html, flags=re.IGNORECASE):
+        html = re.sub(
+            r'<link[^>]+rel=["\']manifest["\'][^>]*>',
+            '<link rel="manifest" href="/manifest-voz.json">',
+            html,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+    elif "</head>" in html.lower():
+        html = re.sub(
+            r"</head>",
+            '  <link rel="manifest" href="/manifest-voz.json">\n</head>',
+            html,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+
+    # Substitui ou injeta apple-mobile-web-app-title
+    if re.search(r'<meta[^>]+name=["\']apple-mobile-web-app-title["\'][^>]*>', html, flags=re.IGNORECASE):
+        html = re.sub(
+            r'<meta[^>]+name=["\']apple-mobile-web-app-title["\'][^>]*>',
+            '<meta name="apple-mobile-web-app-title" content="DemBase Voz">',
+            html,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+    elif "</head>" in html.lower():
+        html = re.sub(
+            r"</head>",
+            '  <meta name="apple-mobile-web-app-title" content="DemBase Voz">\n</head>',
+            html,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+
+    # Ajusta <title>
+    if re.search(r"<title>.*?</title>", html, flags=re.IGNORECASE | re.DOTALL):
+        html = re.sub(
+            r"<title>.*?</title>",
+            "<title>DemBase Voz</title>",
+            html,
+            count=1,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+
+    return html
+
+
+def aplicar_pos_processamento_pwa(dist_dir: str, assets_dir: str) -> dict[str, str]:
+    """
+    Executa o pós-processamento determinístico em `dist_dir` após `flet publish`:
+      1. Copia ícones customizados e `apple-touch-icon-192.png`
+      2. Preserva `assets/manifest.json` (com shortcuts `/voz`) e copia `assets/manifest-voz.json`
+      3. Copia `favicon.png`
+      4. Gera `200.html` e `404.html` para SPA fallback
+      5. Gera `dist/voz/index.html` apontando para `/manifest-voz.json` (atalho 1-toque Android/iOS)
+    Retorna um dicionário com os caminhos principais gerados.
+    """
+    icons_dir = os.path.join(assets_dir, "icons")
+    dist_icons = os.path.join(dist_dir, "icons")
+    os.makedirs(dist_icons, exist_ok=True)
+
+    if os.path.isdir(icons_dir):
+        for item in os.listdir(icons_dir):
+            src = os.path.join(icons_dir, item)
+            dst = os.path.join(dist_icons, item)
+            if os.path.isfile(src):
+                shutil.copy2(src, dst)
+
+        src_apple = os.path.join(icons_dir, "apple-touch-icon.png")
+        if os.path.exists(src_apple):
+            shutil.copy2(src_apple, os.path.join(dist_icons, "apple-touch-icon-192.png"))
+
+    # Preserva manifest.json oficial (evita sobrescrita genérica do flet publish)
+    manifest_src = os.path.join(assets_dir, "manifest.json")
+    manifest_dst = os.path.join(dist_dir, "manifest.json")
+    if os.path.exists(manifest_src):
+        shutil.copy2(manifest_src, manifest_dst)
+
+    # Copia manifest-voz.json dedicado ao atalho 1-toque /voz
+    manifest_voz_src = os.path.join(assets_dir, "manifest-voz.json")
+    manifest_voz_dst = os.path.join(dist_dir, "manifest-voz.json")
+    if os.path.exists(manifest_voz_src):
+        shutil.copy2(manifest_voz_src, manifest_voz_dst)
+
+    # Copiar favicon
+    fav_src = os.path.join(assets_dir, "favicon.png")
+    if os.path.exists(fav_src):
+        shutil.copy2(fav_src, os.path.join(dist_dir, "favicon.png"))
+
+    # Gerar 200.html, 404.html e dist/voz/index.html a partir de index.html
+    idx_src = os.path.join(dist_dir, "index.html")
+    voz_idx_dst = os.path.join(dist_dir, "voz", "index.html")
+    if os.path.exists(idx_src):
+        shutil.copy2(idx_src, os.path.join(dist_dir, "200.html"))
+        shutil.copy2(idx_src, os.path.join(dist_dir, "404.html"))
+
+        with open(idx_src, "r", encoding="utf-8") as f:
+            html_index = f.read()
+        html_voz = _gerar_html_atalho_voz(html_index)
+        os.makedirs(os.path.dirname(voz_idx_dst), exist_ok=True)
+        with open(voz_idx_dst, "w", encoding="utf-8") as f:
+            f.write(html_voz)
+
+    return {
+        "manifest": manifest_dst,
+        "manifest_voz": manifest_voz_dst,
+        "voz_index": voz_idx_dst,
+    }
+
 
 def main():
     print("==================================================================")
@@ -62,32 +190,9 @@ def main():
         print("[ERRO] Falha na compilação do flet publish.")
         sys.exit(1)
 
-    # 3. Injeta ícones customizados e fallbacks SPA no dist
-    print("\n[3/4] Injetando ícones customizados e fallbacks SPA em dist/...")
-    dist_icons = os.path.join(DIST_DIR, "icons")
-    os.makedirs(dist_icons, exist_ok=True)
-
-    for item in os.listdir(ICONS_DIR):
-        src = os.path.join(ICONS_DIR, item)
-        dst = os.path.join(dist_icons, item)
-        if os.path.isfile(src):
-            shutil.copy2(src, dst)
-
-    # Garantir apple-touch-icon-192.png
-    src_apple = os.path.join(ICONS_DIR, "apple-touch-icon.png")
-    if os.path.exists(src_apple):
-        shutil.copy2(src_apple, os.path.join(dist_icons, "apple-touch-icon-192.png"))
-
-    # Copiar favicon
-    fav_src = os.path.join(ASSETS_DIR, "favicon.png")
-    if os.path.exists(fav_src):
-        shutil.copy2(fav_src, os.path.join(DIST_DIR, "favicon.png"))
-
-    # Gerar 200.html e 404.html a partir de index.html para fallback SPA nativo (Cloudflare, Vercel, Netlify)
-    idx_src = os.path.join(DIST_DIR, "index.html")
-    if os.path.exists(idx_src):
-        shutil.copy2(idx_src, os.path.join(DIST_DIR, "200.html"))
-        shutil.copy2(idx_src, os.path.join(DIST_DIR, "404.html"))
+    # 3. Injeta ícones customizados, manifests 1-toque (/voz) e fallbacks SPA no dist
+    print("\n[3/4] Injetando ícones, manifests 1-toque (/voz) e fallbacks SPA em dist/...")
+    aplicar_pos_processamento_pwa(DIST_DIR, ASSETS_DIR)
 
     # 4. Verificação de integridade
     print("\n[4/4] Verificando integridade dos arquivos gerados em dist/:")
@@ -95,7 +200,9 @@ def main():
         "index.html",
         "200.html",
         "404.html",
+        "voz/index.html",
         "manifest.json",
+        "manifest-voz.json",
         "flutter_service_worker.js",
         "app.tar.gz",
         "favicon.png",
@@ -121,6 +228,7 @@ def main():
     else:
         print("\n[AVISO] Alguns arquivos não foram encontrados no dist.")
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()

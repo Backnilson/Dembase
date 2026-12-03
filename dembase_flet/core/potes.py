@@ -594,12 +594,15 @@ def calcular_arquitetura_unificada_potes(
     liberado_valor = {1: 0.0, 2: 0.0, 3: 0.0, 5: 0.0}
     bonus4 = 0.0
     bonus6 = 0.0
+    exc1 = exc2 = exc3 = exc5 = 0.0
+    excedente_prioritarios = 0.0
+    deficit_prioritarios = 0.0
 
     if eh_mes_fechado:
         # ── Meses passados (já encerrados): regra unificada sem travas legadas
         # Contas Fixas (1), Dia a Dia (2), Metas (3), Evolução (5): Auto-Ajustáveis (0 retido)
         # Liberdade (6): Alocado = Já Guardado no mês (nunca infla Prazeres nem cria meta fantasma)
-        # Prazeres (4): Absorve a sobra ou estouro real do mês (único pote que pode ficar vermelho)
+        # Prazeres (4): Absorve a sobra ou estouro/déficit real do mês (único pote que pode ficar negativo)
         modo1, lim1 = "auto", g1
         modo2, lim2 = "auto", g2
         modo3, lim3 = "auto", g3
@@ -612,30 +615,35 @@ def calcular_arquitetura_unificada_potes(
         modo6 = "fechado"
         lim6 = g6
         modo4 = "fechado"
-        lim4 = max(0.0, round(rec - (lim1 + lim2 + lim3 + lim5 + lim6), 2))
+        deficit_prioritarios = max(0.0, round((comprometido + lim6) - rec, 2))
+        lim4 = max(0.0, round(rec - (comprometido + lim6), 2))
     else:
-        # ── 1. Potes Auto-Ajustáveis (Zero Retenção): Contas Fixas (1), Metas (3), Evolução (5)
+        # ── 1. Potes Prioritários Auto-Ajustáveis: Contas Fixas (1), Metas (3), Evolução (5)
+        # Regra Contábil Inviolável: os 4 prioritários nunca ficam negativos (lim >= gasto).
         manual_1 = _resolver_override_manual(modos_potes, 1)
         if manual_1 is not None:
             modo1, lim1 = "manual", round(max(manual_1, g1), 2)
+            exc1 = max(0.0, round(g1 - manual_1, 2))
         else:
             modo1, lim1 = "auto", g1
 
         manual_3 = _resolver_override_manual(modos_potes, 3)
         if manual_3 is not None:
             modo3, lim3 = "manual", round(max(manual_3, g3), 2)
+            exc3 = max(0.0, round(g3 - manual_3, 2))
         else:
             modo3, lim3 = "auto", g3
 
         manual_5 = _resolver_override_manual(modos_potes, 5)
         if manual_5 is not None:
             modo5, lim5 = "manual", round(max(manual_5, g5), 2)
+            exc5 = max(0.0, round(g5 - manual_5, 2))
         else:
             modo5, lim5 = "auto", g5
 
         # ── 2. Dia a Dia (pos 2) — Base Mês Anterior (Com Colchão) ou Manual Rápido
         # Se o gasto real ultrapassar o teto base, expande automaticamente para max(teto_base, g2)
-        # (absorvendo a diferença da sobra/Prazeres sem deixar Dia a Dia vermelho).
+        # (absorvendo a diferença da sobra/Prazeres sem deixar Dia a Dia negativo).
         manual_2 = (
             round(max(0.0, float(dia_a_dia_teto_manual)), 2)
             if dia_a_dia_teto_manual is not None
@@ -652,6 +660,9 @@ def calcular_arquitetura_unificada_potes(
         else:
             modo2, teto_base_2 = "base_anterior", 0.0
         lim2 = round(max(teto_base_2, g2), 2)
+        exc2 = max(0.0, round(g2 - teto_base_2, 2))
+
+        excedente_prioritarios = round(exc1 + exc2 + exc3 + exc5, 2)
 
         # Suporte opcional caso o usuário libere explicitamente sobra de um pote retido/manual (ex.: Dia a Dia)
         limites_map = {1: lim1, 2: lim2, 3: lim3, 5: lim5}
@@ -671,11 +682,14 @@ def calcular_arquitetura_unificada_potes(
 
         # ── 4. Divisão Dinâmica da Sobra: Liberdade (X%) & Prazeres (Restante)
         # REGRA INVIOLÁVEL: alocado em Liberdade NUNCA é menor que o valor JÁ GUARDADO no mês (g6).
+        # Quando os 4 prioritários (+ já guardado em P6) excedem a receita, o déficit é puxado
+        # automaticamente de Prazeres (P4) — único pote que absorve o negativo.
         modo4 = "sobra"
         modo6 = "sobra"
         meta_slider_lib = round(sobra_mes * (s_inv / 100.0), 2)
         lim6 = round(max(meta_slider_lib, g6), 2)
-        lim4 = max(0.0, round(rec - (lim1 + lim2 + lim3 + lim5 + lim6), 2))
+        deficit_prioritarios = max(0.0, round((comprometido + lim6) - rec, 2))
+        lim4 = max(0.0, round(rec - (comprometido + lim6), 2))
 
         bonus_total_lib = round(sum(liberado_valor.values()), 2)
         if bonus_total_lib > 0.005:
@@ -711,11 +725,13 @@ def calcular_arquitetura_unificada_potes(
     retido5 = max(0.0, round(lim5 - g5, 2))
     retido_total = round(retido1 + retido2 + retido3 + retido5, 2)
 
-    # ── 5. REGRA DE ISOLAMENTO ABSOLUTO EM PRAZERES (INVIOLÁVEL) ─────────────
-    # Se g4 > lim4, apenas Prazeres sinaliza excedente. Liberdade e todos os demais potes
-    # permanecem 100% intactos!
-    restante4 = round(lim4 - g4, 2)
-    excedido4 = max(0.0, round(g4 - lim4, 2))
+    # ── 5. REGRA DE ISOLAMENTO + AUTO-AJUSTE EM PRAZERES (INVIOLÁVEL) ────────
+    # Os 4 potes prioritários (P1, P2, P3, P5) nunca ficam negativos.
+    # Qualquer déficit de cobertura dos prioritários (ou estouro direto de P4)
+    # é absorvido exclusivamente por Prazeres (P4); Liberdade (P6) permanece intacta.
+    auto_ajuste_ativo = bool(deficit_prioritarios > 0.005 or excedente_prioritarios > 0.005)
+    restante4 = round(lim4 - g4 - deficit_prioritarios, 2)
+    excedido4 = max(0.0, round((g4 + deficit_prioritarios) - lim4, 2))
     disp4_proj = max(0.0, restante4)
 
     restante6 = round(lim6 - g6, 2)
@@ -785,6 +801,7 @@ def calcular_arquitetura_unificada_potes(
             "modo_pote": modo1,
             "tipo_comportamento": "auto_ajustavel" if modo1 == "auto" else "retido_intocavel",
             "disponivel_retido": retido1,
+            "excedente_coberto": exc1,
             "liberavel": bool(modo1 == "manual" and retido1 > 0.005),
             "liberado": bool(liberado_valor[1] > 0 or 1 in liberados),
             "liberado_valor": liberado_valor[1],
@@ -806,6 +823,7 @@ def calcular_arquitetura_unificada_potes(
             "modo_pote": modo2,
             "tipo_comportamento": "auto_ajustavel" if modo2 == "auto" else "base_mes_anterior",
             "disponivel_retido": retido2,
+            "excedente_coberto": exc2,
             "liberavel": bool(retido2 > 0.005 and not eh_mes_fechado),
             "liberado": bool(liberado_valor[2] > 0 or 2 in liberados),
             "liberado_valor": liberado_valor[2],
@@ -826,6 +844,7 @@ def calcular_arquitetura_unificada_potes(
             "modo_pote": modo3,
             "tipo_comportamento": "auto_ajustavel" if modo3 == "auto" else "retido_intocavel",
             "disponivel_retido": retido3,
+            "excedente_coberto": exc3,
             "liberavel": bool(modo3 == "manual" and retido3 > 0.005),
             "liberado": bool(liberado_valor[3] > 0 or 3 in liberados),
             "liberado_valor": liberado_valor[3],
@@ -844,6 +863,9 @@ def calcular_arquitetura_unificada_potes(
             "restante": restante4,
             "excedido_valor": excedido4,
             "excedido": bool(excedido4 > 0.005),
+            "deficit_coberto_por_prazeres": deficit_prioritarios,
+            "excedente_prioritarios": excedente_prioritarios,
+            "auto_ajuste_ativo": auto_ajuste_ativo,
             "modo_pote": modo4,
             "tipo_comportamento": "caixa_livre_prazeres",
             "disponivel_efetivo": disp4_efetivo,
@@ -864,6 +886,7 @@ def calcular_arquitetura_unificada_potes(
             "modo_pote": modo5,
             "tipo_comportamento": "auto_ajustavel" if modo5 == "auto" else "retido_intocavel",
             "disponivel_retido": retido5,
+            "excedente_coberto": exc5,
             "liberavel": bool(modo5 == "manual" and retido5 > 0.005),
             "liberado": bool(liberado_valor[5] > 0 or 5 in liberados),
             "liberado_valor": liberado_valor[5],
@@ -897,6 +920,9 @@ def calcular_arquitetura_unificada_potes(
         "soma_percentuais": soma_pct,
         "piso_custos_fixos": piso_fix,
         "retido_outros_potes": retido_total,
+        "deficit_coberto_por_prazeres": deficit_prioritarios,
+        "excedente_prioritarios": excedente_prioritarios,
+        "auto_ajuste_ativo": auto_ajuste_ativo,
         "eh_mes_fechado": bool(eh_mes_fechado),
         "gastos_mes_anterior": gastos_ant,
         "caixa_livre": {
@@ -910,10 +936,14 @@ def calcular_arquitetura_unificada_potes(
             "prazeres_nome": p4["nome"],
             "prazeres_teto": lim4,
             "prazeres_gasto": g4,
+            "prazeres_restante": restante4,
             "prazeres_excedido": excedido4,
             "prazeres_gasto_mes_anterior": gastos_ant[4],
             "prazeres_restante_projetado": disp4_proj,
             "prazeres_disponivel_hoje": disp4_efetivo,
+            "deficit_coberto_por_prazeres": deficit_prioritarios,
+            "excedente_prioritarios": excedente_prioritarios,
+            "auto_ajuste_ativo": auto_ajuste_ativo,
             "liberdade_nome": p6["nome"],
             "liberdade_teto": lim6,
             "liberdade_gasto": g6,

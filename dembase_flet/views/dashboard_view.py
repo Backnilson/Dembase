@@ -344,6 +344,8 @@ def criar_view_dashboard(
 
     area_calendario = ft.Column(spacing=0, controls=[])
 
+    area_trabalho_resumo = ft.Column(spacing=0, visible=False, controls=[])
+
     card_kpi_caixa_livre_ref: list[ft.Container] = []
 
 
@@ -802,7 +804,47 @@ def criar_view_dashboard(
 
 
 
-        def _aplicar_dados(pacote_p, r_caixinhas, b_6m, r_cart, r_potes, r_cal=None):
+        def _aplicar_resumo_trabalho(r_trab):
+            try:
+                tem_perfis = False
+                if isinstance(r_trab, dict):
+                    perfis_l = r_trab.get("perfis") or []
+                    qtd_p = int(r_trab.get("qtd_perfis") or len(perfis_l) or 0)
+                    tem_perfis = bool(r_trab.get("possui_perfis") or qtd_p > 0)
+                if not tem_perfis:
+                    area_trabalho_resumo.controls = []
+                    area_trabalho_resumo.visible = False
+                    return
+
+                from core.nav import ir_trabalho
+                from core.membro_state import definir_visao_trabalho_atual
+                from views.widgets.trabalho_dashboard_card import criar_card_resumo_trabalho
+
+                def _abrir_pt(pt_ou_id):
+                    if isinstance(pt_ou_id, dict):
+                        pt_id = str(pt_ou_id.get("id") or "")
+                        if pt_id:
+                            definir_visao_trabalho_atual(page, pt_ou_id)
+                            ir_trabalho(page, pt_id)
+                    elif pt_ou_id:
+                        ir_trabalho(page, str(pt_ou_id))
+
+                card_t = criar_card_resumo_trabalho(page, r_trab, on_abrir_perfil=_abrir_pt)
+                area_trabalho_resumo.controls = [card_t, ft.Container(height=12 if mobile else 16)]
+                area_trabalho_resumo.visible = True
+            except Exception:
+                area_trabalho_resumo.controls = []
+                area_trabalho_resumo.visible = False
+
+        def _buscar_resumo_trabalho_sync(d1: str, d2: str):
+            try:
+                from services.trabalho_service import obter_resumo_trabalho_dashboard
+                return obter_resumo_trabalho_dashboard(d1, d2)
+            except Exception:
+                return None
+
+        def _aplicar_dados(pacote_p, r_caixinhas, b_6m, r_cart, r_potes, r_cal=None, r_trab=None):
+            _aplicar_resumo_trabalho(r_trab)
 
             overview = pacote_p.get("overview") if isinstance(pacote_p, dict) else None
 
@@ -1127,7 +1169,8 @@ def criar_view_dashboard(
                 piso_f = storage.obter_piso_custos_fixos(page, 1150.0)
                 r_potes = db.obter_resumo_potes(di, df, forcar_atualizacao=True, piso_custos_fixos=piso_f)
                 r_cal = db.obter_calendario_financeiro_mes(m, a, di, df)
-                _aplicar_dados(p_periodo, r_caix, b_6m, r_cart, r_potes, r_cal)
+                r_trab = _buscar_resumo_trabalho_sync(di, df)
+                _aplicar_dados(p_periodo, r_caix, b_6m, r_cart, r_potes, r_cal, r_trab)
             except Exception:
                 pass
             finally:
@@ -1163,6 +1206,8 @@ def criar_view_dashboard(
 
                         db.executar_async(db.obter_calendario_financeiro_mes, m, a, di, df),
 
+                        db.executar_async(_buscar_resumo_trabalho_sync, di, df),
+
                         return_exceptions=True,
 
                     )
@@ -1179,9 +1224,11 @@ def criar_view_dashboard(
 
                     r_cal = res[5] if len(res) > 5 and not isinstance(res[5], Exception) else {}
 
+                    r_trab = res[6] if len(res) > 6 and not isinstance(res[6], Exception) else None
 
 
-                    _aplicar_dados(p_periodo, r_caix, b_6m, r_cart, r_potes, r_cal)
+
+                    _aplicar_dados(p_periodo, r_caix, b_6m, r_cart, r_potes, r_cal, r_trab)
 
                 except Exception as ex:
 
@@ -1249,7 +1296,9 @@ def criar_view_dashboard(
 
                     r_cal = db.obter_calendario_financeiro_mes(m, a, di, df)
 
-                    _aplicar_dados(p_periodo, r_caix, b_6m, r_cart, r_potes, r_cal)
+                    r_trab = _buscar_resumo_trabalho_sync(di, df)
+
+                    _aplicar_dados(p_periodo, r_caix, b_6m, r_cart, r_potes, r_cal, r_trab)
 
                     spinner.visible = False
 
@@ -2584,6 +2633,8 @@ def criar_view_dashboard(
             boas_vindas,
 
             ft.Container(height=14 if mobile else 18),
+
+            area_trabalho_resumo,
 
             corpo_secoes_dinamicas,
 

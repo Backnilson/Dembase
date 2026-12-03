@@ -1702,6 +1702,8 @@ def invalidar_cache(tipo: str | None = None) -> None:
 
         _CACHE_RAM["cartoes"] = {"dados": None, "expira_em": 0.0}
         _CACHE_RAM.pop("faturas_opcoes", None)
+        _CACHE_RAM.pop("trabalho_painel", None)
+        _CACHE_RAM.pop("trabalho_dashboard", None)
 
 
 
@@ -1767,6 +1769,8 @@ def invalidar_cache(tipo: str | None = None) -> None:
 
         _CACHE_RAM["cartoes"] = {"dados": None, "expira_em": 0.0}
         _CACHE_RAM.pop("faturas_opcoes", None)
+        _CACHE_RAM.pop("trabalho_painel", None)
+        _CACHE_RAM.pop("trabalho_dashboard", None)
 
 
 
@@ -1801,6 +1805,17 @@ def invalidar_cache(tipo: str | None = None) -> None:
 
     elif tipo in ("dashboard", "potes_resumo"):
         _CACHE_RAM["potes_resumo"].clear()
+        _CACHE_RAM.pop("trabalho_dashboard", None)
+
+    elif tipo in ("perfis_trabalho", "trabalho"):
+        _CACHE_RAM.pop("perfis_trabalho", None)
+        _CACHE_RAM.pop("trabalho_fontes", None)
+        _CACHE_RAM.pop("trabalho_painel", None)
+        _CACHE_RAM.pop("trabalho_dashboard", None)
+
+    elif tipo == "calendario":
+        _CACHE_RAM.pop("calendario", None)
+        _CACHE_RAM.pop("trabalho_painel", None)
 
     elif tipo and tipo in _CACHE_RAM:
         val_c = _CACHE_RAM.get(tipo)
@@ -1818,7 +1833,19 @@ def invalidar_cache(tipo: str | None = None) -> None:
         for k_dyn in [
             k for k in list(_CACHE_RAM.keys())
             if str(k).startswith("cofres_investimento")
-            or k in ("membros", "caixa_livre_config", "caixinhas_opcoes", "resumo_caixinhas", "faturas_opcoes", "lancamentos")
+            or k in (
+                "membros",
+                "caixa_livre_config",
+                "caixinhas_opcoes",
+                "resumo_caixinhas",
+                "faturas_opcoes",
+                "lancamentos",
+                "perfis_trabalho",
+                "trabalho_fontes",
+                "trabalho_painel",
+                "trabalho_dashboard",
+                "calendario",
+            )
         ]:
             _CACHE_RAM.pop(k_dyn, None)
         _CACHE_RAM["caixinhas"] = {}
@@ -34181,3 +34208,124 @@ def pagar_fatura_box(caixinha_id: str, fatura_id: str, conta_id: str, valor: flo
     for tipo in ("contas", "cartoes", "lancamentos", "faturas"):
         invalidar_cache(tipo)
     return res
+
+
+# =============================================================================
+# PERFIS DE TRABALHO (migration 043) — Wrappers de Cache e RPCs (Anti-Cache Poisoning)
+# Regra crítica: NUNCA gravar fallback vazio em _CACHE_RAM em caso de exceção.
+# =============================================================================
+
+def invalidar_cache_trabalho() -> None:
+    """Invalida os caches em RAM de Perfis de Trabalho, Fontes, Painel e Resumo."""
+    invalidar_cache("perfis_trabalho")
+
+
+def listar_perfis_trabalho_cache(
+    membro_id: str | None = None,
+    apenas_ativos: bool = True,
+    forcar_atualizacao: bool = False,
+) -> list[dict]:
+    """
+    Lista perfis de trabalho com cache RAM leve (usado por Seletor, Voz e TrabalhoService).
+    Nunca grava cache vazio em caso de exceção (previne cache poisoning).
+    """
+    subchave = f"{membro_id or 'todos'}|{1 if apenas_ativos else 0}"
+    if not forcar_atualizacao:
+        cached = obter_cache("perfis_trabalho", subchave=subchave)
+        if cached is not None:
+            return [dict(item) for item in cached]
+
+    try:
+        query = supabase.table("perfis_trabalho").select("*")
+        if membro_id:
+            query = query.eq("membro_id", str(membro_id))
+        if apenas_ativos:
+            query = query.eq("ativo", True)
+        resp = query.order("criado_em").execute()
+        dados = list(resp.data or [])
+        salvar_cache("perfis_trabalho", dados, subchave=subchave, ttl=TTL_CADASTROS_BASE)
+        return [dict(item) for item in dados]
+    except Exception as ex:
+        print(f"[Supabase] Aviso ao listar perfis_trabalho (cache não gravado): {ex}")
+        return []
+
+
+def obter_painel_trabalho_periodo_rpc(
+    perfil_trabalho_id: str,
+    data_inicio: str,
+    data_fim: str,
+    forcar_atualizacao: bool = False,
+) -> dict:
+    """
+    Chama a RPC `get_painel_trabalho_periodo` com cache curto em RAM.
+    Em caso de exceção RPC, NÃO grava fallback vazio no cache e propaga o erro.
+    """
+    subchave = f"{perfil_trabalho_id}|{data_inicio}|{data_fim}"
+    if not forcar_atualizacao:
+        cached = obter_cache("trabalho_painel", subchave=subchave)
+        if cached is not None:
+            return dict(cached)
+
+    resp = supabase.rpc(
+        "get_painel_trabalho_periodo",
+        {
+            "p_perfil_trabalho_id": str(perfil_trabalho_id),
+            "p_data_inicio": str(data_inicio),
+            "p_data_fim": str(data_fim),
+        },
+    ).execute()
+    dados = resp.data if isinstance(resp.data, dict) else {}
+    salvar_cache("trabalho_painel", dados, subchave=subchave, ttl=TTL_RESUMO_POTES)
+    return dict(dados)
+
+
+def obter_resumo_trabalho_dashboard_rpc(
+    data_inicio: str,
+    data_fim: str,
+    forcar_atualizacao: bool = False,
+) -> dict:
+    """
+    Chama a RPC `get_resumo_trabalho_dashboard` com cache curto em RAM.
+    Em caso de exceção RPC, NÃO grava fallback vazio no cache e propaga o erro.
+    """
+    subchave = f"{data_inicio}|{data_fim}"
+    if not forcar_atualizacao:
+        cached = obter_cache("trabalho_dashboard", subchave=subchave)
+        if cached is not None:
+            return dict(cached)
+
+    resp = supabase.rpc(
+        "get_resumo_trabalho_dashboard",
+        {
+            "p_data_inicio": str(data_inicio),
+            "p_data_fim": str(data_fim),
+        },
+    ).execute()
+    dados = resp.data if isinstance(resp.data, dict) else {}
+    salvar_cache("trabalho_dashboard", dados, subchave=subchave, ttl=TTL_RESUMO_POTES)
+    return dict(dados)
+
+
+def confirmar_repasse_trabalho_rpc(
+    lancamento_id: str,
+    data_recebimento: str | None = None,
+    conta_id: str | None = None,
+) -> dict:
+    """
+    Efetiva um repasse pendente (Pendente -> Pago) via RPC `confirmar_repasse_trabalho`
+    e invalida os caches afetados.
+    """
+    params: dict[str, Any] = {"p_lancamento_id": str(lancamento_id)}
+    if data_recebimento:
+        params["p_data_recebimento"] = str(data_recebimento)
+    if conta_id:
+        params["p_conta_id"] = str(conta_id)
+
+    try:
+        resp = supabase.rpc("confirmar_repasse_trabalho", params).execute()
+    except Exception as ex:
+        raise ValueError(_msg_erro_rpc(ex))
+
+    for tipo_cache in ("lancamentos", "contas", "potes_resumo", "dashboard", "calendario", "perfis_trabalho"):
+        invalidar_cache(tipo_cache)
+    return resp.data if isinstance(resp.data, dict) else {"lancamento_id": str(lancamento_id), "status": "Pago"}

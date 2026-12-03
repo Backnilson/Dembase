@@ -97,10 +97,12 @@ def card_pote(
         )
     elif eh_prazeres:
         # Prazeres (Pote 4): Divisão da Sobra + Âncora Mês Anterior + Isolamento Absoluto
-        if excedido:
+        deficit_coberto = float(pote.get("deficit_coberto_por_prazeres") or 0)
+        auto_ajuste = bool(pote.get("auto_ajuste_ativo")) or (deficit_coberto > 0.005)
+        if excedido or restante < -0.005:
             pct = 100.0
             cor_barra, cor_valor = COR_EXCEDIDO, COR_EXCEDIDO
-            badge = _badge("Excedido", COR_EXCEDIDO)
+            badge = _badge("Auto-Ajuste · Excedido" if auto_ajuste else "Excedido", COR_EXCEDIDO)
             borda_card = borda(color=f"{COR_EXCEDIDO}85")
             txt_restante = ft.Text(
                 f"{formatar_moeda(abs(restante))} acima do limite",
@@ -119,6 +121,21 @@ def card_pote(
                 color=cor_pote,
                 size=11,
                 weight=ft.FontWeight.W_600,
+            )
+        if deficit_coberto > 0.005:
+            bg_aa, fg_aa = TT.estilo_badge_adaptativo(T.WARNING, solido=False)
+            ancora_extra.append(
+                ft.Container(
+                    padding=pad(h=7, v=2),
+                    border_radius=6,
+                    bgcolor=bg_aa,
+                    content=ft.Text(
+                        f"⚖️ Cobriu {formatar_moeda(deficit_coberto)} dos potes prioritários",
+                        color=fg_aa,
+                        size=10,
+                        weight=ft.FontWeight.W_600,
+                    ),
+                )
             )
         if gasto_ant > 0.005:
             ancora_extra.append(
@@ -420,6 +437,15 @@ class SecaoPotesController:
         ]
         if rot_mes:
             badges_row.append(_badge(rot_mes, T.TEXT_MUTED if eh_fechado else T.RECEITA))
+        deficit_global = float(self.resumo.get("deficit_coberto_por_prazeres") or 0)
+        if deficit_global > 0.005 or bool(self.resumo.get("auto_ajuste_ativo")):
+            bg_aa_h, fg_aa_h = TT.estilo_badge_adaptativo(T.WARNING, solido=False)
+            rot_aa = (
+                f"⚖️ Auto-Ajuste: {formatar_moeda(deficit_global)} → Prazeres"
+                if deficit_global > 0.005
+                else "⚖️ Auto-Ajuste Ativo"
+            )
+            badges_row.append(_badge(rot_aa, fg_aa_h, bg=bg_aa_h))
 
         cabecalho = ft.Row(
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,

@@ -980,8 +980,17 @@ class TestCapturaMicrofoneWebEDesktop:
             avisos=[],
             completo=True,
         )
+        from services.voice_ai import VoiceBatchParseResult
+
+        lote_fake = VoiceBatchParseResult(
+            transcricao="Paguei 50 de gasolina no Pix Santander",
+            itens=[resultado_fake],
+            avisos=[],
+            provedor="gemini",
+            latencia_ms=320,
+        )
         svc_mock = mock.MagicMock()
-        svc_mock.processar_audio.return_value = resultado_fake
+        svc_mock.processar_audio_lote.return_value = lote_fake
 
         view = voz_view.construir_view_voz(page)
 
@@ -1024,8 +1033,8 @@ class TestCapturaMicrofoneWebEDesktop:
         asyncio.run(_cenario())
 
         # Verifica que Gemini recebeu WAV válido gerado em RAM e a prévia foi renderizada
-        svc_mock.processar_audio.assert_called_once()
-        wav_enviado, mime_enviado, _ = svc_mock.processar_audio.call_args.args
+        svc_mock.processar_audio_lote.assert_called_once()
+        wav_enviado, mime_enviado, _ = svc_mock.processar_audio_lote.call_args.args
         assert wav_enviado[:4] == b"RIFF"
         assert b"WAVE" in wav_enviado[:16]
         assert mime_enviado == "audio/wav"
@@ -1159,3 +1168,513 @@ class TestCapturaMicrofoneWebEDesktop:
         assert fake_client.models.list.call_count == 1
         ultima_chamada = fake_client.models.generate_content.call_args_list[-1]
         assert ultima_chamada.kwargs["model"] == "gemini-3.8-flash"
+
+
+# =============================================================================
+# 9. CARD #4 — /VOZ V2 (THINKING_BUDGET=0, GROQ, LOTE, MEMÓRIA, SUBCATEGORIA, TRABALHO)
+# =============================================================================
+
+UID_PERFIL_MOTO = "88888888-8888-4888-8888-888888888881"
+UID_FONTE_IFOOD = "99999999-9999-4999-8999-999999999991"
+UID_FONTE_UBER = "99999999-9999-4999-8999-999999999992"
+UID_CAT_SAUDE = "33333333-3333-4333-8333-333333333339"
+UID_SUB_FARMACIA = "44444444-4444-4444-8444-444444444449"
+UID_CAT_ALIM = UID_CAT_ALIMENTACAO
+UID_CAT_TRANSP = UID_CAT_TRANSPORTE
+UID_CONTA_INTER = UID_CONTA_NUBANK
+
+
+@pytest.fixture
+def contexto_v2(contexto_real: VoiceUserContext) -> VoiceUserContext:
+    """Contexto completo V2 com Perfis de Trabalho, Fontes/Apps, Saúde e Memória Recente."""
+    cats = list(contexto_real.categorias) + [
+        {"id": UID_CAT_SAUDE, "nome": "Saúde", "tipo": "Despesa", "pote_id": UID_POTE_2},
+    ]
+    subs = list(contexto_real.subcategorias) + [
+        {"id": UID_SUB_FARMACIA, "nome": "Farmácia", "categoria_id": UID_CAT_SAUDE},
+    ]
+    return VoiceUserContext(
+        contas=list(contexto_real.contas),
+        cartoes=list(contexto_real.cartoes),
+        categorias=cats,
+        subcategorias=subs,
+        potes=list(contexto_real.potes),
+        caixinhas=list(contexto_real.caixinhas),
+        membros=list(contexto_real.membros),
+        perfis_trabalho=[
+            {
+                "id": UID_PERFIL_MOTO,
+                "nome": "Entregas Moto",
+                "tipo": "veiculo_app",
+                "cor": "#0284C7",
+                "membro_id": contexto_real.membros[0]["id"],
+                "categoria_ancora_id": UID_CAT_TRANSP,
+                "subcategoria_ancora_id": None,
+                "conta_padrao_id": UID_CONTA_SANTANDER,
+                "ativo": True,
+            }
+        ],
+        fontes_trabalho=[
+            {
+                "id": UID_FONTE_IFOOD,
+                "perfil_trabalho_id": UID_PERFIL_MOTO,
+                "nome": "iFood",
+                "cor": "#EA1D2C",
+                "prazo_repasse_dias": 7,
+                "conta_padrao_id": UID_CONTA_INTER,
+                "ativo": True,
+            },
+            {
+                "id": UID_FONTE_UBER,
+                "perfil_trabalho_id": UID_PERFIL_MOTO,
+                "nome": "Uber",
+                "cor": "#111827",
+                "prazo_repasse_dias": 0,
+                "conta_padrao_id": UID_CONTA_SANTANDER,
+                "ativo": True,
+            },
+        ],
+        historico_recente=[
+            {
+                "descricao": "Padaria do Zé",
+                "tipo": "Despesa",
+                "forma_movimentacao": "Pix",
+                "categoria_id": UID_CAT_ALIM,
+                "subcategoria_id": None,
+                "conta_id": UID_CONTA_SANTANDER,
+                "pote_id": UID_POTE_2,
+            }
+        ],
+        data_referencia="2026-04-15",
+    )
+
+
+class TestVozV2Card4:
+    def test_gemini_configura_thinking_budget_zero_e_decodifica_aliases(self, contexto_v2: VoiceUserContext):
+        from services.voice_ai.gemini_provider import _compactar_contexto_com_aliases
+
+        resumo, alias_map = _compactar_contexto_com_aliases(contexto_v2)
+        assert "perfis_trabalho" in resumo
+        assert "fontes_trabalho" in resumo
+        assert "memoria_recente" in resumo
+        assert any(v == UID_CONTA_SANTANDER for v in alias_map.values())
+        assert any(v == UID_FONTE_IFOOD for v in alias_map.values())
+
+        # Descobre aliases gerados para testar decodificação na resposta
+        al_conta = next(k for k, v in alias_map.items() if v == UID_CONTA_SANTANDER)
+        al_cat = next(k for k, v in alias_map.items() if v == UID_CAT_ALIM)
+        al_pote = next(k for k, v in alias_map.items() if v == UID_POTE_2)
+
+        prov = GeminiVoiceProvider(api_key="AIzaSyFakeKeyV2", model="gemini-2.5-flash")
+        fake_client = mock.MagicMock()
+        fake_client.models.generate_content.return_value = SimpleNamespace(
+            text=(
+                '{"inaudivel": false, "transcricao": "Almoço 35 no Santander", "avisos": [], '
+                f'"lancamentos": [{{"tipo": "Despesa", "descricao": "Almoço", "valor": 35.0, '
+                f'"forma_movimentacao": "Pix", "conta_id": "{al_conta}", "categoria_id": "{al_cat}", '
+                f'"pote_id": "{al_pote}"}}]}}'
+            )
+        )
+
+        with mock.patch("google.genai.Client", return_value=fake_client) as m_cls:
+            dados1 = prov.extrair_texto("Almoço 35 no Santander", contexto_v2)
+            dados2 = prov.extrair_texto("Almoço 35 no Santander", contexto_v2)
+
+        # Reuso de client cacheado na mesma instância
+        assert m_cls.call_count == 1
+        assert dados1["lancamentos"][0]["conta_id"] == UID_CONTA_SANTANDER
+        assert dados1["lancamentos"][0]["categoria_id"] == UID_CAT_ALIM
+        assert dados1["lancamentos"][0]["pote_id"] == UID_POTE_2
+        assert dados2["lancamentos"][0]["conta_id"] == UID_CONTA_SANTANDER
+
+        # Verifica thinking_budget == 0 na configuração enviada ao Gemini 2.5 Flash
+        cfg_enviada = fake_client.models.generate_content.call_args_list[0].kwargs["config"]
+        tc = getattr(cfg_enviada, "thinking_config", None)
+        assert tc is not None
+        assert getattr(tc, "thinking_budget", None) == 0
+
+    def test_groq_provider_mock_e_selecao_por_env_var(self, contexto_v2: VoiceUserContext, monkeypatch):
+        from services.voice_ai import GroqVoiceProvider, obter_voice_service
+
+        monkeypatch.setenv("VOICE_AI_PROVIDER", "groq")
+        monkeypatch.setenv("GROQ_API_KEY", "gsk_fake_test_key_123456")
+
+        svc = obter_voice_service()
+        assert isinstance(svc.provider, GroqVoiceProvider)
+        assert svc.provider.nome == "groq"
+
+        # Mock das 2 chamadas HTTP do Groq (Whisper STT + Chat Completions JSON)
+        resp_stt = mock.MagicMock(status_code=200)
+        resp_stt.json.return_value = {"text": "Gastei 25 na padaria no Santander"}
+
+        resp_llm = mock.MagicMock(status_code=200)
+        resp_llm.json.return_value = {
+            "choices": [
+                {
+                    "message": {
+                        "content": (
+                            '{"inaudivel": false, "transcricao": "Gastei 25 na padaria no Santander", '
+                            '"avisos": [], "lancamentos": ['
+                            f'{{"tipo": "Despesa", "descricao": "Padaria do Zé", "valor": 25.0, '
+                            f'"forma_movimentacao": "Pix", "conta_id": "{UID_CONTA_SANTANDER}", '
+                            f'"pote_id": "{UID_POTE_2}"}}'
+                            "]}"
+                        )
+                    }
+                }
+            ]
+        }
+
+        fake_http = mock.MagicMock()
+        fake_http.post.side_effect = [resp_stt, resp_llm]
+
+        with mock.patch("httpx.Client", return_value=fake_http):
+            lote = svc.processar_audio_lote(b"RIFF_WAV_FAKE", "audio/wav", contexto_v2)
+
+        assert lote.provedor == "groq"
+        assert len(lote.itens) == 1
+        assert lote.itens[0].completo is True
+        # Categoria inferida pela memória recente ("Padaria do Zé" -> Alimentação)
+        assert lote.itens[0].dados_estruturados["categoria_id"] == UID_CAT_ALIM
+        assert fake_http.post.call_count == 2
+        assert "/audio/transcriptions" in fake_http.post.call_args_list[0].args[0]
+        assert "/chat/completions" in fake_http.post.call_args_list[1].args[0]
+
+    def test_lote_multiplos_lancamentos_3_itens(self, contexto_v2: VoiceUserContext):
+        from services.voice_ai import VoiceBatchParseResult, validar_e_normalizar_lote
+
+        raw_lote = {
+            "transcricao": "Fiz 180 no iFood, gastei 45 de gasolina na moto no Pix Santander e comprei 200 de mercado no Itaú crédito",
+            "avisos": [],
+            "lancamentos": [
+                {
+                    "tipo": "Receita",
+                    "descricao": "Entregas iFood",
+                    "valor": 180.0,
+                    "fonte_trabalho_id": UID_FONTE_IFOOD,
+                    "perfil_trabalho_id": UID_PERFIL_MOTO,
+                },
+                {
+                    "tipo": "Despesa",
+                    "descricao": "Gasolina moto",
+                    "valor": 45.0,
+                    "forma_movimentacao": "Pix",
+                    "conta_id": UID_CONTA_SANTANDER,
+                    "categoria_id": UID_CAT_TRANSP,
+                    "pote_id": UID_POTE_2,
+                },
+                {
+                    "tipo": "Despesa",
+                    "descricao": "Mercado",
+                    "valor": 200.0,
+                    "forma_movimentacao": "Crédito",
+                    "cartao_id": UID_CARTAO_ITAU,
+                    "categoria_id": UID_CAT_ALIM,
+                    "subcategoria_id": UID_SUB_MERCADO,
+                    "pote_id": UID_POTE_2,
+                    "total_parcelas": 2,
+                },
+            ],
+        }
+
+        lote = validar_e_normalizar_lote(raw_lote, contexto_v2, provedor="gemini", latencia_ms=420)
+        assert isinstance(lote, VoiceBatchParseResult)
+        assert len(lote.itens) == 3
+        assert lote.latencia_ms == 420
+        assert all(it.completo for it in lote.itens)
+
+        # Item 1: Receita iFood (Card #3) -> herda conta padrão Inter, âncora Transporte e repasse +7d
+        d1 = lote.itens[0].dados_estruturados
+        assert d1["tipo"] == "Receita"
+        assert d1["perfil_trabalho_id"] == UID_PERFIL_MOTO
+        assert d1["fonte_trabalho_id"] == UID_FONTE_IFOOD
+        assert d1["categoria_id"] == UID_CAT_TRANSP
+        assert d1["conta_id"] == UID_CONTA_INTER
+        assert d1["status"] == "Pendente"
+        assert d1["data_trabalho"] == "2026-04-15"
+        assert d1["data"] == "2026-04-22"
+
+        # Item 2: Despesa operacional na âncora -> auto-vincula perfil_trabalho_id
+        d2 = lote.itens[1].dados_estruturados
+        assert d2["tipo"] == "Despesa"
+        assert d2["perfil_trabalho_id"] == UID_PERFIL_MOTO
+        assert d2["fonte_trabalho_id"] is None
+        assert d2["data_trabalho"] == "2026-04-15"
+
+        # Item 3: Parcelado cartão
+        d3 = lote.itens[2].dados_estruturados
+        assert d3["forma_movimentacao"] == "Crédito"
+        assert d3["total_parcelas"] == 2
+        assert d3["subcategoria_id"] == UID_SUB_MERCADO
+
+    def test_regra_de_ouro_subcategoria_desconhecida_fica_em_branco(self, contexto_v2: VoiceUserContext):
+        # "Drogaria" NÃO existe no catálogo (só existe "Farmácia"): jamais inventar ou casar fuzzy fraco
+        res = validar_e_normalizar_rascunho(
+            {
+                "transcricao": "Gastei 60 na drogaria no Pix Santander",
+                "tipo": "Despesa",
+                "descricao": "Compra na drogaria",
+                "valor": 60.0,
+                "forma_movimentacao": "Pix",
+                "conta_id": UID_CONTA_SANTANDER,
+                "categoria_id": UID_CAT_SAUDE,
+                "subcategoria_nome": "Drogaria",
+                "pote_id": UID_POTE_2,
+            },
+            contexto_v2,
+        )
+        assert res.completo is True
+        assert res.dados_estruturados["categoria_id"] == UID_CAT_SAUDE
+        assert res.dados_estruturados["subcategoria_id"] is None
+        assert res.dados_estruturados["_labels"]["subcategoria_nome"] is None
+
+        # Quando existe claramente no catálogo ("Farmácia"), vincula corretamente
+        res_ok = validar_e_normalizar_rascunho(
+            {
+                "transcricao": "Gastei 60 na farmácia no Pix Santander",
+                "tipo": "Despesa",
+                "descricao": "Farmácia",
+                "valor": 60.0,
+                "forma_movimentacao": "Pix",
+                "conta_id": UID_CONTA_SANTANDER,
+                "categoria_id": UID_CAT_SAUDE,
+                "subcategoria_nome": "Farmácia",
+                "pote_id": UID_POTE_2,
+            },
+            contexto_v2,
+        )
+        assert res_ok.dados_estruturados["subcategoria_id"] == UID_SUB_FARMACIA
+
+    def test_salvar_lote_rascunhos_inbox_isolamento_contabil(self, contexto_v2: VoiceUserContext):
+        inbox_service.invalidar_cache_inbox()
+        itens = [
+            validar_e_normalizar_rascunho(
+                {
+                    "transcricao": "Lote 2 itens",
+                    "tipo": "Despesa",
+                    "descricao": f"Item {i}",
+                    "valor": 10.0 * i,
+                    "forma_movimentacao": "Pix",
+                    "conta_id": UID_CONTA_SANTANDER,
+                    "categoria_id": UID_CAT_ALIM,
+                    "pote_id": UID_POTE_2,
+                },
+                contexto_v2,
+            )
+            for i in (1, 2)
+        ]
+
+        tabelas_tocadas: list[str] = []
+        payloads_inseridos: list[Any] = []
+
+        def _fake_table(nome: str):
+            tabelas_tocadas.append(nome)
+            tbl = mock.MagicMock()
+
+            def _insert(payload):
+                payloads_inseridos.append(payload)
+                ex = mock.MagicMock()
+                ex.execute.return_value = SimpleNamespace(
+                    data=[{"id": f"inbox-lote-{idx}", **p} for idx, p in enumerate(payload)]
+                )
+                return ex
+
+            tbl.insert.side_effect = _insert
+            return tbl
+
+        mock_supa = mock.MagicMock()
+        mock_supa.table.side_effect = _fake_table
+
+        with mock.patch.object(inbox_service.db, "usuario_atual", return_value=SimpleNamespace(id=UID_USER)), \
+             mock.patch.object(inbox_service.db, "supabase", mock_supa), \
+             mock.patch.object(inbox_service.db, "criar_lancamento_recorrente") as m_lanc, \
+             mock.patch.object(inbox_service.db, "recalcular_saldo_caixinha") as m_box, \
+             mock.patch.object(inbox_service.db, "registrar_distribuicao_receita") as m_potes:
+            salvos = inbox_service.salvar_lote_rascunhos_inbox(itens, origem="voz")
+
+        assert len(salvos) == 2
+        assert tabelas_tocadas == ["lancamentos_inbox"]
+        assert isinstance(payloads_inseridos[0], list) and len(payloads_inseridos[0]) == 2
+        assert all(p["status"] == "pendente" for p in payloads_inseridos[0])
+        m_lanc.assert_not_called()
+        m_box.assert_not_called()
+        m_potes.assert_not_called()
+
+    def test_aprovar_rascunhos_em_lote_e_campos_trabalho_card3(self, contexto_v2: VoiceUserContext):
+        # Item 1: Receita iFood completa (Card #3)
+        res_ifood = validar_e_normalizar_rascunho(
+            {
+                "transcricao": "Fiz 180 no iFood",
+                "tipo": "Receita",
+                "descricao": "iFood",
+                "valor": 180.0,
+                "fonte_trabalho_id": UID_FONTE_IFOOD,
+                "perfil_trabalho_id": UID_PERFIL_MOTO,
+            },
+            contexto_v2,
+        )
+        item_ok = {
+            "id": "inbox-ok-1",
+            "transcricao": res_ifood.transcricao,
+            "origem": "voz",
+            "dados_estruturados": res_ifood.dados_estruturados,
+            "campos_faltantes": [],
+            "completo": True,
+        }
+        # Item 2: Incompleto (deve ser ignorado sem erro)
+        item_incompleto = {
+            "id": "inbox-inc-2",
+            "transcricao": "Gastei 30",
+            "origem": "voz",
+            "dados_estruturados": {"tipo": "Despesa", "valor": 30.0},
+            "campos_faltantes": ["Falta definir a categoria"],
+            "completo": False,
+        }
+
+        with mock.patch.object(
+            approval_svc.db,
+            "criar_lancamento_recorrente",
+            return_value={"sucesso": True, "id": "lanc-ifood-1"},
+        ) as m_criar, mock.patch.object(
+            approval_svc.db, "registrar_memoria_evolutiva_lancamento"
+        ), mock.patch.object(
+            approval_svc.potes_svc, "carregar_potes", return_value=contexto_v2.potes
+        ), mock.patch.object(
+            approval_svc.db, "registrar_distribuicao_receita"
+        ), mock.patch.object(
+            approval_svc.db, "invalidar_cache"
+        ), mock.patch.object(
+            approval_svc, "marcar_inbox_aprovado", return_value=True
+        ) as m_marcar:
+            resumo = approval_svc.aprovar_rascunhos_em_lote([item_ok, item_incompleto], contexto=contexto_v2)
+
+        assert resumo["aprovados"] == 1
+        assert resumo["ignorados_incompletos"] == 1
+        assert resumo["falhas"] == []
+        m_criar.assert_called_once()
+        dados_db = m_criar.call_args.kwargs["dados"]
+        assert dados_db["perfil_trabalho_id"] == UID_PERFIL_MOTO
+        assert dados_db["fonte_trabalho_id"] == UID_FONTE_IFOOD
+        assert dados_db["data_trabalho"] == "2026-04-15"
+        assert dados_db["data"] == "2026-04-22"
+        m_marcar.assert_called_once_with("inbox-ok-1", "lanc-ifood-1")
+
+
+# =============================================================================
+# 10. CARD #4 — PWA 1-TOQUE (/voz) & SMOKE UI MULTI-LANÇAMENTO DARK/LIGHT
+# =============================================================================
+
+class TestPwa1ToqueEUIMultiLancamento:
+    def test_manifest_principal_possui_shortcut_voz(self):
+        import json
+        manifest_path = Path(__file__).resolve().parents[1] / "assets" / "manifest.json"
+        assert manifest_path.exists()
+        dados = json.loads(manifest_path.read_text(encoding="utf-8"))
+        assert dados.get("display") == "standalone"
+        shortcuts = dados.get("shortcuts")
+        assert isinstance(shortcuts, list) and len(shortcuts) >= 1
+        urls = [s.get("url") for s in shortcuts if isinstance(s, dict)]
+        assert "/voz" in urls
+
+    def test_manifest_voz_standalone_1_toque(self):
+        import json
+        manifest_voz_path = Path(__file__).resolve().parents[1] / "assets" / "manifest-voz.json"
+        assert manifest_voz_path.exists()
+        dados = json.loads(manifest_voz_path.read_text(encoding="utf-8"))
+        assert dados.get("name") == "DemBase Voz"
+        assert dados.get("start_url") == "/voz"
+        assert dados.get("display") == "standalone"
+        assert isinstance(dados.get("icons"), list) and len(dados["icons"]) >= 2
+
+    def test_build_pwa_pos_processamento_gera_atalho_voz_android_ios(self, tmp_path):
+        import json
+        import build_pwa
+
+        dist_dir = tmp_path / "dist"
+        dist_dir.mkdir()
+        # Simula index.html gerado pelo flet publish com manifest genérico
+        (dist_dir / "index.html").write_text(
+            '<!DOCTYPE html><html><head>'
+            '<title>DemBase Finanças</title>'
+            '<link rel="manifest" href="manifest.json">'
+            '<meta name="apple-mobile-web-app-title" content="DemBase Finanças">'
+            '</head><body></body></html>',
+            encoding="utf-8",
+        )
+        # Simula manifest genérico sobrescrito pelo flet publish
+        (dist_dir / "manifest.json").write_text('{"name": "generico"}', encoding="utf-8")
+
+        assets_dir = Path(__file__).resolve().parents[1] / "assets"
+        saida = build_pwa.aplicar_pos_processamento_pwa(str(dist_dir), str(assets_dir))
+
+        assert Path(saida["manifest"]).exists()
+        assert Path(saida["manifest_voz"]).exists()
+        assert Path(saida["voz_index"]).exists()
+        assert (dist_dir / "200.html").exists()
+        assert (dist_dir / "404.html").exists()
+
+        # manifest.json oficial com shortcuts /voz foi preservado
+        m_main = json.loads((dist_dir / "manifest.json").read_text(encoding="utf-8"))
+        assert any(s.get("url") == "/voz" for s in m_main.get("shortcuts", []))
+
+        # dist/voz/index.html aponta para /manifest-voz.json e título iOS DemBase Voz
+        html_voz = (dist_dir / "voz" / "index.html").read_text(encoding="utf-8")
+        assert 'href="/manifest-voz.json"' in html_voz
+        assert 'content="DemBase Voz"' in html_voz
+        assert "<title>DemBase Voz</title>" in html_voz
+
+    @pytest.mark.parametrize("dark_mode", [True, False])
+    def test_cards_preview_multi_lancamento_dark_e_light(
+        self,
+        contexto_v2: VoiceUserContext,
+        dark_mode: bool,
+    ):
+        import core.theme as T
+        from views.voz_view import (
+            _obter_perfis_trabalho_do_contexto,
+            _rotulo_botao_enviar_lote,
+            montar_card_preview_item,
+        )
+
+        T.aplicar_paleta(dark_mode)
+
+        # Valida correção do bug: lê perfis_trabalho diretamente da dataclass VoiceUserContext
+        pts = _obter_perfis_trabalho_do_contexto(contexto_v2)
+        assert len(pts) == 1 and pts[0]["id"] == UID_PERFIL_MOTO
+
+        # Rótulos singular/plural do botão 1-clique
+        assert _rotulo_botao_enviar_lote(1) == "✓ Enviar 1 lançamento para o Sininho"
+        assert _rotulo_botao_enviar_lote(3) == "✓ Enviar 3 lançamentos para o Sininho"
+        assert _rotulo_botao_enviar_lote(2, salvando=True) == "Enviando..."
+
+        # Renderiza cards compactos de um lote com Receita Trabalho (Card #3) + Despesa sem subcategoria
+        item_trabalho = validar_e_normalizar_rascunho(
+            {
+                "transcricao": "Fiz 180 no iFood e 60 na drogaria",
+                "tipo": "Receita",
+                "descricao": "Entregas iFood",
+                "valor": 180.0,
+                "fonte_trabalho_id": UID_FONTE_IFOOD,
+                "perfil_trabalho_id": UID_PERFIL_MOTO,
+            },
+            contexto_v2,
+        )
+        item_drogaria = validar_e_normalizar_rascunho(
+            {
+                "transcricao": "Fiz 180 no iFood e 60 na drogaria",
+                "tipo": "Despesa",
+                "descricao": "Compra na drogaria",
+                "valor": 60.0,
+                "forma_movimentacao": "Pix",
+                "conta_id": UID_CONTA_SANTANDER,
+                "categoria_id": UID_CAT_SAUDE,
+                "subcategoria_nome": "Drogaria",
+                "pote_id": UID_POTE_2,
+            },
+            contexto_v2,
+        )
+
+        card_1 = montar_card_preview_item(0, item_trabalho, contexto=contexto_v2, on_editar=lambda _: None, on_excluir=lambda _: None)
+        card_2 = montar_card_preview_item(1, item_drogaria, contexto=contexto_v2, on_editar=lambda _: None, on_excluir=lambda _: None)
+        assert card_1 is not None
+        assert card_2 is not None

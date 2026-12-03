@@ -1,0 +1,405 @@
+"""
+=============================================================================
+DemBase v3 — services/alertas_service.py
+Serviço agregador da Central de Alertas (Sininho / Aba Avisos).
+
+Regras invioláveis:
+  - Toda lógica pura de classificação, ordenação e anti-ruído vive em
+    `core/alertas.py`.
+  - Toda comunicação com o banco ocorre exclusivamente via
+    `services/supabase_client.py` e `services/trabalho_service.py`.
+  - Degradação segura: falhas de rede/RPC retornam `[]` / `0` sem derrubar
+    o header do app e SEM envenenar o cache em RAM (anti-cache poisoning).
+  - Isolamento CLT: se não houver Perfis de Trabalho ativos com manutenção KM,
+    não faz consulta desnecessária em `trabalho_fechamentos_diarios`.
+=============================================================================
+"""
+from __future__ import annotations
+
+import calendar
+import time
+from datetime import date, timedelta
+from typing import Any, Optional
+
+from core import storage
+from core.alertas import (
+    JANELA_DIAS_PROXIMO,
+    AlertaFinanceiro,
+    filtrar_e_ordenar_alertas,
+    gerar_alertas_demboxes,
+    gerar_alertas_despesas_pendentes,
+    gerar_alertas_faturas,
+    gerar_alertas_manutencao_km,
+    gerar_alertas_repasses_trabalho,
+)
+from services import inbox_service
+from services import supabase_client as db
+from services import trabalho_service
+
+_ALERTAS_CACHE_TTL = 15.0  # segundos
+_ALERTAS_CACHE: dict[str, Any] = {
+    "brutos": None,
+    "expira": 0.0,
+    "user_id": None,
+}
+
+
+def invalidar_cache_alertas() -> None:
+    """Invalida o cache local em RAM dos avisos financeiros."""
+    _ALERTAS_CACHE["brutos"] = None
+    _ALERTAS_CACHE["expira"] = 0.0
+
+
+def _obter_user_id(user_id: Optional[str] = None) -> Optional[str]:
+    if user_id and str(user_id).strip():
+        return str(user_id).strip()
+    try:
+        user = db.usuario_atual()
+        if user and getattr(user, "id", None):
+            return str(user.id)
+    except Exception:
+        pass
+    return None
+
+
+def _garantir_cache_do_usuario(uid: Optional[str]) -> None:
+    if _ALERTAS_CACHE.get("user_id") != uid:
+        invalidar_cache_alertas()
+        _ALERTAS_CACHE["user_id"] = uid
+
+
+# =============================================================================
+# COLETORES INDIVIDUAIS (COM DEGRADAÇÃO SEGURA E SINALIZAÇÃO DE ERRO)
+# =============================================================================
+def _buscar_despesas_pendentes(uid: str) -> tuple[list[dict], bool]:
+    try:
+        resp = (
+            db.supabase.table("lancamentos")
+            .select(
+                "id, tipo, subtipo, descricao, valor, data, data_vencimento, "
+                "status, forma_movimentacao, conta_id, fatura_id, caixinha_id"
+            )
+            .eq("user_id", uid)
+            .eq("tipo", "Despesa")
+            .eq("status", "Pendente")
+            .limit(250)
+            .execute()
+        )
+        return list(resp.data or []), False
+    except Exception as ex:
+        print(f"[AlertasService] Aviso ao buscar despesas pendentes: {ex}")
+        return [], True
+
+
+def _buscar_faturas_abertas() -> tuple[list[dict], bool]:
+    try:
+        faturas = db.listar_faturas() or []
+        return list(faturas), False
+    except Exception as ex:
+        print(f"[AlertasService] Aviso ao buscar faturas: {ex}")
+        return [], True
+
+
+def _buscar_demboxes_periodo(hoje: date) -> tuple[list[dict], bool]:
+    try:
+        ini = date(hoje.year, hoje.month, 1)
+        ultimo_dia_mes = calendar.monthrange(hoje.year, hoje.month)[1]
+        fim_mes = date(hoje.year, hoje.month, ultimo_dia_mes)
+        fim_janela = max(fim_mes, hoje + timedelta(days=JANELA_DIAS_PROXIMO))
+
+        resumo = db.obter_resumo_caixinhas(
+            data_inicio=ini.isoformat(),
+            data_fim=fim_janela.isoformat(),
+        )
+        if isinstance(resumo, dict):
+            lista = resumo.get("demboxes") or resumo.get("caixinhas") or []
+            return list(lista), False
+        if isinstance(resumo, list):
+            return list(resumo), False
+        return [], False
+    except Exception as ex:
+        print(f"[AlertasService] Aviso ao buscar DemBoxes: {ex}")
+        return [], True
+
+
+def _buscar_repasses_trabalho_pendentes(uid: str, hoje: date) -> tuple[list[dict], bool]:
+    try:
+        limite_iso = (hoje + timedelta(days=JANELA_DIAS_PROXIMO)).isoformat()
+        resp = (
+            db.supabase.table("lancamentos")
+            .select(
+                "id, tipo, descricao, valor, data, data_trabalho, status, "
+                "conta_id, perfil_trabalho_id, fonte_trabalho_id, "
+                "perfis_trabalho(nome), trabalho_fontes(nome)"
+            )
+            .eq("user_id", uid)
+            .eq("tipo", "Receita")
+            .eq("status", "Pendente")
+            .not_.is_("perfil_trabalho_id", "null")
+            .lte("data", limite_iso)
+            .limit(100)
+            .execute()
+        )
+        return list(resp.data or []), False
+    except Exception as ex:
+        print(f"[AlertasService] Aviso ao buscar repasses pendentes de trabalho: {ex}")
+        return [], True
+
+
+def _buscar_manutencao_km(uid: str) -> tuple[list[dict], dict[str, float], bool]:
+    try:
+        perfis = trabalho_service.listar_perfis_trabalho(apenas_ativos=True) or []
+    except Exception as ex:
+        print(f"[AlertasService] Aviso ao listar perfis de trabalho: {ex}")
+        return [], {}, True
+
+    perfis_com_manut = [
+        p for p in perfis
+        if isinstance(p, dict)
+        and isinstance(p.get("campos_extras_config"), dict)
+        and p["campos_extras_config"].get("manutencao_km")
+    ]
+    if not perfis_com_manut:
+        return [], {}, False
+
+    ids_perfis = [str(p["id"]) for p in perfis_com_manut if p.get("id")]
+    if not ids_perfis:
+        return [], {}, False
+
+    km_por_perfil: dict[str, float] = {pid: 0.0 for pid in ids_perfis}
+    try:
+        resp = (
+            db.supabase.table("trabalho_fechamentos_diarios")
+            .select("perfil_trabalho_id, km_rodados")
+            .eq("user_id", uid)
+            .in_("perfil_trabalho_id", ids_perfis)
+            .execute()
+        )
+        for row in resp.data or []:
+            if not isinstance(row, dict):
+                continue
+            pid = str(row.get("perfil_trabalho_id") or "")
+            if pid in km_por_perfil and row.get("km_rodados") is not None:
+                try:
+                    km_por_perfil[pid] += float(row["km_rodados"] or 0.0)
+                except (TypeError, ValueError):
+                    pass
+        return perfis_com_manut, km_por_perfil, False
+    except Exception as ex:
+        print(f"[AlertasService] Aviso ao somar KM de manutenção: {ex}")
+        return perfis_com_manut, km_por_perfil, True
+
+
+def _coletar_alertas_brutos(
+    uid: str,
+    *,
+    hoje: Optional[date] = None,
+    forcar: bool = False,
+) -> list[AlertaFinanceiro]:
+    _garantir_cache_do_usuario(uid)
+    agora = time.monotonic()
+    if (
+        not forcar
+        and hoje is None
+        and _ALERTAS_CACHE["brutos"] is not None
+        and agora < _ALERTAS_CACHE["expira"]
+    ):
+        return list(_ALERTAS_CACHE["brutos"])
+
+    ref = hoje or date.today()
+    houve_erro = False
+    todos: list[AlertaFinanceiro] = []
+
+    despesas, err1 = _buscar_despesas_pendentes(uid)
+    houve_erro = houve_erro or err1
+    todos.extend(gerar_alertas_despesas_pendentes(despesas, hoje=ref))
+
+    faturas, err2 = _buscar_faturas_abertas()
+    houve_erro = houve_erro or err2
+    todos.extend(gerar_alertas_faturas(faturas, hoje=ref))
+
+    demboxes, err3 = _buscar_demboxes_periodo(ref)
+    houve_erro = houve_erro or err3
+    todos.extend(gerar_alertas_demboxes(demboxes, hoje=ref))
+
+    repasses, err4 = _buscar_repasses_trabalho_pendentes(uid, ref)
+    houve_erro = houve_erro or err4
+    todos.extend(gerar_alertas_repasses_trabalho(repasses, hoje=ref))
+
+    perfis_manut, km_mapa, err5 = _buscar_manutencao_km(uid)
+    houve_erro = houve_erro or err5
+    todos.extend(gerar_alertas_manutencao_km(perfis_manut, km_mapa, hoje=ref))
+
+    # Anti-cache poisoning: só grava em RAM se todas as fontes responderam sem exceção
+    if not houve_erro and hoje is None:
+        _ALERTAS_CACHE["brutos"] = list(todos)
+        _ALERTAS_CACHE["expira"] = agora + _ALERTAS_CACHE_TTL
+
+    return todos
+
+
+# =============================================================================
+# API PÚBLICA (CONSUMIDA PELA UI E PELO BADGE DO SHELL)
+# =============================================================================
+def listar_avisos_ativos(
+    page: Any = None,
+    user_id: Optional[str] = None,
+    forcar: bool = False,
+    hoje: Optional[date] = None,
+) -> list[AlertaFinanceiro]:
+    """
+    Retorna a lista consolidada de avisos financeiros ativos (não dispensados),
+    ordenada deterministicamente por urgência (Atrasado/Crítico -> Hoje -> Próximos 3 dias).
+    """
+    uid = _obter_user_id(user_id)
+    if not uid:
+        return []
+
+    brutos = _coletar_alertas_brutos(uid, hoje=hoje, forcar=forcar)
+    dispensados = storage.obter_alertas_dispensados(page, uid)
+    return filtrar_e_ordenar_alertas(brutos, chaves_dispensadas=dispensados)
+
+
+def contar_avisos_ativos(
+    page: Any = None,
+    user_id: Optional[str] = None,
+    forcar: bool = False,
+) -> int:
+    """Retorna a quantidade de avisos ativos não dispensados."""
+    try:
+        return len(listar_avisos_ativos(page=page, user_id=user_id, forcar=forcar))
+    except Exception as ex:
+        print(f"[AlertasService] Aviso ao contar avisos ativos: {ex}")
+        return 0
+
+
+def contar_central_notificacoes(
+    page: Any = None,
+    user_id: Optional[str] = None,
+    forcar: bool = False,
+) -> int:
+    """
+    Retorna a contagem total sincronizada para o badge do Sininho:
+      `Para Aprovar (inbox pendente) + Avisos ativos não dispensados`.
+    """
+    qtd_inbox = 0
+    qtd_avisos = 0
+    try:
+        qtd_inbox = int(inbox_service.contar_inbox_pendentes(forcar_atualizacao=forcar) or 0)
+    except Exception as ex:
+        print(f"[AlertasService] Aviso ao contar inbox pendente: {ex}")
+    try:
+        qtd_avisos = contar_avisos_ativos(page=page, user_id=user_id, forcar=forcar)
+    except Exception as ex:
+        print(f"[AlertasService] Aviso ao contar avisos: {ex}")
+    return max(0, qtd_inbox) + max(0, qtd_avisos)
+
+
+def dispensar_aviso(
+    page: Any,
+    user_id: Optional[str],
+    chave_ciclo: str,
+    dias_validade: int = 35,
+) -> dict[str, str]:
+    """
+    Silencia/dispensa um aviso específico naquele ciclo e invalida cache se necessário.
+    """
+    uid = _obter_user_id(user_id)
+    return storage.dispensar_alerta_ciclo(
+        page=page,
+        user_id=uid,
+        chave_ciclo=chave_ciclo,
+        dias_validade=dias_validade,
+    )
+
+
+# =============================================================================
+# EXECUTOR DE AÇÕES RÁPIDAS DIRETAS DOS CARDS DE AVISO
+# =============================================================================
+def executar_acao_rapida_alerta(alerta: AlertaFinanceiro) -> tuple[bool, str]:
+    """
+    Executa a ação rápida direta associada a um `AlertaFinanceiro`.
+    Retorna `(sucesso: bool, mensagem: str)`.
+    """
+    if not isinstance(alerta, AlertaFinanceiro):
+        return False, "Alerta inválido."
+
+    acao = str(alerta.acao_tipo or "").strip()
+    payload = dict(alerta.acao_payload or {})
+    hoje_iso = date.today().isoformat()
+
+    try:
+        if acao == "dar_baixa_despesa":
+            lanc_id = str(payload.get("lancamento_id") or alerta.entidade_id or "").strip()
+            if not lanc_id:
+                return False, "Lançamento não identificado."
+            db.atualizar_lancamento(
+                lanc_id,
+                {"status": "Pago", "data_pagamento": hoje_iso},
+            )
+            invalidar_cache_alertas()
+            return True, "Despesa marcada como paga!"
+
+        if acao == "pagar_provisao_dembox":
+            lanc_id = str(payload.get("lancamento_id") or alerta.entidade_id or "").strip()
+            cx_id = str(payload.get("caixinha_id") or "").strip() or None
+            if not lanc_id and not cx_id:
+                return False, "Provisão de DemBox não identificada."
+            db.pagar_provisao_caixinha(
+                caixinha_id=cx_id,
+                conta_id=payload.get("conta_id"),
+                pote_id=payload.get("pote_id"),
+                valor=payload.get("valor"),
+                data_pagamento=hoje_iso,
+                lancamento_id=lanc_id or None,
+            )
+            invalidar_cache_alertas()
+            return True, "Provisão do DemBox efetivada!"
+
+        if acao == "confirmar_repasse":
+            lanc_id = str(payload.get("lancamento_id") or alerta.entidade_id or "").strip()
+            if not lanc_id:
+                return False, "Repasse não identificado."
+            trabalho_service.confirmar_repasse_trabalho(
+                lancamento_id=lanc_id,
+                data_recebimento=hoje_iso,
+                conta_id=payload.get("conta_id"),
+            )
+            invalidar_cache_alertas()
+            return True, "Repasse confirmado na conta!"
+
+        if acao == "registrar_manutencao_km":
+            pt_id = str(payload.get("perfil_trabalho_id") or alerta.entidade_id or "").strip()
+            if not pt_id:
+                return False, "Perfil de trabalho não identificado."
+            km_atual = round(float(payload.get("km_atual") or 0.0), 2)
+            trabalho_service.salvar_campos_extras_perfil(
+                pt_id,
+                {"manutencao_ultimo_km": km_atual},
+            )
+            invalidar_cache_alertas()
+            return True, f"Manutenção registrada em {km_atual:.0f} km!"
+
+        if acao == "cobrir_dembox":
+            cx_id = str(payload.get("caixinha_id") or alerta.entidade_id or "").strip()
+            origem_tipo = str(payload.get("origem_tipo") or "").strip().lower()
+            if cx_id and origem_tipo in ("conta", "dembox", "mes"):
+                db.cobrir_saldo_dembox(
+                    caixinha_id=cx_id,
+                    valor=float(payload.get("valor_deficit") or alerta.valor or 0.0),
+                    origem_tipo=origem_tipo,
+                    conta_id=payload.get("conta_id"),
+                    caixinha_origem_id=payload.get("caixinha_origem_id"),
+                    mes_origem=payload.get("mes_origem"),
+                    data=hoje_iso,
+                )
+                invalidar_cache_alertas()
+                return True, "Saldo negativo do DemBox coberto!"
+            return True, "Abra o modal de cobertura/abastecimento do DemBox."
+
+        if acao == "abrir_fatura":
+            return True, "Abrindo fatura do cartão."
+
+        return False, f"Ação rápida não suportada: {acao}"
+    except Exception as ex:
+        return False, f"Não foi possível executar a ação: {ex}"

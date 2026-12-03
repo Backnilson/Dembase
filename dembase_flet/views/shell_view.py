@@ -531,6 +531,12 @@ def criar_shell(
 
     
     def _ao_mudar_perfil(novo_membro_id: str | None):
+        if str(rota_efetiva or "").startswith("/trabalho"):
+            try:
+                navegar(page, ROTA_DASHBOARD)
+            except Exception as ex:
+                print(f"[ShellView] Erro ao sair de /trabalho para dashboard: {ex}")
+            return
         if callable(on_perfil_change):
             try:
                 on_perfil_change(novo_membro_id)
@@ -552,8 +558,24 @@ def criar_shell(
             except Exception as ex:
                 print(f"[ShellView] Erro ao navegar apos troca de perfil: {ex}")
 
-    seletor_perfil = criar_seletor_perfil(page, on_change=_ao_mudar_perfil, is_mobile=False)
-    seletor_perfil_mobile = criar_seletor_perfil(page, on_change=_ao_mudar_perfil, is_mobile=True)
+    def _ao_selecionar_trabalho(perfil_trabalho: dict):
+        from core.nav import ir_trabalho
+        pt_id = str((perfil_trabalho or {}).get("id") or "")
+        if pt_id:
+            ir_trabalho(page, pt_id)
+
+    seletor_perfil = criar_seletor_perfil(
+        page,
+        on_change=_ao_mudar_perfil,
+        is_mobile=False,
+        on_trabalho_select=_ao_selecionar_trabalho,
+    )
+    seletor_perfil_mobile = criar_seletor_perfil(
+        page,
+        on_change=_ao_mudar_perfil,
+        is_mobile=True,
+        on_trabalho_select=_ao_selecionar_trabalho,
+    )
 
 
     # AREA DE CONTEUDO
@@ -644,8 +666,8 @@ def criar_shell(
 
     async def _carregar_badge_inbox_async():
         try:
-            from services.inbox_service import contar_inbox_pendentes
-            qtd = await asyncio.to_thread(contar_inbox_pendentes)
+            from services.alertas_service import contar_central_notificacoes
+            qtd = await asyncio.to_thread(contar_central_notificacoes, page)
             _aplicar_contagem_inbox(qtd)
         except Exception:
             pass
@@ -670,6 +692,10 @@ def criar_shell(
                 pass
 
     async def _abrir_inbox(_=None):
+        if is_mobile(page):
+            from core.nav import ir_notificacoes
+            ir_notificacoes(page)
+            return
         from views.widgets.inbox_sheet import abrir_inbox_sheet_async
         await abrir_inbox_sheet_async(page, on_changed=_ao_mudar_inbox)
 
@@ -679,7 +705,7 @@ def criar_shell(
         icon_size=20 if mobile else 21,
         width=34 if mobile else 38,
         height=34 if mobile else 38,
-        tooltip="Caixa de Entrada (Lançamentos por Voz)",
+        tooltip="Central de Notificações (Para Aprovar e Avisos)",
         on_click=_abrir_inbox,
         style=ft.ButtonStyle(
             padding=pad(all_=0) if mobile else pad(all_=6),

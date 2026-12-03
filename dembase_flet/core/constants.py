@@ -11,6 +11,7 @@ from datetime import datetime, date
 # ROTAS ESPECIAIS COMPARTILHADAS
 # =============================================================================
 ROTA_VOZ = "/voz"
+ROTA_NOTIFICACOES = "/notificacoes"
 
 # =============================================================================
 # DROPDOWNS E OPÇÕES DE NEGÓCIO

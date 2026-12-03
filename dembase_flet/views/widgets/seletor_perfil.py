@@ -14,11 +14,14 @@ from typing import Callable, Optional
 import flet as ft
 
 from core import theme as T
+from core import theme_tokens as TT
 from core.theme import pad, borda, abrir_dialogo, fechar_dialogo, mostrar_feedback
 from core.membro_state import (
     obter_visao_membro_atual,
     definir_visao_membro_atual,
+    definir_visao_trabalho_atual,
 )
+from core.nav import ir_trabalho
 import services.supabase_client as db
 
 CORES_MEMBROS = [
@@ -37,14 +40,31 @@ def criar_seletor_perfil(
     page: ft.Page,
     on_change: Optional[Callable[[str | None], None]] = None,
     is_mobile: bool = False,
+    on_trabalho_select: Optional[Callable[[dict], None]] = None,
 ) -> ft.Control:
     """
-    Cria a pílula interativa do seletor de perfil para o cabeçalho.
-    Desktop: [👤 Denilson ▾] ou [🏠 Casa (Todos) ▾]
-    Mobile: Botão compacto com avatar/ícone colorido.
+    Cria a pílula interativa do seletor unificado de perfis para o cabeçalho.
+    Suporta dois grupos claros no modal:
+      1. Perfis Pessoais (Casa/Todos + pessoas)
+      2. Perfis de Trabalho vinculados à pessoa (ex: Denilson · Motoboy)
     """
     estado_vis = obter_visao_membro_atual(page)
     _trocando = False
+
+    def _resolver_icone_e_cor(vis: dict) -> tuple:
+        if vis.get("eh_trabalho"):
+            cor_t = TT.cor_trabalho_adaptativa(vis.get("trabalho_tipo"), vis.get("cor"))
+            ic_t = (
+                ft.Icons.TWO_WHEELER_ROUNDED
+                if str(vis.get("trabalho_tipo") or "") == "veiculo_app"
+                else ft.Icons.WORK_ROUNDED
+            )
+            return ic_t, cor_t
+        if vis.get("eh_casa"):
+            return ft.Icons.HOME_ROUNDED, TT.adaptar_cor(vis.get("cor") or "#818CF8")
+        return ft.Icons.PERSON_ROUNDED, TT.adaptar_cor(vis.get("cor") or "#6366F1")
+
+    ic_init, cor_init = _resolver_icone_e_cor(estado_vis)
 
     txt_nome = ft.Text(
         estado_vis["nome"],
@@ -56,16 +76,17 @@ def criar_seletor_perfil(
     )
 
     icone_vis = ft.Icon(
-        ft.Icons.HOME_ROUNDED if estado_vis["eh_casa"] else ft.Icons.PERSON_ROUNDED,
-        color=estado_vis["cor"],
+        ic_init,
+        color=cor_init,
         size=14 if is_mobile else 16,
     )
 
     def _atualizar_rotulo():
         vis = obter_visao_membro_atual(page)
+        ic_v, cor_v = _resolver_icone_e_cor(vis)
         txt_nome.value = vis["nome"]
-        icone_vis.icon = ft.Icons.HOME_ROUNDED if vis["eh_casa"] else ft.Icons.PERSON_ROUNDED
-        icone_vis.color = vis["cor"]
+        icone_vis.icon = ic_v
+        icone_vis.color = cor_v
         try:
             txt_nome.update()
             icone_vis.update()
@@ -219,24 +240,103 @@ def criar_seletor_perfil(
             )
             abrir_dialogo(page, dialog_novo)
 
-        # Monta a lista de opções de perfis
+        # Monta a lista de opções de perfis (Pessoais + Trabalho)
         membros = db.listar_membros()
+        mapa_membros_nome = {str(m["id"]): str(m.get("nome") or "Membro") for m in membros if m.get("id")}
         vis_atual = obter_visao_membro_atual(page)
+
+        perfis_trabalho: list[dict] = []
+        try:
+            from services.trabalho_service import listar_perfis_trabalho
+            perfis_trabalho = listar_perfis_trabalho(apenas_ativos=True) or []
+        except Exception:
+            perfis_trabalho = []
+
+        def _selecionar_trabalho(pt: dict, dono_nome: str):
+            nonlocal _trocando
+            if _trocando:
+                return
+            _trocando = True
+            try:
+                fechar_dialogo(page, dialog_perfis)
+            except Exception:
+                pass
+            try:
+                definir_visao_trabalho_atual(page, pt, membro_nome=dono_nome)
+                _atualizar_rotulo()
+                if callable(on_trabalho_select):
+                    on_trabalho_select(pt)
+                else:
+                    pt_id = str(pt.get("id") or "")
+                    if pt_id:
+                        ir_trabalho(page, pt_id)
+            except Exception as ex:
+                print(f"[SeletorPerfil] Erro ao selecionar perfil de trabalho: {ex}")
+            finally:
+                _trocando = False
+
+        def _abrir_modal_trabalho(perfil_existente: dict | None = None):
+            try:
+                fechar_dialogo(page, dialog_perfis)
+            except Exception:
+                pass
+            try:
+                from views.widgets.perfil_trabalho_modal import abrir_modal_perfil_trabalho
+
+                membro_padrao = vis_atual.get("membro_id")
+                if not membro_padrao and membros:
+                    prin = next((m for m in membros if m.get("principal")), membros[0])
+                    membro_padrao = str(prin["id"])
+
+                def _ao_salvar_pt(pt_salvo=None):
+                    if isinstance(pt_salvo, dict) and pt_salvo.get("id"):
+                        dono = mapa_membros_nome.get(str(pt_salvo.get("membro_id") or ""), "")
+                        _selecionar_trabalho(pt_salvo, dono)
+                    else:
+                        _atualizar_rotulo()
+
+                abrir_modal_perfil_trabalho(
+                    page,
+                    perfil_existente=perfil_existente,
+                    membro_padrao_id=membro_padrao,
+                    on_salvo=_ao_salvar_pt,
+                )
+            except Exception as ex:
+                mostrar_feedback(page, f"Não foi possível abrir o cadastro de trabalho: {ex}", "erro")
 
         def _item_opcao(
             titulo: str,
             subtitulo: str,
-            icone: str,
+            icone: str | None,
             cor: str,
             selecionado: bool,
             on_click_fn,
             badge_txt: Optional[str] = None,
+            emoji_txt: Optional[str] = None,
+            acao_extra: Optional[ft.Control] = None,
         ) -> ft.Container:
+            cor_ad = TT.adaptar_cor(cor)
+            bg_b, fg_b = TT.estilo_badge_adaptativo(cor_ad, solido=False)
+            avatar_ctrl = (
+                ft.Text(emoji_txt, size=17)
+                if emoji_txt
+                else ft.Icon(icone or ft.Icons.PERSON_ROUNDED, color=cor_ad, size=18)
+            )
+            controles_dir: list[ft.Control] = []
+            if acao_extra is not None:
+                controles_dir.append(acao_extra)
+            controles_dir.append(
+                ft.Icon(
+                    ft.Icons.CHECK_CIRCLE_ROUNDED if selecionado else ft.Icons.RADIO_BUTTON_UNCHECKED_ROUNDED,
+                    color=cor_ad if selecionado else T.TEXT_MUTED,
+                    size=18,
+                )
+            )
             return ft.Container(
                 padding=pad(h=14, v=10),
                 border_radius=10,
-                bgcolor=f"{cor}14" if selecionado else T.SURFACE_ALT,
-                border=borda(1.5 if selecionado else 1, cor if selecionado else T.BORDER),
+                bgcolor=f"{cor_ad}16" if selecionado else T.SURFACE_ALT,
+                border=borda(1.5 if selecionado else 1, cor_ad if selecionado else T.BORDER),
                 on_click=on_click_fn,
                 ink=True,
                 content=ft.Row(
@@ -245,33 +345,47 @@ def criar_seletor_perfil(
                     controls=[
                         ft.Row(
                             spacing=12,
-                            tight=True,
+                            expand=True,
                             vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             controls=[
                                 ft.Container(
                                     width=34,
                                     height=34,
                                     border_radius=17,
-                                    bgcolor=f"{cor}24",
+                                    bgcolor=f"{cor_ad}24",
                                     alignment=ft.Alignment(0, 0),
-                                    content=ft.Icon(icone, color=cor, size=18),
+                                    content=avatar_ctrl,
                                 ),
                                 ft.Column(
                                     spacing=2,
+                                    expand=True,
                                     tight=True,
                                     controls=[
                                         ft.Row(
                                             spacing=6,
                                             tight=True,
+                                            wrap=True,
                                             controls=[
-                                                ft.Text(titulo, size=13.5, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY),
+                                                ft.Text(
+                                                    titulo,
+                                                    size=13.5,
+                                                    weight=ft.FontWeight.BOLD,
+                                                    color=T.TEXT_PRIMARY,
+                                                    max_lines=1,
+                                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                                ),
                                                 *(
                                                     [
                                                         ft.Container(
                                                             padding=pad(h=6, v=1.5),
-                                                            bgcolor=f"{cor}20",
+                                                            bgcolor=bg_b,
                                                             border_radius=6,
-                                                            content=ft.Text(badge_txt, size=10, color=cor, weight=ft.FontWeight.BOLD),
+                                                            content=ft.Text(
+                                                                badge_txt,
+                                                                size=10,
+                                                                color=fg_b,
+                                                                weight=ft.FontWeight.BOLD,
+                                                            ),
                                                         )
                                                     ]
                                                     if badge_txt
@@ -279,40 +393,41 @@ def criar_seletor_perfil(
                                                 ),
                                             ],
                                         ),
-                                        ft.Text(subtitulo, size=11, color=T.TEXT_MUTED),
+                                        ft.Text(
+                                            subtitulo,
+                                            size=11,
+                                            color=T.TEXT_MUTED,
+                                            max_lines=1,
+                                            overflow=ft.TextOverflow.ELLIPSIS,
+                                        ),
                                     ],
                                 ),
                             ],
                         ),
-                        ft.Icon(
-                            ft.Icons.CHECK_CIRCLE_ROUNDED if selecionado else ft.Icons.RADIO_BUTTON_UNCHECKED_ROUNDED,
-                            color=cor if selecionado else T.TEXT_MUTED,
-                            size=18,
-                        ),
+                        ft.Row(spacing=2, tight=True, controls=controles_dir),
                     ],
                 ),
             )
 
-        controles_modal = [
-            ft.Text("Visão de Visualização", size=16, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY),
+        controles_modal: list[ft.Control] = [
+            ft.Text("Seletor de Perfis", size=16, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY),
             ft.Text(
-                "Alterne entre a visão consolidada da casa e perfis individuais.",
+                "Alterne entre Perfis Pessoais (Casa/Pessoas) e Perfis de Trabalho.",
                 size=12,
                 color=T.TEXT_MUTED,
             ),
             ft.Container(height=4),
+            ft.Text("1. PERFIS PESSOAIS", size=11, weight=ft.FontWeight.BOLD, color=T.TEXT_MUTED),
             # Opção 1: Casa / Todos
             _item_opcao(
                 titulo="Casa / Todos (Familiar)",
                 subtitulo="Soma consolidada de todos os membros",
                 icone=ft.Icons.HOME_ROUNDED,
                 cor="#818CF8",
-                selecionado=vis_atual["eh_casa"],
+                selecionado=(vis_atual["eh_casa"] and not vis_atual.get("eh_trabalho")),
                 on_click_fn=lambda _: _selecionar_perfil(None),
                 badge_txt="Consolidado",
             ),
-            ft.Divider(color=T.BORDER, height=14),
-            ft.Text("Perfis Familiares:", size=11.5, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
         ]
 
         # Membros cadastrados
@@ -321,7 +436,11 @@ def criar_seletor_perfil(
             m_nome = m.get("nome", "Membro")
             m_cor = m.get("cor") or "#6366F1"
             m_prin = bool(m.get("principal"))
-            sel = (not vis_atual["eh_casa"] and vis_atual["membro_id"] == m_id)
+            sel = (
+                not vis_atual["eh_casa"]
+                and not vis_atual.get("eh_trabalho")
+                and vis_atual["membro_id"] == m_id
+            )
 
             controles_modal.append(
                 _item_opcao(
@@ -335,20 +454,107 @@ def criar_seletor_perfil(
                 )
             )
 
-        # Botão para adicionar novo membro
+        # Grupo 2: Perfis de Trabalho vinculados à pessoa
+        controles_modal.append(ft.Divider(color=T.BORDER, height=16))
+        controles_modal.append(
+            ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Text("2. PERFIS DE TRABALHO", size=11, weight=ft.FontWeight.BOLD, color=T.TEXT_MUTED),
+                    ft.Text(
+                        f"{len(perfis_trabalho)} ativo(s)" if perfis_trabalho else "Opcional",
+                        size=10.5,
+                        color=T.TEXT_MUTED,
+                    ),
+                ],
+            )
+        )
+
+        if perfis_trabalho:
+            for pt in perfis_trabalho:
+                pt_id = str(pt.get("id") or "")
+                pt_nome = str(pt.get("nome") or "Trabalho")
+                pt_tipo = str(pt.get("tipo") or "veiculo_app")
+                pt_membro_id = str(pt.get("membro_id") or "")
+                dono_nome = mapa_membros_nome.get(pt_membro_id, str(pt.get("membro_nome") or "")).strip()
+                titulo_pt = f"{dono_nome} · {pt_nome}" if dono_nome else pt_nome
+                tipo_label = "Veículo / App" if pt_tipo == "veiculo_app" else "Renda Extra / Serviços"
+                cat_anc = str(pt.get("categoria_ancora_nome") or "").strip()
+                sub_pt = f"{tipo_label} · Âncora: {cat_anc}" if cat_anc else tipo_label
+                cor_pt = TT.cor_trabalho_adaptativa(pt_tipo, pt.get("cor"))
+                emoji_pt = TT.emoji_trabalho(pt_tipo, pt.get("icone"))
+                sel_pt = bool(vis_atual.get("eh_trabalho") and vis_atual.get("trabalho_id") == pt_id)
+
+                btn_editar_pt = ft.IconButton(
+                    icon=ft.Icons.SETTINGS_OUTLINED,
+                    icon_size=16,
+                    icon_color=T.TEXT_MUTED,
+                    tooltip="Editar perfil de trabalho",
+                    on_click=lambda _, p=pt: _abrir_modal_trabalho(perfil_existente=p),
+                )
+
+                controles_modal.append(
+                    _item_opcao(
+                        titulo=titulo_pt,
+                        subtitulo=sub_pt,
+                        icone=None,
+                        emoji_txt=emoji_pt,
+                        cor=cor_pt,
+                        selecionado=sel_pt,
+                        on_click_fn=lambda _, p=pt, dn=dono_nome: _selecionar_trabalho(p, dn),
+                        badge_txt="Trabalho",
+                        acao_extra=btn_editar_pt,
+                    )
+                )
+        else:
+            controles_modal.append(
+                ft.Container(
+                    padding=pad(h=12, v=10),
+                    border_radius=10,
+                    bgcolor=T.SURFACE_ALT,
+                    border=borda(1, T.BORDER),
+                    content=ft.Text(
+                        "Ative apenas se quiser separar ganhos e despesas operacionais (Motoboy, Uber, DJ, Freela...).",
+                        size=11.5,
+                        color=T.TEXT_MUTED,
+                    ),
+                )
+            )
+
+        # Botões de ação (Novo Perfil de Trabalho + Novo Membro Familiar)
         controles_modal.append(ft.Container(height=6))
+        controles_modal.append(
+            ft.FilledButton(
+                content=ft.Row(
+                    spacing=6,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    controls=[
+                        ft.Icon(ft.Icons.WORK_OUTLINE_ROUNDED, size=15, color=T.ON_PRIMARY),
+                        ft.Text("+ Novo Perfil de Trabalho", size=12.5, color=T.ON_PRIMARY, weight=ft.FontWeight.W_700),
+                    ],
+                ),
+                style=ft.ButtonStyle(
+                    bgcolor=T.PRIMARY,
+                    overlay_color=T.PRIMARY_DARK,
+                    shape=ft.RoundedRectangleBorder(radius=8),
+                    padding=pad(h=12, v=10),
+                ),
+                on_click=lambda _: _abrir_modal_trabalho(perfil_existente=None),
+            )
+        )
         controles_modal.append(
             ft.OutlinedButton(
                 content=ft.Row(
                     spacing=6,
                     alignment=ft.MainAxisAlignment.CENTER,
                     controls=[
-                        ft.Icon(ft.Icons.PERSON_ADD_ROUNDED, size=15, color=T.PRIMARY),
-                        ft.Text("Adicionar Membro Familiar", size=12.5, color=T.PRIMARY, weight=ft.FontWeight.W_600),
+                        ft.Icon(ft.Icons.PERSON_ADD_ROUNDED, size=15, color=T.TEXT_PRIMARY),
+                        ft.Text("Adicionar Membro Familiar", size=12.5, color=T.TEXT_PRIMARY, weight=ft.FontWeight.W_600),
                     ],
                 ),
                 style=ft.ButtonStyle(
-                    side=ft.BorderSide(1, T.PRIMARY),
+                    side=ft.BorderSide(1, T.BORDER),
                     shape=ft.RoundedRectangleBorder(radius=8),
                     padding=pad(h=12, v=10),
                 ),
@@ -358,7 +564,7 @@ def criar_seletor_perfil(
 
         dialog_perfis = ft.AlertDialog(
             content=ft.Container(
-                width=380,
+                width=400,
                 content=ft.Column(
                     tight=True,
                     spacing=8,

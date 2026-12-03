@@ -1,11 +1,20 @@
 """
 =============================================================================
 DemBase v3 — views/widgets/inbox_sheet.py  (Flet 1.0.1)
-Caixa de Entrada (Sininho / Inbox) para revisão, aprovação em 1 clique,
-complementação via formulário pré-preenchido ou descarte de rascunhos
-capturados por Voz (/voz).
-- Mobile (<768px): BottomSheet rolável com drag handle.
-- Desktop (>=768px): AlertDialog responsivo com Dark & Light Mode (T.*).
+Central de Notificações (Sininho) com 2 Abas + Responsivo:
+  - Aba 1 "Para Aprovar": rascunhos capturados por Voz (/voz), aprovação
+    individual, aprovação em lote ("Aprovar todos prontos"), complementação
+    via formulário pré-preenchido, conversão para DemBox e descarte.
+  - Aba 2 "Avisos": alertas financeiros inteligentes ordenados por urgência
+    (Atrasado/Crítico -> Vence Hoje -> Próximos 3 dias), com ações rápidas
+    diretas e botão Dispensar (silencia naquele ciclo).
+
+Reutilização:
+  - `criar_conteudo_central_notificacoes(...)`: motor visual de 2 abas usado
+    tanto na tela dedicada Mobile (`/notificacoes`) quanto no modal compacto
+    Desktop (`abrir_inbox_sheet_async`).
+  - Mantém Dark & Light Mode 100% adaptativo via `core.theme` (`T.*`) e
+    `core.theme_tokens`.
 =============================================================================
 """
 from __future__ import annotations
@@ -17,8 +26,9 @@ from typing import Any, Callable, Optional
 
 import flet as ft
 
+from core.alertas import AlertaFinanceiro, ROTULO_URGENCIA
 from core.constants import MESES_NOMES, formatar_data_br, formatar_moeda_input
-from core.nav import navegar
+from core.nav import ir_caixinhas, ir_cartao, ir_cartoes, navegar
 from core.responsive import is_mobile
 import core.theme as T
 from core.theme import (
@@ -32,10 +42,17 @@ from core.theme import (
 from core.theme_tokens import (
     cor_categoria_adaptativa,
     cor_pote_adaptativa,
+    cor_trabalho_adaptativa,
     emoji_categoria,
     emoji_pote,
     estilo_badge_adaptativo,
     nome_pote_padrao,
+)
+from services.alertas_service import (
+    dispensar_aviso,
+    executar_acao_rapida_alerta,
+    invalidar_cache_alertas,
+    listar_avisos_ativos,
 )
 from services.inbox_service import (
     descartar_inbox,
@@ -47,8 +64,28 @@ from services.voice_ai import rascunho_para_prefill
 
 
 # =============================================================================
-# HELPERS DE FORMATAÇÃO VISUAL
+# HELPERS DE FORMATAÇÃO VISUAL E MAPEAMENTO DE ALERTAS
 # =============================================================================
+_MAPA_ICONES_ALERTA: dict[str, ft.IconData] = {
+    "receipt_long": ft.Icons.RECEIPT_LONG_ROUNDED,
+    "credit_card": ft.Icons.CREDIT_CARD_ROUNDED,
+    "inventory_2": ft.Icons.INVENTORY_2_ROUNDED,
+    "warning_amber": ft.Icons.WARNING_AMBER_ROUNDED,
+    "account_balance_wallet": ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED,
+    "build": ft.Icons.BUILD_ROUNDED,
+    "notifications_active": ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED,
+}
+
+_ROTULO_ACAO_RAPIDA: dict[str, str] = {
+    "dar_baixa_despesa": "✓ Marcar Pago",
+    "abrir_fatura": "💳 Abrir Fatura",
+    "pagar_provisao_dembox": "✓ Abastecer",
+    "cobrir_dembox": "🛡️ Cobrir Saldo",
+    "confirmar_repasse": "✓ Confirmar Repasse",
+    "registrar_manutencao_km": "🔧 Manutenção Feita",
+}
+
+
 def _fmt_brl(valor: Any) -> str:
     try:
         v = float(valor)
@@ -77,6 +114,15 @@ def _fmt_data_segura(data_iso: Optional[str]) -> str:
         return formatar_data_br(str(data_iso)[:10])
     except Exception:
         return str(data_iso)[:10]
+
+
+def _cor_urgencia(urgencia: str) -> str:
+    u = str(urgencia or "").strip().lower()
+    if u == "critico":
+        return T.ERROR
+    if u == "hoje":
+        return T.WARNING
+    return T.INFO
 
 
 def _pill(texto: str, cor_hex: str, solido: bool = False) -> ft.Container:
@@ -125,14 +171,59 @@ def _disparar_callback(page: ft.Page, cb: Optional[Callable]) -> None:
         pass
 
 
-def _notificar_badge_shell(page: ft.Page, on_changed: Optional[Callable] = None) -> None:
+def _notificar_badge_shell(
+    page: ft.Page,
+    on_changed: Optional[Callable] = None,
+    qtd_total: Optional[int] = None,
+) -> None:
     _disparar_callback(page, on_changed)
     shell_cb = getattr(page, "_shell_atualizar_inbox_badge", None)
-    _disparar_callback(page, shell_cb)
+    if callable(shell_cb):
+        try:
+            if qtd_total is not None:
+                res = shell_cb(qtd_total)
+            else:
+                res = shell_cb()
+            if inspect.isawaitable(res):
+                page.run_task(lambda: res)
+        except TypeError:
+            _disparar_callback(page, shell_cb)
+        except Exception:
+            pass
+
+
+def _executar_aprovacao_em_lote(itens: list[dict]) -> dict[str, Any]:
+    """
+    Chama `aprovar_rascunhos_em_lote` de `services.lancamento_approval_service`
+    (Card #4) com fallback seguro caso ainda não esteja exportado.
+    """
+    from services import lancamento_approval_service as approval_svc
+
+    fn_lote = getattr(approval_svc, "aprovar_rascunhos_em_lote", None)
+    if callable(fn_lote):
+        return dict(fn_lote(itens) or {})
+
+    aprovados = 0
+    ignorados_incompletos = 0
+    falhas: list[dict[str, Any]] = []
+    for item in itens or []:
+        if not bool(item.get("completo")) or list(item.get("campos_faltantes") or []):
+            ignorados_incompletos += 1
+            continue
+        try:
+            aprovar_rascunho_inbox(item)
+            aprovados += 1
+        except Exception as ex:
+            falhas.append({"id": item.get("id"), "erro": str(ex)})
+    return {
+        "aprovados": aprovados,
+        "falhas": falhas,
+        "ignorados_incompletos": ignorados_incompletos,
+    }
 
 
 # =============================================================================
-# CONSTRUÇÃO DO CARD DE CADA RASCUNHO PENDENTE
+# CONSTRUÇÃO DO CARD DE CADA RASCUNHO PENDENTE (ABA "PARA APROVAR")
 # =============================================================================
 def _montar_card_rascunho(
     item: dict,
@@ -171,7 +262,6 @@ def _montar_card_rascunho(
     except (TypeError, ValueError):
         pote_pos = None
 
-    # Status pill
     if completo:
         status_pill = _pill("✓ Pronto para aprovar", T.PRIMARY)
     else:
@@ -180,7 +270,6 @@ def _montar_card_rascunho(
     tipo_cor = T.RECEITA if eh_receita else T.DESPESA
     tipo_pill = _pill(tipo, tipo_cor)
 
-    # Linha topo: Tipo + Status + Valor
     valor_ctrl = ft.Text(
         valor_fmt if valor_fmt else "Valor não definido",
         size=16,
@@ -198,7 +287,6 @@ def _montar_card_rascunho(
         spacing=8,
     )
 
-    # Descrição
     desc_ctrl = ft.Text(
         descricao if descricao else "Descrição não identificada",
         size=14.5,
@@ -206,7 +294,6 @@ def _montar_card_rascunho(
         color=T.TEXT_PRIMARY if descricao else T.WARNING,
     )
 
-    # Transcrição literal ("Você disse: ...")
     bloco_transcricao = ft.Container(
         content=ft.Row(
             controls=[
@@ -228,13 +315,11 @@ def _montar_card_rascunho(
         padding=pad(h=10, v=8),
     )
 
-    # Chips estruturados
     chips: list[ft.Control] = []
 
     if data_fmt:
         chips.append(_chip_meta(ft.Icons.CALENDAR_TODAY_ROUNDED, data_fmt))
 
-    # Forma + Conta / Cartão / DemBox
     meio_partes: list[str] = []
     if forma:
         meio_partes.append("DemBox" if forma == "Caixinha" else forma)
@@ -253,7 +338,6 @@ def _montar_card_rascunho(
     if meio_partes:
         chips.append(_chip_meta(ft.Icons.ACCOUNT_BALANCE_WALLET_OUTLINED, " · ".join(meio_partes)))
 
-    # Parcelas
     if total_parcelas > 1:
         parc_txt = f"{total_parcelas}x"
         try:
@@ -264,7 +348,6 @@ def _montar_card_rascunho(
             pass
         chips.append(_chip_meta(ft.Icons.CREDIT_CARD_ROUNDED, parc_txt, cor_texto=T.INFO))
 
-    # Categoria / Subcategoria
     if categoria_nome:
         cat_txt = f"{emoji_categoria(categoria_nome)} {categoria_nome}"
         if subcategoria_nome:
@@ -272,7 +355,27 @@ def _montar_card_rascunho(
         cat_cor = cor_categoria_adaptativa(categoria_nome)
         chips.append(_pill(cat_txt, cat_cor))
 
-    # Pote canônico (apenas Despesa, nunca "6 Potes" genérico)
+    pt_nome_i = str(labels.get("perfil_trabalho_nome") or dados.get("perfil_trabalho_nome") or "").strip()
+    pt_tipo_i = str(labels.get("perfil_trabalho_tipo") or dados.get("perfil_trabalho_tipo") or "veiculo_app")
+    pt_cor_i = labels.get("perfil_trabalho_cor") or dados.get("perfil_trabalho_cor")
+    if not pt_nome_i and (dados.get("categoria_id") or dados.get("subcategoria_id")):
+        try:
+            from services.trabalho_service import listar_perfis_trabalho
+            cid_i = str(dados.get("categoria_id") or "")
+            sid_i = str(dados.get("subcategoria_id") or "")
+            for pt_item in (listar_perfis_trabalho(apenas_ativos=True) or []):
+                c_a = str(pt_item.get("categoria_ancora_id") or "")
+                s_a = str(pt_item.get("subcategoria_ancora_id") or "")
+                if (s_a and sid_i and s_a == sid_i) or (not s_a and c_a and cid_i and c_a == cid_i):
+                    pt_nome_i = str(pt_item.get("nome") or "").strip()
+                    pt_tipo_i = str(pt_item.get("tipo") or pt_tipo_i)
+                    pt_cor_i = pt_item.get("cor") or pt_cor_i
+                    break
+        except Exception:
+            pass
+    if pt_nome_i:
+        chips.append(_pill(f"💼 {pt_nome_i}", cor_trabalho_adaptativa(pt_tipo_i, pt_cor_i)))
+
     if not eh_receita and (pote_pos is not None or pote_nome):
         p_nome_exib = pote_nome or (nome_pote_padrao(pote_pos) if pote_pos else "")
         if p_nome_exib:
@@ -280,13 +383,11 @@ def _montar_card_rascunho(
             p_cor = cor_pote_adaptativa(pote_pos, p_nome_exib)
             chips.append(_pill(f"{p_emoji} {p_nome_exib}", p_cor))
 
-    # Competência Pote 6
     if competencia_fmt:
         chips.append(_pill(f"📅 Comp. {competencia_fmt}", cor_pote_adaptativa(6)))
 
     chips_wrap = ft.Row(controls=chips, spacing=6, run_spacing=6, wrap=True)
 
-    # Avisos amigáveis (ex: múltiplos lançamentos falados)
     controles_card: list[ft.Control] = [
         topo_row,
         desc_ctrl,
@@ -313,7 +414,6 @@ def _montar_card_rascunho(
             )
         )
 
-    # Caixa de aviso para campos faltantes
     if not completo and campos_faltantes:
         bg_warn, fg_warn = estilo_badge_adaptativo(T.WARNING)
         linhas_faltantes = "\n".join(f"• {c}" for c in campos_faltantes)
@@ -346,7 +446,6 @@ def _montar_card_rascunho(
             )
         )
 
-    # Botões de ação
     if completo:
         btn_aprovar = ft.FilledButton(
             content="✓ Aprovar",
@@ -374,7 +473,6 @@ def _montar_card_rascunho(
             ),
         )
     else:
-        # Incompleto: botão Aprovar SEMPRE desabilitado (disabled=True)!
         btn_aprovar = ft.OutlinedButton(
             content="✓ Aprovar",
             disabled=True,
@@ -451,28 +549,174 @@ def _montar_card_rascunho(
 
 
 # =============================================================================
-# ABERTURA DO MODAL / BOTTOMSHEET (API PÚBLICA)
+# CONSTRUÇÃO DO CARD DE CADA AVISO FINANCEIRO (ABA "AVISOS")
 # =============================================================================
-async def abrir_inbox_sheet_async(
-    page: ft.Page,
-    on_changed: Optional[Callable[[], None]] = None,
-) -> None:
-    """
-    Abre a Caixa de Entrada (Sininho) em diálogo responsivo (Flet 1.0.1).
-    Carrega os rascunhos pendentes em background thread sem travar a UI.
-    """
-    mobile = is_mobile(page)
-    estado = {"itens": [], "carregando": True, "ocupado_id": None, "fechado": False}
-    dlg_ref: dict[str, Optional[ft.Control]] = {"dlg": None}
+def _montar_card_aviso(
+    alerta: AlertaFinanceiro,
+    on_acao_rapida: Callable[[AlertaFinanceiro], Any],
+    on_dispensar: Callable[[AlertaFinanceiro], Any],
+    ocupado: bool = False,
+) -> ft.Container:
+    cor_urg = _cor_urgencia(alerta.urgencia)
+    bg_ic, fg_ic = estilo_badge_adaptativo(cor_urg)
+    icone_data = _MAPA_ICONES_ALERTA.get(alerta.icone, ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED)
+    rotulo_urg = ROTULO_URGENCIA.get(alerta.urgencia, "Aviso")
+    rotulo_acao = _ROTULO_ACAO_RAPIDA.get(alerta.acao_tipo, "Resolver")
+    valor_fmt = _fmt_brl(alerta.valor) if alerta.valor is not None else ""
 
-    badge_texto = ft.Text("0", size=11.5, weight=ft.FontWeight.W_700, color=T.ON_NEON)
-    badge_pill = ft.Container(
-        content=badge_texto,
+    icone_box = ft.Container(
+        content=ft.Icon(icone_data, size=18, color=fg_ic),
+        bgcolor=bg_ic,
+        width=36,
+        height=36,
+        border_radius=10,
+        alignment=T.centro(),
+    )
+
+    topo_row = ft.Row(
+        controls=[
+            icone_box,
+            ft.Column(
+                controls=[
+                    ft.Row(
+                        controls=[
+                            _pill(rotulo_urg, cor_urg),
+                            ft.Text(
+                                valor_fmt,
+                                size=13.5,
+                                weight=ft.FontWeight.W_700,
+                                color=cor_urg if alerta.urgencia == "critico" else T.TEXT_PRIMARY,
+                                visible=bool(valor_fmt),
+                            ),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    ft.Text(
+                        alerta.titulo,
+                        size=14,
+                        weight=ft.FontWeight.W_600,
+                        color=T.TEXT_PRIMARY,
+                    ),
+                    ft.Text(
+                        alerta.subtitulo,
+                        size=12,
+                        color=T.TEXT_MUTED,
+                    ),
+                ],
+                spacing=3,
+                expand=True,
+            ),
+        ],
+        spacing=10,
+        vertical_alignment=ft.CrossAxisAlignment.START,
+    )
+
+    btn_acao = ft.FilledButton(
+        content=rotulo_acao,
+        disabled=ocupado,
+        on_click=lambda _: on_acao_rapida(alerta),
+        style=ft.ButtonStyle(
+            bgcolor=T.NEON if alerta.urgencia != "critico" else T.ERROR,
+            color=T.ON_NEON if alerta.urgencia != "critico" else "#FFFFFF",
+            shape=ft.RoundedRectangleBorder(radius=10),
+            padding=pad(h=13, v=9),
+            text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_700),
+        ),
+    )
+
+    btn_dispensar = ft.TextButton(
+        content="Dispensar",
+        disabled=ocupado,
+        on_click=lambda _: on_dispensar(alerta),
+        style=ft.ButtonStyle(
+            color=T.TEXT_MUTED,
+            shape=ft.RoundedRectangleBorder(radius=10),
+            padding=pad(h=10, v=9),
+            text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_600),
+        ),
+    )
+
+    acoes_row = ft.Row(
+        controls=[btn_acao, btn_dispensar],
+        spacing=8,
+        run_spacing=6,
+        wrap=True,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+
+    return ft.Container(
+        content=ft.Column(controls=[topo_row, acoes_row], spacing=10, tight=True),
+        bgcolor=T.SURFACE,
+        border=ft.Border(
+            left=ft.BorderSide(3.5, cor_urg),
+            top=ft.BorderSide(1, T.BORDER),
+            right=ft.BorderSide(1, T.BORDER),
+            bottom=ft.BorderSide(1, T.BORDER),
+        ),
+        border_radius=12,
+        padding=pad(all_=13),
+    )
+
+
+# =============================================================================
+# MOTOR REUTILIZÁVEL DE 2 ABAS ("PARA APROVAR" + "AVISOS")
+# =============================================================================
+def criar_conteudo_central_notificacoes(
+    page: ft.Page,
+    *,
+    on_changed: Optional[Callable[[], None]] = None,
+    on_fechar: Optional[Callable[[], None]] = None,
+    aba_inicial: str = "para_aprovar",
+    modo_tela_cheia: bool = False,
+    habilitar_swipe: bool = False,
+) -> dict[str, Any]:
+    """
+    Constrói o conteúdo completo de 2 abas da Central de Notificações:
+      - Aba "Para Aprovar" (rascunhos `/voz`, aprovação individual e em lote)
+      - Aba "Avisos" (5 gatilhos ordenados por urgência, ações rápidas e Dispensar)
+
+    Retorna um dicionário com `conteudo`, `recarregar`, `selecionar_aba`, `estado`,
+    `badge_total_pill` e `badge_total_texto`.
+    """
+    aba_init = "avisos" if str(aba_inicial or "").strip().lower() == "avisos" else "para_aprovar"
+    estado: dict[str, Any] = {
+        "aba": aba_init,
+        "itens": [],
+        "avisos": [],
+        "carregando": True,
+        "ocupado_id": None,
+        "ocupado_lote": False,
+        "fechado": False,
+    }
+
+    badge_total_texto = ft.Text("0", size=11.5, weight=ft.FontWeight.W_700, color=T.ON_NEON)
+    badge_total_pill = ft.Container(
+        content=badge_total_texto,
         bgcolor=T.NEON,
         border_radius=999,
         padding=pad(h=8, v=2),
         visible=False,
     )
+
+    txt_cnt_aprovar = ft.Text("0", size=11, weight=ft.FontWeight.W_700, color=T.TEXT_MUTED)
+    pill_cnt_aprovar = ft.Container(
+        content=txt_cnt_aprovar,
+        bgcolor=T.SURFACE_ALT,
+        border_radius=999,
+        padding=pad(h=7, v=2),
+    )
+
+    txt_cnt_avisos = ft.Text("0", size=11, weight=ft.FontWeight.W_700, color=T.TEXT_MUTED)
+    pill_cnt_avisos = ft.Container(
+        content=txt_cnt_avisos,
+        bgcolor=T.SURFACE_ALT,
+        border_radius=999,
+        padding=pad(h=7, v=2),
+    )
+
+    txt_lbl_aprovar = ft.Text("Para Aprovar", size=13, weight=ft.FontWeight.W_600, color=T.TEXT_PRIMARY)
+    txt_lbl_avisos = ft.Text("Avisos", size=13, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED)
 
     lista_container = ft.Column(
         controls=[],
@@ -481,22 +725,42 @@ async def abrir_inbox_sheet_async(
         expand=True,
     )
 
-    def _fechar(_=None):
-        if estado["fechado"]:
-            return
-        estado["fechado"] = True
-        fechar_dialogo(page, dlg_ref["dlg"])
-
     def _ir_gravar_voz(_=None):
-        _fechar()
+        if callable(on_fechar):
+            on_fechar()
         navegar(page, "/voz")
 
-    def _renderizar_lista():
-        itens = estado["itens"]
-        qtd = len(itens)
-        badge_texto.value = str(qtd)
-        badge_pill.visible = qtd > 0
+    def _atualizar_visual_abas():
+        em_aprovar = estado["aba"] == "para_aprovar"
+        qtd_apr = len(estado["itens"])
+        qtd_avs = len(estado["avisos"])
+        qtd_total = qtd_apr + qtd_avs
 
+        badge_total_texto.value = str(qtd_total)
+        badge_total_pill.visible = qtd_total > 0
+
+        txt_cnt_aprovar.value = str(qtd_apr)
+        txt_cnt_avisos.value = str(qtd_avs)
+
+        bg_apr_ativo, fg_apr_ativo = estilo_badge_adaptativo(T.PRIMARY)
+        bg_avs_ativo, fg_avs_ativo = estilo_badge_adaptativo(T.ERROR if qtd_avs > 0 else T.PRIMARY)
+
+        tab_aprovar_btn.bgcolor = T.SURFACE if em_aprovar else ft.Colors.TRANSPARENT
+        tab_aprovar_btn.border = borda(1, T.BORDER) if em_aprovar else None
+        txt_lbl_aprovar.color = T.TEXT_PRIMARY if em_aprovar else T.TEXT_MUTED
+        txt_lbl_aprovar.weight = ft.FontWeight.W_700 if em_aprovar else ft.FontWeight.W_500
+        pill_cnt_aprovar.bgcolor = bg_apr_ativo if qtd_apr > 0 else T.SURFACE_ALT
+        txt_cnt_aprovar.color = fg_apr_ativo if qtd_apr > 0 else T.TEXT_MUTED
+
+        tab_avisos_btn.bgcolor = T.SURFACE if not em_aprovar else ft.Colors.TRANSPARENT
+        tab_avisos_btn.border = borda(1, T.BORDER) if not em_aprovar else None
+        txt_lbl_avisos.color = T.TEXT_PRIMARY if not em_aprovar else T.TEXT_MUTED
+        txt_lbl_avisos.weight = ft.FontWeight.W_700 if not em_aprovar else ft.FontWeight.W_500
+        pill_cnt_avisos.bgcolor = bg_avs_ativo if qtd_avs > 0 else T.SURFACE_ALT
+        txt_cnt_avisos.color = fg_avs_ativo if qtd_avs > 0 else T.TEXT_MUTED
+
+    def _renderizar_lista():
+        _atualizar_visual_abas()
         lista_container.controls.clear()
 
         if estado["carregando"]:
@@ -505,7 +769,7 @@ async def abrir_inbox_sheet_async(
                     content=ft.Column(
                         controls=[
                             ft.ProgressRing(width=28, height=28, stroke_width=3, color=T.PRIMARY),
-                            ft.Text("Carregando caixa de entrada...", size=13, color=T.TEXT_MUTED),
+                            ft.Text("Carregando central de notificações...", size=13, color=T.TEXT_MUTED),
                         ],
                         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                         spacing=12,
@@ -514,64 +778,182 @@ async def abrir_inbox_sheet_async(
                     padding=pad(v=40),
                 )
             )
-        elif not itens:
-            bg_soft, fg_soft = estilo_badge_adaptativo(T.PRIMARY)
-            lista_container.controls.append(
-                ft.Container(
-                    content=ft.Column(
-                        controls=[
-                            ft.Container(
-                                content=ft.Icon(
-                                    ft.Icons.NOTIFICATIONS_NONE_ROUNDED,
-                                    size=36,
-                                    color=fg_soft,
-                                ),
-                                bgcolor=bg_soft,
-                                width=68,
-                                height=68,
-                                border_radius=999,
-                                alignment=T.centro(),
-                            ),
-                            ft.Text(
-                                "Nenhum lançamento aguardando revisão",
-                                size=15,
-                                weight=ft.FontWeight.W_600,
-                                color=T.TEXT_PRIMARY,
-                                text_align=ft.TextAlign.CENTER,
-                            ),
-                            ft.Text(
-                                "Grave um lançamento por voz para revisar e aprovar com 1 clique aqui.",
-                                size=12.5,
-                                color=T.TEXT_MUTED,
-                                text_align=ft.TextAlign.CENTER,
-                            ),
-                            ft.Container(height=4),
-                            T.botao_primario(
-                                "Gravar por Voz",
-                                icone=ft.Icons.MIC_ROUNDED,
-                                on_click=_ir_gravar_voz,
-                            ),
-                        ],
-                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                        spacing=10,
-                    ),
-                    alignment=T.centro(),
-                    padding=pad(h=16, v=32),
-                )
-            )
-        else:
-            for item in itens:
-                item_id = str(item.get("id") or "")
+        elif estado["aba"] == "para_aprovar":
+            itens = estado["itens"]
+            if not itens:
+                bg_soft, fg_soft = estilo_badge_adaptativo(T.PRIMARY)
                 lista_container.controls.append(
-                    _montar_card_rascunho(
-                        item=item,
-                        on_aprovar=lambda it: page.run_task(_acao_aprovar, it),
-                        on_editar=lambda it: page.run_task(_acao_editar, it),
-                        on_descartar=lambda it: page.run_task(_acao_descartar, it),
-                        on_dembox=lambda it: page.run_task(_acao_editar, it, True),
-                        ocupado=(estado["ocupado_id"] == item_id),
+                    ft.Container(
+                        content=ft.Column(
+                            controls=[
+                                ft.Container(
+                                    content=ft.Icon(
+                                        ft.Icons.NOTIFICATIONS_NONE_ROUNDED,
+                                        size=36,
+                                        color=fg_soft,
+                                    ),
+                                    bgcolor=bg_soft,
+                                    width=68,
+                                    height=68,
+                                    border_radius=999,
+                                    alignment=T.centro(),
+                                ),
+                                ft.Text(
+                                    "Nenhum lançamento aguardando revisão",
+                                    size=15,
+                                    weight=ft.FontWeight.W_600,
+                                    color=T.TEXT_PRIMARY,
+                                    text_align=ft.TextAlign.CENTER,
+                                ),
+                                ft.Text(
+                                    "Grave um lançamento por voz para revisar e aprovar com 1 clique aqui.",
+                                    size=12.5,
+                                    color=T.TEXT_MUTED,
+                                    text_align=ft.TextAlign.CENTER,
+                                ),
+                                ft.Container(height=4),
+                                T.botao_primario(
+                                    "Gravar por Voz",
+                                    icone=ft.Icons.MIC_ROUNDED,
+                                    on_click=_ir_gravar_voz,
+                                ),
+                            ],
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                            spacing=10,
+                        ),
+                        alignment=T.centro(),
+                        padding=pad(h=16, v=32),
                     )
                 )
+            else:
+                prontos = [
+                    it for it in itens
+                    if bool(it.get("completo")) and len(list(it.get("campos_faltantes") or [])) == 0
+                ]
+                if len(prontos) >= 1:
+                    lista_container.controls.append(
+                        ft.Container(
+                            content=ft.Row(
+                                controls=[
+                                    ft.Text(
+                                        f"{len(prontos)} pronto(s) para aprovação rápida",
+                                        size=12,
+                                        color=T.TEXT_MUTED,
+                                        weight=ft.FontWeight.W_500,
+                                        expand=True,
+                                    ),
+                                    ft.FilledButton(
+                                        content=f"✓ Aprovar todos prontos ({len(prontos)})",
+                                        disabled=bool(estado["ocupado_lote"] or estado["ocupado_id"]),
+                                        on_click=lambda _: page.run_task(_acao_aprovar_lote),
+                                        style=ft.ButtonStyle(
+                                            bgcolor=T.NEON,
+                                            color=T.ON_NEON,
+                                            overlay_color=T.NEON_HOVER,
+                                            shape=ft.RoundedRectangleBorder(radius=10),
+                                            padding=pad(h=12, v=8),
+                                            text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_700),
+                                        ),
+                                    ),
+                                ],
+                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                spacing=8,
+                            ),
+                            bgcolor=T.SURFACE_ALT,
+                            border=borda(1, T.BORDER),
+                            border_radius=12,
+                            padding=pad(h=12, v=8),
+                        )
+                    )
+
+                for item in itens:
+                    item_id = str(item.get("id") or "")
+                    lista_container.controls.append(
+                        _montar_card_rascunho(
+                            item=item,
+                            on_aprovar=lambda it: page.run_task(_acao_aprovar, it),
+                            on_editar=lambda it: page.run_task(_acao_editar, it),
+                            on_descartar=lambda it: page.run_task(_acao_descartar, it),
+                            on_dembox=lambda it: page.run_task(_acao_editar, it, True),
+                            ocupado=(estado["ocupado_lote"] or estado["ocupado_id"] == item_id),
+                        )
+                    )
+        else:
+            avisos = estado["avisos"]
+            if not avisos:
+                bg_ok, fg_ok = estilo_badge_adaptativo(T.PRIMARY)
+                lista_container.controls.append(
+                    ft.Container(
+                        content=ft.Column(
+                            controls=[
+                                ft.Container(
+                                    content=ft.Icon(
+                                        ft.Icons.CHECK_CIRCLE_OUTLINE_ROUNDED,
+                                        size=36,
+                                        color=fg_ok,
+                                    ),
+                                    bgcolor=bg_ok,
+                                    width=68,
+                                    height=68,
+                                    border_radius=999,
+                                    alignment=T.centro(),
+                                ),
+                                ft.Text(
+                                    "Tudo em dia por aqui!",
+                                    size=15,
+                                    weight=ft.FontWeight.W_600,
+                                    color=T.TEXT_PRIMARY,
+                                    text_align=ft.TextAlign.CENTER,
+                                ),
+                                ft.Text(
+                                    "Nenhum vencimento crítico, fatura em aberto, DemBox negativo, repasse ou manutenção pendente.",
+                                    size=12.5,
+                                    color=T.TEXT_MUTED,
+                                    text_align=ft.TextAlign.CENTER,
+                                ),
+                            ],
+                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                            spacing=10,
+                        ),
+                        alignment=T.centro(),
+                        padding=pad(h=16, v=32),
+                    )
+                )
+            else:
+                ultima_urgencia: Optional[str] = None
+                for alerta in avisos:
+                    if alerta.urgencia != ultima_urgencia:
+                        ultima_urgencia = alerta.urgencia
+                        cor_secao = _cor_urgencia(alerta.urgencia)
+                        lista_container.controls.append(
+                            ft.Row(
+                                controls=[
+                                    ft.Container(
+                                        width=8,
+                                        height=8,
+                                        border_radius=999,
+                                        bgcolor=cor_secao,
+                                    ),
+                                    ft.Text(
+                                        ROTULO_URGENCIA.get(alerta.urgencia, "Avisos"),
+                                        size=12,
+                                        weight=ft.FontWeight.W_700,
+                                        color=T.TEXT_MUTED,
+                                    ),
+                                ],
+                                spacing=6,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            )
+                        )
+                    lista_container.controls.append(
+                        _montar_card_aviso(
+                            alerta=alerta,
+                            on_acao_rapida=lambda al: page.run_task(_acao_rapida_aviso, al),
+                            on_dispensar=lambda al: page.run_task(_acao_dispensar_aviso, al),
+                            ocupado=(estado["ocupado_id"] == alerta.chave_ciclo),
+                        )
+                    )
 
         if not estado["fechado"]:
             try:
@@ -579,14 +961,27 @@ async def abrir_inbox_sheet_async(
             except Exception:
                 pass
 
-    async def _recarregar(forcar: bool = True):
+    def selecionar_aba(nova_aba: str):
+        alvo = "avisos" if str(nova_aba or "").strip().lower() == "avisos" else "para_aprovar"
+        if estado["aba"] == alvo:
+            return
+        estado["aba"] = alvo
+        _renderizar_lista()
+
+    async def recarregar(forcar: bool = True):
         estado["carregando"] = True
         _renderizar_lista()
         try:
-            itens = await asyncio.to_thread(listar_inbox_pendentes, forcar)
+            itens, avisos = await asyncio.gather(
+                asyncio.to_thread(listar_inbox_pendentes, forcar),
+                asyncio.to_thread(listar_avisos_ativos, page, None, forcar),
+            )
             estado["itens"] = list(itens or [])
+            estado["avisos"] = list(avisos or [])
+            _notificar_badge_shell(page, None, len(estado["itens"]) + len(estado["avisos"]))
         except Exception as ex:
             estado["itens"] = []
+            estado["avisos"] = []
             mostrar_feedback(page, f"Não foi possível carregar o Sininho: {ex}", "erro")
         finally:
             estado["carregando"] = False
@@ -606,15 +1001,50 @@ async def abrir_inbox_sheet_async(
         _renderizar_lista()
         try:
             await asyncio.to_thread(aprovar_rascunho_inbox, item)
+            invalidar_cache_alertas()
             mostrar_feedback(page, "Lançamento aprovado e salvo com sucesso!", "sucesso")
             _notificar_badge_shell(page, on_changed)
-            await _recarregar(forcar=True)
+            await recarregar(forcar=True)
         except ValueError as ve:
             mostrar_feedback(page, str(ve), "alerta")
         except Exception as ex:
             mostrar_feedback(page, f"Erro ao aprovar lançamento: {ex}", "erro")
         finally:
             estado["ocupado_id"] = None
+            _renderizar_lista()
+
+    async def _acao_aprovar_lote():
+        itens_prontos = [
+            it for it in estado["itens"]
+            if bool(it.get("completo")) and len(list(it.get("campos_faltantes") or [])) == 0
+        ]
+        if not itens_prontos:
+            mostrar_feedback(page, "Nenhum rascunho pronto para aprovação em lote.", "info")
+            return
+
+        estado["ocupado_lote"] = True
+        _renderizar_lista()
+        try:
+            res = await asyncio.to_thread(_executar_aprovacao_em_lote, itens_prontos)
+            aprovados = int(res.get("aprovados") or 0)
+            falhas = list(res.get("falhas") or [])
+            invalidar_cache_alertas()
+            if aprovados > 0 and not falhas:
+                mostrar_feedback(page, f"{aprovados} lançamento(s) aprovado(s) com sucesso!", "sucesso")
+            elif aprovados > 0 and falhas:
+                mostrar_feedback(
+                    page,
+                    f"{aprovados} aprovado(s), mas {len(falhas)} falharam. Revise os pendentes.",
+                    "alerta",
+                )
+            else:
+                mostrar_feedback(page, "Nenhum lançamento pôde ser aprovado em lote.", "erro")
+            _notificar_badge_shell(page, on_changed)
+            await recarregar(forcar=True)
+        except Exception as ex:
+            mostrar_feedback(page, f"Erro na aprovação em lote: {ex}", "erro")
+        finally:
+            estado["ocupado_lote"] = False
             _renderizar_lista()
 
     async def _acao_editar(item: dict, forcar_dembox: bool = False):
@@ -634,14 +1064,16 @@ async def abrir_inbox_sheet_async(
                 await asyncio.to_thread(marcar_inbox_aprovado, item_id, lanc_id)
             except Exception:
                 pass
+            invalidar_cache_alertas()
             _notificar_badge_shell(page, on_changed)
             mostrar_feedback(page, "Rascunho completado e aprovado!", "sucesso")
 
         def _on_saved_id(lanc_id: Optional[str]):
             page.run_task(_finalizar_aprovacao_editada, lanc_id)
 
-        _fechar()
-        await asyncio.sleep(0.08)
+        if callable(on_fechar):
+            on_fechar()
+            await asyncio.sleep(0.08)
         await abrir_lancamento_async(
             page,
             prefill=prefill,
@@ -657,18 +1089,212 @@ async def abrir_inbox_sheet_async(
             await asyncio.to_thread(descartar_inbox, item_id)
             mostrar_feedback(page, "Rascunho descartado da Caixa de Entrada.", "info")
             _notificar_badge_shell(page, on_changed)
-            await _recarregar(forcar=True)
+            await recarregar(forcar=True)
         except Exception as ex:
             mostrar_feedback(page, f"Erro ao descartar rascunho: {ex}", "erro")
         finally:
             estado["ocupado_id"] = None
             _renderizar_lista()
 
-    # Header do modal
+    async def _acao_rapida_aviso(alerta: AlertaFinanceiro):
+        payload = dict(alerta.acao_payload or {})
+
+        if alerta.acao_tipo == "abrir_fatura":
+            if callable(on_fechar):
+                on_fechar()
+            cartao_id = str(payload.get("cartao_id") or "").strip()
+            fatura_id = str(payload.get("fatura_id") or "").strip() or None
+            if cartao_id:
+                ir_cartao(page, cartao_id, fatura_id=fatura_id)
+            else:
+                ir_cartoes(page)
+            return
+
+        if alerta.acao_tipo == "cobrir_dembox":
+            cx_dict = payload.get("dembox")
+            if isinstance(cx_dict, dict):
+                try:
+                    from services import supabase_client as db
+                    from views.widgets.dembox_abastecer_modal import abrir_modal_abastecer_dembox
+
+                    if callable(on_fechar):
+                        on_fechar()
+
+                    def _pos_cobertura():
+                        invalidar_cache_alertas()
+                        _notificar_badge_shell(page, on_changed)
+                        if not estado["fechado"]:
+                            page.run_task(recarregar, True)
+
+                    abrir_modal_abastecer_dembox(
+                        page=page,
+                        db=db,
+                        cx=cx_dict,
+                        on_sucesso=_pos_cobertura,
+                        status_inicial="Pago",
+                    )
+                    return
+                except Exception:
+                    pass
+            if callable(on_fechar):
+                on_fechar()
+            ir_caixinhas(page)
+            return
+
+        estado["ocupado_id"] = alerta.chave_ciclo
+        _renderizar_lista()
+        try:
+            ok, msg = await asyncio.to_thread(executar_acao_rapida_alerta, alerta)
+            if ok:
+                invalidar_cache_alertas()
+                mostrar_feedback(page, msg, "sucesso")
+                _notificar_badge_shell(page, on_changed)
+                await recarregar(forcar=True)
+            else:
+                mostrar_feedback(page, msg, "erro")
+        except Exception as ex:
+            mostrar_feedback(page, f"Erro ao executar ação rápida: {ex}", "erro")
+        finally:
+            estado["ocupado_id"] = None
+            _renderizar_lista()
+
+    async def _acao_dispensar_aviso(alerta: AlertaFinanceiro):
+        try:
+            dispensar_aviso(page, None, alerta.chave_ciclo)
+            estado["avisos"] = [a for a in estado["avisos"] if a.chave_ciclo != alerta.chave_ciclo]
+            invalidar_cache_alertas()
+            qtd_total = len(estado["itens"]) + len(estado["avisos"])
+            _notificar_badge_shell(page, on_changed, qtd_total)
+            mostrar_feedback(page, "Aviso dispensado neste ciclo.", "info")
+            _renderizar_lista()
+        except Exception as ex:
+            mostrar_feedback(page, f"Erro ao dispensar aviso: {ex}", "erro")
+
+    # Barra segmentada de 2 abas
+    tab_aprovar_btn = ft.Container(
+        content=ft.Row(
+            controls=[txt_lbl_aprovar, pill_cnt_aprovar],
+            alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=6,
+        ),
+        border_radius=10,
+        padding=pad(h=10, v=9),
+        expand=True,
+        ink=True,
+        on_click=lambda _: selecionar_aba("para_aprovar"),
+    )
+    tab_avisos_btn = ft.Container(
+        content=ft.Row(
+            controls=[txt_lbl_avisos, pill_cnt_avisos],
+            alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=6,
+        ),
+        border_radius=10,
+        padding=pad(h=10, v=9),
+        expand=True,
+        ink=True,
+        on_click=lambda _: selecionar_aba("avisos"),
+    )
+
+    barra_abas = ft.Container(
+        content=ft.Row(
+            controls=[tab_aprovar_btn, tab_avisos_btn],
+            spacing=4,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=T.SURFACE_ALT,
+        border=borda(1, T.BORDER),
+        border_radius=12,
+        padding=pad(all_=4),
+    )
+
+    area_lista: ft.Control = ft.Container(
+        content=lista_container,
+        padding=pad(h=14, v=10) if modo_tela_cheia else pad(all_=14),
+        expand=True,
+    )
+
+    if habilitar_swipe:
+        def _ao_deslizar_horizontal(e):
+            vel = getattr(e, "primary_velocity", None)
+            if vel is None:
+                return
+            if vel < -150:
+                selecionar_aba("avisos")
+            elif vel > 150:
+                selecionar_aba("para_aprovar")
+
+        area_lista = ft.GestureDetector(
+            content=area_lista,
+            on_horizontal_drag_end=_ao_deslizar_horizontal,
+            expand=True,
+        )
+
+    conteudo = ft.Column(
+        controls=[
+            ft.Container(
+                content=barra_abas,
+                padding=pad(h=14, top=10, bottom=4),
+            ),
+            area_lista,
+        ],
+        spacing=0,
+        expand=True,
+    )
+
+    _renderizar_lista()
+
+    return {
+        "conteudo": conteudo,
+        "recarregar": recarregar,
+        "selecionar_aba": selecionar_aba,
+        "estado": estado,
+        "badge_total_pill": badge_total_pill,
+        "badge_total_texto": badge_total_texto,
+        "ir_gravar_voz": _ir_gravar_voz,
+    }
+
+
+# =============================================================================
+# ABERTURA DO MODAL / BOTTOMSHEET (API PÚBLICA — DESKTOP & FALLBACK)
+# =============================================================================
+async def abrir_inbox_sheet_async(
+    page: ft.Page,
+    on_changed: Optional[Callable[[], None]] = None,
+    aba_inicial: str = "para_aprovar",
+) -> None:
+    """
+    Abre a Central de Notificações (Sininho) em painel modal compacto no Desktop
+    (AlertDialog) ou BottomSheet caso chamado diretamente no Mobile.
+    """
+    mobile = is_mobile(page)
+    dlg_ref: dict[str, Optional[ft.Control]] = {"dlg": None}
+    central_ref: dict[str, Any] = {}
+
+    def _fechar(_=None):
+        est = central_ref.get("estado")
+        if isinstance(est, dict):
+            if est.get("fechado"):
+                return
+            est["fechado"] = True
+        fechar_dialogo(page, dlg_ref["dlg"])
+
+    central = criar_conteudo_central_notificacoes(
+        page,
+        on_changed=on_changed,
+        on_fechar=_fechar,
+        aba_inicial=aba_inicial,
+        modo_tela_cheia=False,
+        habilitar_swipe=mobile,
+    )
+    central_ref.update(central)
+
     btn_gravar_header = ft.FilledButton(
         content="+ Gravar" if mobile else "+ Gravar por Voz",
         icon=ft.Icons.MIC_ROUNDED,
-        on_click=_ir_gravar_voz,
+        on_click=central["ir_gravar_voz"],
         style=ft.ButtonStyle(
             bgcolor=T.NEON,
             color=T.ON_NEON,
@@ -687,12 +1313,12 @@ async def abrir_inbox_sheet_async(
                     controls=[
                         ft.Icon(ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED, color=T.PRIMARY, size=22),
                         ft.Text(
-                            "Caixa de Entrada" if mobile else "Caixa de Entrada (Sininho)",
+                            "Notificações" if mobile else "Central de Notificações",
                             size=16 if mobile else 17,
                             weight=ft.FontWeight.W_700,
                             color=T.TEXT_PRIMARY,
                         ),
-                        badge_pill,
+                        central["badge_total_pill"],
                     ],
                     spacing=8,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -709,25 +1335,24 @@ async def abrir_inbox_sheet_async(
             spacing=6,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        padding=pad(left=16, right=8, top=10, bottom=12),
+        padding=pad(left=16, right=8, top=10, bottom=10),
         border=borda_bottom(1, T.BORDER),
     )
 
-    corpo_altura = min(540, max(320, int((getattr(page, "height", None) or 760) * 0.68)))
+    corpo_altura = min(580, max(360, int((getattr(page, "height", None) or 760) * 0.74)))
     corpo_largura = min(660, max(320, int((getattr(page, "width", None) or 900) - 48)))
 
     conteudo_interno = ft.Column(
         controls=[
             header,
-            ft.Container(
-                content=lista_container,
-                padding=pad(all_=14),
-                expand=True,
-            ),
+            central["conteudo"],
         ],
         spacing=0,
         expand=True,
     )
+
+    def _on_dismiss(_=None):
+        central["estado"]["fechado"] = True
 
     if mobile:
         dlg = ft.BottomSheet(
@@ -740,7 +1365,7 @@ async def abrir_inbox_sheet_async(
             bgcolor=T.SURFACE,
             show_drag_handle=True,
             scrollable=True,
-            on_dismiss=lambda _: estado.__setitem__("fechado", True),
+            on_dismiss=_on_dismiss,
         )
     else:
         dlg = ft.AlertDialog(
@@ -755,18 +1380,18 @@ async def abrir_inbox_sheet_async(
                 bgcolor=T.SURFACE,
                 border_radius=18,
             ),
-            on_dismiss=lambda _: estado.__setitem__("fechado", True),
+            on_dismiss=_on_dismiss,
         )
 
     dlg_ref["dlg"] = dlg
-    _renderizar_lista()
     abrir_dialogo(page, dlg)
-    await _recarregar(forcar=True)
+    await central["recarregar"](forcar=True)
 
 
 def abrir_inbox_sheet(
     page: ft.Page,
     on_changed: Optional[Callable[[], None]] = None,
+    aba_inicial: str = "para_aprovar",
 ) -> None:
     """Wrapper síncrono conveniente que agenda abrir_inbox_sheet_async no event loop."""
-    page.run_task(abrir_inbox_sheet_async, page, on_changed)
+    page.run_task(abrir_inbox_sheet_async, page, on_changed, aba_inicial)

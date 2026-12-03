@@ -9,6 +9,21 @@
   "description": "Controle financeiro pessoal inteligente com regra 50/30/20",
   "orientation": "portrait",
   "prefer_related_applications": false,
+  "shortcuts": [
+    {
+      "name": "Lançar por Voz",
+      "short_name": "Voz",
+      "description": "Abrir diretamente o lançamento rápido por voz do DemBase",
+      "url": "/voz",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ],
   "icons": [
     {
       "src": "icons/icon-192.png",

@@ -47,6 +47,20 @@ def montar_aba_categorias(page: ft.Page) -> ft.Control:
             categorias = db.listar_categorias()
             todas_subcats = db.listar_subcategorias()
 
+            mapa_ancora_cat: dict[str, dict] = {}
+            mapa_ancora_sub: dict[str, dict] = {}
+            try:
+                from services.trabalho_service import listar_perfis_trabalho
+                for pt in (listar_perfis_trabalho(apenas_ativos=True) or []):
+                    c_anc = str(pt.get("categoria_ancora_id") or "")
+                    s_anc = str(pt.get("subcategoria_ancora_id") or "")
+                    if s_anc:
+                        mapa_ancora_sub[s_anc] = pt
+                    elif c_anc:
+                        mapa_ancora_cat[c_anc] = pt
+            except Exception:
+                pass
+
             termo = txt_busca.value.strip().lower() if txt_busca.value else ""
 
             if not categorias:
@@ -118,6 +132,26 @@ def montar_aba_categorias(page: ft.Page) -> ft.Control:
                         def _editar_sub(s_id=sub_id, s_nome=sub_nome, c_id=cat_id, c_nome=cat_nome):
                             abrir_modal_subcategoria(c_id, c_nome, sub_id_edicao=s_id, nome_atual=s_nome)
 
+                        pt_sub = mapa_ancora_sub.get(sub_id)
+                        badge_sub_anc = []
+                        if pt_sub:
+                            cor_pt_s = TT.cor_trabalho_adaptativa(pt_sub.get("tipo"), pt_sub.get("cor"))
+                            bg_pt_s, fg_pt_s = TT.estilo_badge_adaptativo(cor_pt_s, solido=False)
+                            nome_pt_s = pt_sub.get("nome") or "Trabalho"
+                            badge_sub_anc.append(
+                                ft.Container(
+                                    padding=pad(h=6, v=1.5),
+                                    bgcolor=bg_pt_s,
+                                    border_radius=6,
+                                    content=ft.Text(
+                                        f"💼 {nome_pt_s}",
+                                        size=10,
+                                        color=fg_pt_s,
+                                        weight=ft.FontWeight.BOLD,
+                                    ),
+                                )
+                            )
+
                         chip = ft.Container(
                             padding=pad(h=10, v=6),
                             bgcolor=T.SURFACE_ALT,
@@ -129,6 +163,7 @@ def montar_aba_categorias(page: ft.Page) -> ft.Control:
                                 controls=[
                                     ft.Icon(ft.Icons.SUBDIRECTORY_ARROW_RIGHT_ROUNDED, size=14, color=T.PRIMARY),
                                     ft.Text(sub_nome, color=T.TEXT_PRIMARY, size=12, weight=ft.FontWeight.W_500),
+                                    *badge_sub_anc,
                                     ft.IconButton(
                                         icon=ft.Icons.EDIT_ROUNDED,
                                         icon_size=13,
@@ -166,6 +201,26 @@ def montar_aba_categorias(page: ft.Page) -> ft.Control:
                 def _adicionar_sub_para_cat(c_id=cat_id, c_nome=cat_nome):
                     abrir_modal_subcategoria(c_id, c_nome)
 
+                pt_cat = mapa_ancora_cat.get(cat_id)
+                badge_cat_anc = []
+                if pt_cat:
+                    cor_pt_c = TT.cor_trabalho_adaptativa(pt_cat.get("tipo"), pt_cat.get("cor"))
+                    bg_pt_c, fg_pt_c = TT.estilo_badge_adaptativo(cor_pt_c, solido=False)
+                    nome_pt_c = pt_cat.get("nome") or "Trabalho"
+                    badge_cat_anc.append(
+                        ft.Container(
+                            content=ft.Text(
+                                f"💼 Âncora: {nome_pt_c}",
+                                size=10,
+                                color=fg_pt_c,
+                                weight=ft.FontWeight.BOLD,
+                            ),
+                            bgcolor=bg_pt_c,
+                            padding=pad(h=8, v=2),
+                            border_radius=6,
+                        )
+                    )
+
                 card_categoria = ft.Container(
                     padding=pad(all_=16),
                     bgcolor=T.SURFACE,
@@ -189,6 +244,7 @@ def montar_aba_categorias(page: ft.Page) -> ft.Control:
                                                 padding=pad(h=8, v=2),
                                                 border_radius=6,
                                             ),
+                                            *badge_cat_anc,
                                         ],
                                     ),
                                     ft.Row(

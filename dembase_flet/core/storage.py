@@ -1197,3 +1197,137 @@ def dispensar_renda_extra_sync(
     dados["extras_dispensados_por_mes"] = mapa
     _salvar_local_json(dados)
     return atual
+
+
+# =============================================================================
+# CENTRAL DE ALERTAS (SININHO) — AVISOS DISPENSADOS / SILENCIADOS POR CICLO
+# =============================================================================
+def limpar_alertas_dispensados_expirados(
+    mapa: Optional[dict[str, str]],
+    referencia=None,
+) -> dict[str, str]:
+    """
+    Remove chaves de alertas dispensados cuja data de expiração ISO (YYYY-MM-DD)
+    já passou em relação à data de referência (padrão: hoje).
+    """
+    from datetime import date, datetime
+
+    if not isinstance(mapa, dict):
+        return {}
+
+    if isinstance(referencia, datetime):
+        hoje_ref = referencia.date()
+    elif isinstance(referencia, date):
+        hoje_ref = referencia
+    else:
+        hoje_ref = date.today()
+
+    limpo: dict[str, str] = {}
+    for chave, exp_raw in mapa.items():
+        k = str(chave or "").strip()
+        if not k:
+            continue
+        exp_str = str(exp_raw or "").strip()[:10]
+        if not exp_str:
+            continue
+        try:
+            exp_dt = date.fromisoformat(exp_str)
+        except ValueError:
+            continue
+        if exp_dt >= hoje_ref:
+            limpo[k] = exp_dt.isoformat()
+    return limpo
+
+
+def _chave_user_alertas(user_id: Optional[str]) -> str:
+    uid = str(user_id or "").strip()
+    return uid if uid else "_anon"
+
+
+def obter_alertas_dispensados(
+    page: Optional[ft.Page],
+    user_id: Optional[str],
+) -> dict[str, str]:
+    """
+    Retorna o mapa `{chave_ciclo: iso_expiracao}` de avisos dispensados ativos
+    para o usuário (sessão -> JSON local), já higienizado contra chaves expiradas.
+    """
+    uid = _chave_user_alertas(user_id)
+    sess_k = f"alertas_dispensados_{uid}"
+
+    if page is not None:
+        val_s = session_get(page, sess_k)
+        if isinstance(val_s, dict):
+            limpo = limpar_alertas_dispensados_expirados(val_s)
+            if limpo != val_s:
+                session_set(page, sess_k, limpo)
+            return dict(limpo)
+
+    dados = _ler_local_json()
+    mapa_users = dados.get("alertas_dispensados_por_user")
+    if isinstance(mapa_users, dict) and isinstance(mapa_users.get(uid), dict):
+        bruto = mapa_users[uid]
+        limpo = limpar_alertas_dispensados_expirados(bruto)
+        if limpo != bruto:
+            mapa_users[uid] = limpo
+            dados["alertas_dispensados_por_user"] = mapa_users
+            _salvar_local_json(dados)
+        if page is not None:
+            session_set(page, sess_k, limpo)
+        return dict(limpo)
+
+    return {}
+
+
+def dispensar_alerta_ciclo(
+    page: Optional[ft.Page],
+    user_id: Optional[str],
+    chave_ciclo: str,
+    dias_validade: int = 35,
+) -> dict[str, str]:
+    """
+    Registra um aviso como dispensado/silenciado naquele ciclo (por padrão 35 dias),
+    persistindo em sessão, arquivo JSON local e SharedPreferences quando disponível.
+    """
+    from datetime import date, timedelta
+
+    uid = _chave_user_alertas(user_id)
+    chave = str(chave_ciclo or "").strip()
+    atual = obter_alertas_dispensados(page, user_id)
+    if not chave:
+        return atual
+
+    dias = max(1, int(dias_validade or 35))
+    exp_iso = (date.today() + timedelta(days=dias)).isoformat()
+    atual[chave] = exp_iso
+    atual = limpar_alertas_dispensados_expirados(atual)
+
+    sess_k = f"alertas_dispensados_{uid}"
+    if page is not None:
+        session_set(page, sess_k, dict(atual))
+
+    dados = _ler_local_json()
+    mapa_users = dados.get("alertas_dispensados_por_user")
+    if not isinstance(mapa_users, dict):
+        mapa_users = {}
+    mapa_users[uid] = dict(atual)
+    dados["alertas_dispensados_por_user"] = mapa_users
+    _salvar_local_json(dados)
+
+    if page is not None:
+        async def _sync_sp():
+            sp = _obter_sp(page)
+            if sp:
+                try:
+                    await sp.set(sess_k, json.dumps(atual))
+                except Exception:
+                    pass
+
+        try:
+            loop = getattr(page, "loop", None)
+            if isinstance(loop, asyncio.AbstractEventLoop) and loop.is_running() and hasattr(page, "run_task"):
+                page.run_task(_sync_sp)
+        except Exception:
+            pass
+
+    return dict(atual)

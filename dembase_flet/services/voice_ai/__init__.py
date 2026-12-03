@@ -1,11 +1,15 @@
 """
 =============================================================================
 DemBase v3 — services/voice_ai/__init__.py
-Fachada pública da engine desacoplada de Lançamento por Voz / IA.
+Fachada pública da engine desacoplada de Lançamento por Voz / IA (V2).
+Suporta seleção de provedor via env var `VOICE_AI_PROVIDER=gemini|groq`
+e extração unitária ou em lote (`VoiceBatchParseResult`).
 =============================================================================
 """
 from __future__ import annotations
 
+import os
+import time
 from typing import Optional
 
 from services.voice_ai.audio_capture import (
@@ -22,32 +26,93 @@ from services.voice_ai.audio_capture import (
 )
 from services.voice_ai.base import (
     VoiceAIError,
+    VoiceBatchParseResult,
     VoiceParseResult,
     VoiceProvider,
     VoiceUserContext,
 )
 from services.voice_ai.gemini_provider import GeminiVoiceProvider
+from services.voice_ai.groq_provider import GroqVoiceProvider
 from services.voice_ai.validator import (
     rascunho_para_prefill,
+    validar_e_normalizar_lote,
     validar_e_normalizar_rascunho,
 )
 
 
+def criar_provedor_voz(nome_provedor: Optional[str] = None) -> VoiceProvider:
+    """Instancia o provedor de Voz/IA a partir de `VOICE_AI_PROVIDER` (default: gemini)."""
+    escolha = (nome_provedor or os.getenv("VOICE_AI_PROVIDER") or "gemini").strip().lower()
+    if escolha == "groq":
+        return GroqVoiceProvider()
+    return GeminiVoiceProvider()
+
+
 class VoiceService:
-    """Orquestra provedor de IA + validação determinística anti-alucinação."""
+    """Orquestra provedor de IA + validação determinística anti-alucinação (unitária e em lote)."""
 
     def __init__(self, provider: Optional[VoiceProvider] = None) -> None:
-        self.provider: VoiceProvider = provider or GeminiVoiceProvider()
+        self.provider: VoiceProvider = provider or criar_provedor_voz()
 
+    def processar_audio_lote(
+        self,
+        audio_bytes: bytes,
+        mime_type: str,
+        contexto: VoiceUserContext,
+    ) -> VoiceBatchParseResult:
+        t0 = time.perf_counter()
+        raw = self.provider.transcrever_e_extrair_audio(audio_bytes, mime_type, contexto)
+        latencia_ms = int((time.perf_counter() - t0) * 1000)
+        provedor_nome = getattr(self.provider, "nome", "gemini")
+        return validar_e_normalizar_lote(
+            raw,
+            contexto,
+            provedor=provedor_nome,
+            latencia_ms=latencia_ms,
+        )
+
+    def processar_arquivo_temp_lote(
+        self,
+        path: str,
+        contexto: VoiceUserContext,
+    ) -> VoiceBatchParseResult:
+        """Lê o arquivo temporário de áudio, apaga-o imediatamente e processa em lote na RAM."""
+        audio_bytes, mime_type = ler_e_apagar_audio_temp(path)
+        return self.processar_audio_lote(audio_bytes, mime_type, contexto)
+
+    def processar_texto_lote(
+        self,
+        texto: str,
+        contexto: VoiceUserContext,
+    ) -> VoiceBatchParseResult:
+        t0 = time.perf_counter()
+        raw = self.provider.extrair_texto(texto, contexto)
+        latencia_ms = int((time.perf_counter() - t0) * 1000)
+        provedor_nome = getattr(self.provider, "nome", "gemini")
+        return validar_e_normalizar_lote(
+            raw,
+            contexto,
+            transcricao=raw.get("transcricao") or texto,
+            provedor=provedor_nome,
+            latencia_ms=latencia_ms,
+        )
+
+    # --- Métodos unitários legados (retrocompatibilidade V1) ---
     def processar_audio(
         self,
         audio_bytes: bytes,
         mime_type: str,
         contexto: VoiceUserContext,
     ) -> VoiceParseResult:
-        raw = self.provider.transcrever_e_extrair_audio(audio_bytes, mime_type, contexto)
-        provedor_nome = getattr(self.provider, "nome", "gemini")
-        return validar_e_normalizar_rascunho(raw, contexto, provedor=provedor_nome)
+        lote = self.processar_audio_lote(audio_bytes, mime_type, contexto)
+        if lote.itens:
+            res = lote.itens[0]
+            if lote.avisos:
+                for a in lote.avisos:
+                    if a not in res.avisos:
+                        res.avisos.append(a)
+            return res
+        return validar_e_normalizar_rascunho({}, contexto, transcricao=lote.transcricao, provedor=lote.provedor)
 
     def processar_arquivo_temp(
         self,
@@ -63,38 +128,49 @@ class VoiceService:
         texto: str,
         contexto: VoiceUserContext,
     ) -> VoiceParseResult:
-        raw = self.provider.extrair_texto(texto, contexto)
-        provedor_nome = getattr(self.provider, "nome", "gemini")
-        return validar_e_normalizar_rascunho(
-            raw,
-            contexto,
-            transcricao=raw.get("transcricao") or texto,
-            provedor=provedor_nome,
-        )
+        lote = self.processar_texto_lote(texto, contexto)
+        if lote.itens:
+            res = lote.itens[0]
+            if lote.avisos:
+                for a in lote.avisos:
+                    if a not in res.avisos:
+                        res.avisos.append(a)
+            return res
+        return validar_e_normalizar_rascunho({}, contexto, transcricao=lote.transcricao or texto, provedor=lote.provedor)
 
 
 _DEFAULT_VOICE_SERVICE: Optional[VoiceService] = None
+_DEFAULT_PROVIDER_ENV: Optional[str] = None
 
 
 def obter_voice_service(provider: Optional[VoiceProvider] = None) -> VoiceService:
-    """Retorna o `VoiceService` padrão (singleton) ou uma instância com provedor customizado."""
-    global _DEFAULT_VOICE_SERVICE
+    """
+    Retorna o `VoiceService` padrão (singleton, respeitando `VOICE_AI_PROVIDER`)
+    ou uma instância com provedor customizado.
+    """
+    global _DEFAULT_VOICE_SERVICE, _DEFAULT_PROVIDER_ENV
     if provider is not None:
         return VoiceService(provider=provider)
-    if _DEFAULT_VOICE_SERVICE is None:
-        _DEFAULT_VOICE_SERVICE = VoiceService()
+    env_atual = (os.getenv("VOICE_AI_PROVIDER") or "gemini").strip().lower()
+    if _DEFAULT_VOICE_SERVICE is None or _DEFAULT_PROVIDER_ENV != env_atual:
+        _DEFAULT_VOICE_SERVICE = VoiceService(provider=criar_provedor_voz(env_atual))
+        _DEFAULT_PROVIDER_ENV = env_atual
     return _DEFAULT_VOICE_SERVICE
 
 
 __all__ = [
     "VoiceService",
+    "criar_provedor_voz",
     "obter_voice_service",
     "VoiceUserContext",
     "VoiceParseResult",
+    "VoiceBatchParseResult",
     "VoiceProvider",
     "VoiceAIError",
     "GeminiVoiceProvider",
+    "GroqVoiceProvider",
     "validar_e_normalizar_rascunho",
+    "validar_e_normalizar_lote",
     "rascunho_para_prefill",
     "flet_audio_recorder_disponivel",
     "gravador_disponivel",

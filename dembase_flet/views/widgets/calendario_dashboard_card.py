@@ -19,7 +19,7 @@ import services.supabase_client as db
 
 from core import theme as T
 from core.theme import pad, borda, abrir_dialogo, fechar_dialogo
-from core.theme_tokens import cor_investimento_adaptativa
+from core.theme_tokens import cor_investimento_adaptativa, cor_trabalho_adaptativa, estilo_badge_adaptativo
 from core.potes import eh_lancamento_investimento
 from core.constants import formatar_moeda, formatar_data_br, hoje
 from core.responsive import is_mobile
@@ -658,6 +658,26 @@ def secao_calendario_dashboard(
                         ft.Icon(ft.Icons.CREDIT_CARD_ROUNDED, size=10 if mobile else 11, color=T.WARNING)
                     )
                 l_cel_list = info_d.get("lancamentos") or []
+                if any(
+                    bool(l.get("eh_repasse_pendente"))
+                    or (
+                        bool(l.get("perfil_trabalho_id"))
+                        and str(l.get("tipo") or "").strip().lower() == "receita"
+                        and str(l.get("status") or "").strip().lower() != "pago"
+                    )
+                    for l in l_cel_list
+                ):
+                    cor_rep_d = cor_trabalho_adaptativa("pendente_repasse")
+                    bg_rep_d, fg_rep_d = estilo_badge_adaptativo(cor_rep_d, solido=False)
+                    ic_venc.append(
+                        ft.Container(
+                            padding=pad(h=3, v=0.5),
+                            border_radius=4,
+                            bgcolor=bg_rep_d,
+                            tooltip="Repasse pendente de Perfil de Trabalho",
+                            content=ft.Text("⏳", size=8.5 if mobile else 9.5, color=fg_rep_d, weight=ft.FontWeight.BOLD),
+                        )
+                    )
                 tem_cx_cel = any(
                     bool(l.get("caixinha_id")) or str(l.get("subtipo") or "").lower() == "provisionamento"
                     for l in l_cel_list

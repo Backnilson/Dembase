@@ -1,14 +1,15 @@
 """
 =============================================================================
 DemBase v3 — views/voz_view.py  (Flet 1.0.1)
-Tela dedicada e ultraleve de Lançamento por Voz (/voz).
-- Carregamento instantâneo: consulta apenas metadados leves em background
+Tela dedicada e ultraleve de Lançamento por Voz V2 (/voz).
+- Carregamento instantâneo: consulta apenas metadados leves em paralelo
   (nunca carrega Dashboard, Calendário, resumo de 6 Potes ou Relatórios).
-- Fluxo de 2 toques: 1º toque inicia gravação (pulso + timer 00:00),
-  2º toque finaliza, lê bytes, apaga arquivo temporário e processa via IA.
-- Fallback gracioso Web/HTTP/sem microfone: upload de áudio (FilePicker)
-  ou digitação/ditado rápido pelo teclado (mesmo pipeline IA + Preview).
-- Preview obrigatório antes de enviar para a Caixa de Entrada (Sininho).
+- Fluxo de 2 toques: 1º toque inicia gravação (pulso + ondas + timer 00:00),
+  2º toque finaliza, lê bytes, apaga arquivo temporário e processa em lote via IA.
+- Multi-lançamentos no mesmo áudio/texto: prévia empilhada em cards compactos
+  com edição inline, exclusão individual e envio em lote (1 clique) ao Sininho.
+- Isolamento contábil 100%: grava exclusivamente em `lancamentos_inbox`.
+- Dica discreta de atalho PWA 1-toque direto em /voz quando rodando na Web.
 =============================================================================
 """
 from __future__ import annotations
@@ -43,6 +44,7 @@ from core.theme import (
 from core.theme_tokens import (
     cor_categoria_adaptativa,
     cor_pote_adaptativa,
+    cor_trabalho_adaptativa,
     emoji_categoria,
     emoji_pote,
     estilo_badge_adaptativo,
@@ -51,9 +53,14 @@ from core.theme_tokens import (
 from services.inbox_service import (
     carregar_contexto_leve_voz,
     contar_inbox_pendentes,
-    salvar_rascunho_inbox,
+    salvar_lote_rascunhos_inbox,
 )
-from services.voice_ai import VoiceAIError, obter_voice_service
+from services.voice_ai import (
+    VoiceAIError,
+    VoiceParseResult,
+    obter_voice_service,
+    validar_e_normalizar_rascunho,
+)
 try:
     from services.voice_ai.audio_capture import (
         calcular_nivel_pcm16,
@@ -78,6 +85,7 @@ from views.widgets.inbox_sheet import abrir_inbox_sheet_async
 
 
 _EXEMPLOS_VOZ: list[tuple[str, str]] = [
+    ("⚡", '"Fiz 180 no iFood e gastei 45 de gasolina na moto no Pix"'),
     ("💳", '"Comprei 3 bonecos de R$ 85 no mercado no Itaú crédito"'),
     ("📦", '"50 de gasolina na caixinha Moto no Pix"'),
     ("💰", '"Recebi 200 de evento no Santander"'),
@@ -134,7 +142,26 @@ def _pill(texto: str, cor_hex: str, solido: bool = False) -> ft.Container:
         ),
         bgcolor=bg,
         border_radius=999,
-        padding=pad(h=10, v=4),
+        padding=pad(h=9, v=4),
+    )
+
+
+def _chip_meta(icone: ft.IconData, texto: str, cor_texto: Optional[str] = None) -> ft.Container:
+    cor = cor_texto or T.TEXT_MUTED
+    return ft.Container(
+        content=ft.Row(
+            controls=[
+                ft.Icon(icone, size=13, color=cor),
+                ft.Text(texto, size=11.5, color=cor, weight=ft.FontWeight.W_500, no_wrap=True),
+            ],
+            spacing=5,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=T.SURFACE_ALT,
+        border=borda(1, T.BORDER),
+        border_radius=8,
+        padding=pad(h=8, v=4),
     )
 
 
@@ -212,12 +239,241 @@ def _apagar_temp_silencioso(path: Optional[str]) -> None:
         pass
 
 
+def _obter_perfis_trabalho_do_contexto(ctx: Any) -> list[dict[str, Any]]:
+    """Extrai `perfis_trabalho` com segurança tanto de `VoiceUserContext` quanto de dict."""
+    if ctx is None:
+        return []
+    if isinstance(ctx, dict):
+        return list(ctx.get("perfis_trabalho") or [])
+    return list(getattr(ctx, "perfis_trabalho", None) or [])
+
+
+def _rotulo_botao_enviar_lote(qtd: int, salvando: bool = False) -> str:
+    if salvando:
+        return "Enviando..."
+    if qtd == 1:
+        return "✓ Enviar 1 lançamento para o Sininho"
+    return f"✓ Enviar {qtd} lançamentos para o Sininho"
+
+
+# =============================================================================
+# CONSTRUTOR DE CARD COMPACTO DE PRÉVIA (EXPORTÁVEL PARA TESTES)
+# =============================================================================
+def montar_card_preview_item(
+    idx: int,
+    item: VoiceParseResult,
+    *,
+    contexto: Any = None,
+    on_editar: Optional[Any] = None,
+    on_excluir: Optional[Any] = None,
+    ocupado: bool = False,
+) -> ft.Container:
+    """Renderiza um card compacto de prévia para um lançamento extraído em `/voz` V2."""
+    dados = getattr(item, "dados_estruturados", None) or {}
+    labels = dados.get("_labels") if isinstance(dados.get("_labels"), dict) else {}
+    campos_faltantes: list[str] = list(getattr(item, "campos_faltantes", None) or [])
+    completo = bool(getattr(item, "completo", False)) and len(campos_faltantes) == 0
+
+    tipo = str(dados.get("tipo") or "Despesa")
+    eh_receita = tipo.lower() == "receita"
+    tipo_cor = T.RECEITA if eh_receita else T.DESPESA
+    descricao = str(dados.get("descricao") or "").strip()
+    valor_raw = dados.get("valor")
+    valor_fmt = _fmt_brl(valor_raw)
+    data_fmt = _fmt_data_segura(dados.get("data"))
+    forma = str(dados.get("forma_movimentacao") or "").strip()
+    total_parcelas = int(dados.get("total_parcelas") or 1)
+    competencia_fmt = _fmt_competencia(dados.get("competencia_mes"))
+
+    conta_nome = str(labels.get("conta_nome") or "").strip()
+    cartao_nome = str(labels.get("cartao_nome") or "").strip()
+    caixinha_nome = str(labels.get("caixinha_nome") or "").strip()
+    categoria_nome = str(labels.get("categoria_nome") or "").strip()
+    subcategoria_nome = str(labels.get("subcategoria_nome") or "").strip()
+    pote_nome = str(labels.get("pote_nome") or "").strip()
+    pote_pos_raw = labels.get("pote_posicao")
+    try:
+        pote_pos = int(pote_pos_raw) if pote_pos_raw is not None else None
+    except (TypeError, ValueError):
+        pote_pos = None
+
+    # Vínculo com Perfil de Trabalho / Fonte (Card #3) — lê dataclass VoiceUserContext corretamente
+    pt_nome = str(labels.get("perfil_trabalho_nome") or dados.get("perfil_trabalho_nome") or "").strip()
+    pt_tipo = str(labels.get("perfil_trabalho_tipo") or dados.get("perfil_trabalho_tipo") or "veiculo_app")
+    pt_cor = labels.get("perfil_trabalho_cor") or dados.get("perfil_trabalho_cor")
+    ft_nome = str(labels.get("fonte_trabalho_nome") or dados.get("fonte_trabalho_nome") or "").strip()
+
+    if not pt_nome and (dados.get("categoria_id") or dados.get("subcategoria_id")):
+        pts_ctx = _obter_perfis_trabalho_do_contexto(contexto)
+        cid_v = str(dados.get("categoria_id") or "")
+        sid_v = str(dados.get("subcategoria_id") or "")
+        for pt_i in pts_ctx:
+            c_a = str(pt_i.get("categoria_ancora_id") or "")
+            s_a = str(pt_i.get("subcategoria_ancora_id") or "")
+            if (s_a and sid_v and s_a == sid_v) or (not s_a and c_a and cid_v and c_a == cid_v):
+                pt_nome = str(pt_i.get("nome") or "").strip()
+                pt_tipo = str(pt_i.get("tipo") or pt_tipo)
+                pt_cor = pt_i.get("cor") or pt_cor
+                break
+
+    # Linha topo: #N + Tipo + Status + Valor + Ações (Editar / Excluir)
+    acoes_card: list[ft.Control] = []
+    if on_editar is not None:
+        acoes_card.append(
+            ft.IconButton(
+                icon=ft.Icons.EDIT_OUTLINED,
+                icon_size=18,
+                icon_color=T.TEXT_MUTED,
+                tooltip="Editar lançamento",
+                disabled=ocupado,
+                on_click=lambda _, i=idx: on_editar(i),
+            )
+        )
+    if on_excluir is not None:
+        acoes_card.append(
+            ft.IconButton(
+                icon=ft.Icons.DELETE_OUTLINE_ROUNDED,
+                icon_size=18,
+                icon_color=T.ERROR,
+                tooltip="Remover da prévia",
+                disabled=ocupado,
+                on_click=lambda _, i=idx: on_excluir(i),
+            )
+        )
+
+    topo_row = ft.Row(
+        controls=[
+            ft.Row(
+                controls=[
+                    _pill(f"#{idx + 1}", T.TEXT_MUTED),
+                    _pill(tipo, tipo_cor),
+                    _pill("✓ Pronto" if completo else "⚠ Revisar", T.PRIMARY if completo else T.WARNING),
+                ],
+                spacing=6,
+                wrap=True,
+                expand=True,
+            ),
+            ft.Row(
+                controls=[
+                    ft.Text(
+                        valor_fmt if valor_fmt else "Sem valor",
+                        size=15.5,
+                        weight=ft.FontWeight.W_700,
+                        color=tipo_cor if valor_fmt else T.WARNING,
+                    ),
+                    *acoes_card,
+                ],
+                spacing=2,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        ],
+        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        spacing=6,
+    )
+
+    desc_ctrl = ft.Text(
+        descricao if descricao else "Descrição não identificada",
+        size=14,
+        weight=ft.FontWeight.W_600,
+        color=T.TEXT_PRIMARY if descricao else T.WARNING,
+    )
+
+    # Chips compactos
+    chips: list[ft.Control] = []
+
+    if data_fmt:
+        chips.append(_chip_meta(ft.Icons.CALENDAR_TODAY_ROUNDED, data_fmt))
+
+    # Meio de pagamento
+    if forma == "Caixinha":
+        if caixinha_nome:
+            chips.append(_chip_meta(ft.Icons.INVENTORY_2_OUTLINED, f"DemBox · {caixinha_nome}"))
+        else:
+            chips.append(_pill("⚠ Falta DemBox", T.WARNING))
+    elif forma == "Crédito":
+        parc_suf = f" {total_parcelas}x" if total_parcelas > 1 else ""
+        if cartao_nome:
+            chips.append(_chip_meta(ft.Icons.CREDIT_CARD_ROUNDED, f"Crédito · {cartao_nome}{parc_suf}"))
+        else:
+            chips.append(_pill("⚠ Falta cartão", T.WARNING))
+    elif forma:
+        if conta_nome:
+            chips.append(_chip_meta(ft.Icons.ACCOUNT_BALANCE_WALLET_OUTLINED, f"{forma} · {conta_nome}"))
+        else:
+            chips.append(_pill(f"⚠ {forma} · falta conta", T.WARNING))
+    else:
+        chips.append(_pill("⚠ Falta pagamento", T.WARNING))
+
+    # Categoria / Subcategoria (Regra de Ouro: mostra subcategoria se preenchida ou dica limpa se em branco)
+    if categoria_nome:
+        if subcategoria_nome:
+            cat_txt = f"{emoji_categoria(categoria_nome)} {categoria_nome} › {subcategoria_nome}"
+        else:
+            cat_txt = f"{emoji_categoria(categoria_nome)} {categoria_nome}"
+        chips.append(_pill(cat_txt, cor_categoria_adaptativa(categoria_nome)))
+        if not subcategoria_nome:
+            chips.append(_chip_meta(ft.Icons.LABEL_OUTLINE_ROUNDED, "Subcategoria em branco"))
+    else:
+        chips.append(_pill("⚠ Falta categoria", T.WARNING))
+
+    # Pote canônico (somente para Despesa — nunca rótulo genérico "6 Potes")
+    if not eh_receita:
+        p_nome_exib = pote_nome or (nome_pote_padrao(pote_pos) if pote_pos else "")
+        if p_nome_exib:
+            p_emoji = emoji_pote(pote_pos, p_nome_exib)
+            p_cor = cor_pote_adaptativa(pote_pos, p_nome_exib)
+            chips.append(_pill(f"{p_emoji} {p_nome_exib}", p_cor))
+        else:
+            chips.append(_pill("⚠ Falta pote", T.WARNING))
+
+    # Competência Pote 6
+    if competencia_fmt:
+        chips.append(_pill(f"📅 {competencia_fmt}", cor_pote_adaptativa(6)))
+
+    # Badge Perfil de Trabalho / Fonte (Card #3)
+    if pt_nome:
+        trab_txt = f"💼 {pt_nome}" + (f" · {ft_nome}" if ft_nome else "")
+        chips.append(_pill(trab_txt, cor_trabalho_adaptativa(pt_tipo, pt_cor)))
+
+    corpo_card: list[ft.Control] = [
+        topo_row,
+        desc_ctrl,
+        ft.Row(controls=chips, spacing=6, run_spacing=6, wrap=True),
+    ]
+
+    if campos_faltantes:
+        bg_w, fg_w = estilo_badge_adaptativo(T.WARNING)
+        corpo_card.append(
+            ft.Container(
+                content=ft.Text(
+                    "⚠ " + " · ".join(campos_faltantes),
+                    size=11.5,
+                    color=fg_w,
+                    weight=ft.FontWeight.W_500,
+                ),
+                bgcolor=bg_w,
+                border_radius=8,
+                padding=pad(h=8, v=5),
+            )
+        )
+
+    return ft.Container(
+        content=ft.Column(controls=corpo_card, spacing=8),
+        bgcolor=T.SURFACE_ALT,
+        border=borda(1, T.BORDER if completo else T.WARNING),
+        border_radius=12,
+        padding=pad(h=12, v=10),
+    )
+
+
 # =============================================================================
 # CONSTRUTOR PRINCIPAL DA VIEW /voz
 # =============================================================================
 def construir_view_voz(page: ft.Page) -> ft.View:
     """
-    Constrói a tela dedicada /voz (standalone, sem Shell, carregamento instantâneo).
+    Constrói a tela dedicada /voz V2 (standalone, sem Shell, carregamento instantâneo,
+    suporte a múltiplos lançamentos e prévia empilhada editável).
     """
     mobile = is_mobile(page)
     modo_web = bool(getattr(page, "web", False))
@@ -241,11 +497,17 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         "ultimo_chunk_ts": 0.0,
         "contexto": None,
         "contexto_carregando": False,
-        "resultado": None,
+        "itens_preview": [],         # list[VoiceParseResult]
+        "transcricao_atual": "",
+        "avisos_lote": [],
+        "latencia_ms": 0,
+        "provedor_atual": "",
+        "item_editando_idx": None,
         "origem_atual": "voz",       # voz | texto
         "erro_msg": "",
         "aviso_mic": "",
         "mostrar_texto_rapido": False,
+        "mostrar_dica_pwa": False,
         "salvando": False,
         "inbox_count": 0,
         "desmontado": False,
@@ -458,7 +720,6 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         cor_barra = _cor_viz_ativa if ativo else T.BORDER
         fase_onda = (agora * 8.0) % 6.28
         for idx, (barra, peso) in enumerate(zip(viz_barras, _BARRAS_PESOS)):
-            # Leve variação orgânica entre barras enquanto há voz ativa
             fator_org = 0.86 + 0.14 * ((idx + int(fase_onda)) % 3) / 2.0 if ativo else 1.0
             altura = int(8 + (30 * n * peso * fator_org))
             barra.height = max(8, min(38, altura))
@@ -479,7 +740,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
 
     campo_texto_rapido = ft.TextField(
         **campo_estilo(
-            hint_text='Ex: "50 de gasolina na caixinha Moto no Pix"',
+            hint_text='Ex: "Fiz 180 no iFood e gastei 45 de gasolina na moto no Pix"',
             multiline=True,
             min_lines=2,
             max_lines=4,
@@ -507,13 +768,11 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                 pulse_ring.scale = ft.Scale(1.20 if estado["pulso_ativo"] else 1.0)
                 pulse_ring.opacity = 0.12 if estado["pulso_ativo"] else 0.28
                 if estado["modo_web_stream"]:
-                    # Se não chegou chunk recente (>0.4s), retorna barras ao repouso
                     if (time.monotonic() - estado["ultimo_chunk_ts"]) > 0.40:
                         _atualizar_visualizador(0.0, forcar=True)
                     else:
                         _safe_update()
                 else:
-                    # Desktop: feedback suave do equalizador durante a gravação
                     _atualizar_visualizador(0.45 if estado["pulso_ativo"] else 0.22, forcar=True)
         except asyncio.CancelledError:
             pass
@@ -560,11 +819,24 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             return rec, True
         return None, False
 
-    # Registro antecipado do AudioRecorder na montagem da view para que o cliente
-    # Web/Mobile já tenha o serviço montado antes do 1º toque no microfone.
     _obter_ou_criar_recorder()
 
-    # ── Pipeline IA (Áudio ou Texto) -> Preview Obrigatório ──────────────────
+    def _aplicar_lote_preview(lote: Any, origem: str) -> None:
+        itens = list(getattr(lote, "itens", None) or [])
+        if not itens:
+            raise VoiceAIError(
+                "Não consegui identificar nenhum lançamento. Tente falar o valor e o que foi."
+            )
+        estado["itens_preview"] = itens
+        estado["transcricao_atual"] = str(getattr(lote, "transcricao", "") or "").strip()
+        estado["avisos_lote"] = list(getattr(lote, "avisos", None) or [])
+        estado["latencia_ms"] = int(getattr(lote, "latencia_ms", 0) or 0)
+        estado["provedor_atual"] = str(getattr(lote, "provedor", "") or "")
+        estado["item_editando_idx"] = None
+        estado["origem_atual"] = origem
+        estado["fase"] = "preview"
+
+    # ── Pipeline IA em Lote (Áudio ou Texto) -> Preview Empilhado ────────────
     async def _processar_bytes_audio(audio_bytes: bytes, mime_type: str):
         estado["fase"] = "processing"
         estado["origem_atual"] = "voz"
@@ -573,11 +845,10 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         try:
             contexto = await _garantir_contexto()
             svc = obter_voice_service()
-            resultado = await asyncio.to_thread(
-                svc.processar_audio, audio_bytes, mime_type, contexto
+            lote = await asyncio.to_thread(
+                svc.processar_audio_lote, audio_bytes, mime_type, contexto
             )
-            estado["resultado"] = resultado
-            estado["fase"] = "preview"
+            _aplicar_lote_preview(lote, "voz")
         except VoiceAIError as exc:
             estado["erro_msg"] = str(exc)
             estado["fase"] = "error"
@@ -602,10 +873,9 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         try:
             contexto = await _garantir_contexto()
             svc = obter_voice_service()
-            resultado = await asyncio.to_thread(svc.processar_texto, texto, contexto)
+            lote = await asyncio.to_thread(svc.processar_texto_lote, texto, contexto)
             campo_texto_rapido.value = ""
-            estado["resultado"] = resultado
-            estado["fase"] = "preview"
+            _aplicar_lote_preview(lote, "texto")
         except VoiceAIError as exc:
             estado["erro_msg"] = str(exc)
             estado["fase"] = "error"
@@ -630,7 +900,6 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             _renderizar_palco()
             return
 
-        # Se o serviço foi anexado agora, sincroniza com o cliente antes de invocar métodos.
         if recem_criado:
             _safe_update()
 
@@ -723,9 +992,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                 _renderizar_palco()
                 return
 
-        # ── Modo Web/PWA: áudio capturado via streaming PCM16 em RAM ──────────
         if estado["modo_web_stream"]:
-            # Pequena margem para chegada do último frame WebSocket em rede móvel
             if not estado["pcm_chunks"]:
                 await asyncio.sleep(0.15)
             estado["capturando_stream"] = False
@@ -755,7 +1022,6 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             await _processar_bytes_audio(audio_bytes, "audio/wav")
             return
 
-        # ── Modo Desktop / Nativo: leitura efêmera de arquivo temporário ──────
         caminho_final = str(output_path or temp_path or "").strip()
 
         if not caminho_final or caminho_final.startswith("blob:") or caminho_final.startswith("http"):
@@ -852,32 +1118,69 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         estado["mostrar_texto_rapido"] = not estado["mostrar_texto_rapido"]
         _renderizar_palco()
 
+    def _alternar_dica_pwa(_=None):
+        estado["mostrar_dica_pwa"] = not estado["mostrar_dica_pwa"]
+        _renderizar_palco()
+
     def _voltar_para_mic(_=None):
-        estado["resultado"] = None
+        estado["itens_preview"] = []
+        estado["transcricao_atual"] = ""
+        estado["avisos_lote"] = []
+        estado["item_editando_idx"] = None
         estado["erro_msg"] = ""
         estado["fase"] = "idle"
         _renderizar_palco()
 
-    # ── Ação Preview: Enviar p/ Sininho ───────────────────────────────────────
-    async def _enviar_para_sininho(_=None):
-        resultado = estado.get("resultado")
-        if resultado is None or estado["salvando"]:
+    # ── Ações da Prévia Empilhada (Editar / Excluir / Enviar Lote) ───────────
+    def _abrir_edicao_item(idx: int):
+        if estado["salvando"]:
+            return
+        if 0 <= idx < len(estado["itens_preview"]):
+            estado["item_editando_idx"] = idx
+            _renderizar_palco()
+
+    def _fechar_edicao_item(_=None):
+        estado["item_editando_idx"] = None
+        _renderizar_palco()
+
+    def _excluir_item_preview(idx: int):
+        if estado["salvando"]:
+            return
+        if 0 <= idx < len(estado["itens_preview"]):
+            estado["itens_preview"].pop(idx)
+            if estado["item_editando_idx"] == idx:
+                estado["item_editando_idx"] = None
+            elif estado["item_editando_idx"] is not None and estado["item_editando_idx"] > idx:
+                estado["item_editando_idx"] -= 1
+            if not estado["itens_preview"]:
+                _voltar_para_mic()
+            else:
+                _renderizar_palco()
+
+    async def _enviar_lote_para_sininho(_=None):
+        itens = list(estado.get("itens_preview") or [])
+        if not itens or estado["salvando"]:
             return
         estado["salvando"] = True
+        estado["item_editando_idx"] = None
         _renderizar_palco()
         try:
             await asyncio.to_thread(
-                salvar_rascunho_inbox,
-                resultado,
+                salvar_lote_rascunhos_inbox,
+                itens,
                 estado.get("origem_atual") or "voz",
             )
-            estado["resultado"] = None
+            qtd = len(itens)
+            estado["itens_preview"] = []
+            estado["transcricao_atual"] = ""
+            estado["avisos_lote"] = []
             estado["fase"] = "idle"
-            mostrar_feedback(
-                page,
-                "Enviado para o Sininho! Revise e aprove quando quiser.",
-                "sucesso",
+            msg_ok = (
+                "1 lançamento enviado para o Sininho! Revise e aprove quando quiser."
+                if qtd == 1
+                else f"{qtd} lançamentos enviados para o Sininho! Revise e aprove quando quiser."
             )
+            mostrar_feedback(page, msg_ok, "sucesso")
             await _atualizar_badge_inbox()
             _notificar_badge_shell(page)
         except Exception as exc:
@@ -885,6 +1188,192 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         finally:
             estado["salvando"] = False
             _renderizar_palco()
+
+    # ── Editor Compacto Inline de um Item na Prévia ──────────────────────────
+    def _montar_editor_inline_item(idx: int, item: VoiceParseResult) -> ft.Container:
+        ctx = estado.get("contexto")
+        dados = dict(getattr(item, "dados_estruturados", None) or {})
+
+        contas_ctx = list(getattr(ctx, "contas", None) or []) if ctx else []
+        cartoes_ctx = list(getattr(ctx, "cartoes", None) or []) if ctx else []
+        caixinhas_ctx = list(getattr(ctx, "caixinhas", None) or []) if ctx else []
+        cats_ctx = list(getattr(ctx, "categorias", None) or []) if ctx else []
+        subs_ctx = list(getattr(ctx, "subcategorias", None) or []) if ctx else []
+        potes_ctx = list(getattr(ctx, "potes", None) or []) if ctx else []
+
+        dd_tipo = ft.Dropdown(
+            label="Tipo",
+            value=str(dados.get("tipo") or "Despesa"),
+            options=[
+                ft.dropdown.Option("Despesa", "Despesa"),
+                ft.dropdown.Option("Receita", "Receita"),
+            ],
+            dense=True,
+            expand=True,
+        )
+        txt_valor = ft.TextField(
+            **campo_estilo(
+                label="Valor (R$)",
+                value=str(dados.get("valor") or ""),
+                keyboard_type=ft.KeyboardType.NUMBER,
+            ),
+            dense=True,
+            expand=True,
+        )
+        txt_desc = ft.TextField(
+            **campo_estilo(
+                label="Descrição",
+                value=str(dados.get("descricao") or ""),
+            ),
+            dense=True,
+        )
+        dd_forma = ft.Dropdown(
+            label="Pagamento",
+            value=str(dados.get("forma_movimentacao") or "Pix"),
+            options=[
+                ft.dropdown.Option(f, "DemBox" if f == "Caixinha" else f)
+                for f in ("Pix", "Débito", "Crédito", "Dinheiro", "Caixinha")
+            ],
+            dense=True,
+            expand=True,
+        )
+        dd_conta = ft.Dropdown(
+            label="Conta",
+            value=str(dados.get("conta_id") or ""),
+            options=[ft.dropdown.Option("", "— Nenhuma —")]
+            + [ft.dropdown.Option(str(c["id"]), str(c.get("nome") or "Conta")) for c in contas_ctx if c.get("id")],
+            dense=True,
+            expand=True,
+        )
+        dd_cartao = ft.Dropdown(
+            label="Cartão",
+            value=str(dados.get("cartao_id") or ""),
+            options=[ft.dropdown.Option("", "— Nenhum —")]
+            + [ft.dropdown.Option(str(c["id"]), str(c.get("nome") or "Cartão")) for c in cartoes_ctx if c.get("id")],
+            dense=True,
+            expand=True,
+        )
+        dd_caixinha = ft.Dropdown(
+            label="DemBox",
+            value=str(dados.get("caixinha_id") or ""),
+            options=[ft.dropdown.Option("", "— Nenhum —")]
+            + [ft.dropdown.Option(str(cx["id"]), str(cx.get("nome") or "DemBox")) for cx in caixinhas_ctx if cx.get("id")],
+            dense=True,
+            expand=True,
+        )
+
+        cat_inicial = str(dados.get("categoria_id") or "")
+        sub_inicial = str(dados.get("subcategoria_id") or "")
+
+        def _opcoes_sub(cat_id_sel: str) -> list[ft.dropdown.Option]:
+            opts = [ft.dropdown.Option("", "— Em branco (escolher depois) —")]
+            for s in subs_ctx:
+                if not s.get("id"):
+                    continue
+                if cat_id_sel and str(s.get("categoria_id") or "") != cat_id_sel:
+                    continue
+                opts.append(ft.dropdown.Option(str(s["id"]), str(s.get("nome") or "Subcategoria")))
+            return opts
+
+        dd_sub = ft.Dropdown(
+            label="Subcategoria (opcional)",
+            value=sub_inicial,
+            options=_opcoes_sub(cat_inicial),
+            dense=True,
+            expand=True,
+        )
+
+        def _ao_mudar_cat(e):
+            novo_cat = str(e.control.value or "")
+            dd_sub.options = _opcoes_sub(novo_cat)
+            dd_sub.value = ""
+            _safe_update()
+
+        dd_cat = ft.Dropdown(
+            label="Categoria",
+            value=cat_inicial,
+            options=[ft.dropdown.Option("", "— Selecione —")]
+            + [ft.dropdown.Option(str(c["id"]), str(c.get("nome") or "Categoria")) for c in cats_ctx if c.get("id")],
+            on_select=_ao_mudar_cat,
+            dense=True,
+            expand=True,
+        )
+
+        dd_pote = ft.Dropdown(
+            label="Pote",
+            value=str(dados.get("pote_id") or ""),
+            options=[ft.dropdown.Option("", "— Automático —")]
+            + [ft.dropdown.Option(str(p["id"]), str(p.get("nome") or "Pote")) for p in potes_ctx if p.get("id")],
+            dense=True,
+            expand=True,
+        )
+
+        def _salvar_edicao(_=None):
+            if ctx is None:
+                _fechar_edicao_item()
+                return
+            forma_sel = str(dd_forma.value or "").strip() or None
+            dados_edit = dict(dados)
+            dados_edit.update({
+                "tipo": str(dd_tipo.value or "Despesa"),
+                "descricao": str(txt_desc.value or "").strip(),
+                "valor": txt_valor.value,
+                "forma_movimentacao": forma_sel,
+                "conta_id": str(dd_conta.value or "").strip() or None,
+                "cartao_id": str(dd_cartao.value or "").strip() or None,
+                "caixinha_id": str(dd_caixinha.value or "").strip() or None,
+                "categoria_id": str(dd_cat.value or "").strip() or None,
+                "subcategoria_id": str(dd_sub.value or "").strip() or None,
+                "pote_id": str(dd_pote.value or "").strip() or None,
+            })
+            novo_res = validar_e_normalizar_rascunho(
+                dados_edit,
+                ctx,
+                transcricao=estado.get("transcricao_atual") or getattr(item, "transcricao", ""),
+                provedor=getattr(item, "provedor", "gemini"),
+            )
+            estado["itens_preview"][idx] = novo_res
+            estado["item_editando_idx"] = None
+            _renderizar_palco()
+
+        return ft.Container(
+            content=ft.Column(
+                controls=[
+                    ft.Row(
+                        controls=[
+                            _pill(f"Editando #{idx + 1}", T.PRIMARY),
+                            ft.IconButton(
+                                icon=ft.Icons.CLOSE_ROUNDED,
+                                icon_size=18,
+                                icon_color=T.TEXT_MUTED,
+                                tooltip="Fechar edição",
+                                on_click=_fechar_edicao_item,
+                            ),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    ft.Row(controls=[dd_tipo, txt_valor], spacing=8),
+                    txt_desc,
+                    ft.Row(controls=[dd_forma, dd_conta], spacing=8),
+                    ft.Row(controls=[dd_cartao, dd_caixinha], spacing=8),
+                    ft.Row(controls=[dd_cat, dd_sub], spacing=8),
+                    dd_pote,
+                    ft.Row(
+                        controls=[
+                            botao_outline("Cancelar", on_click=_fechar_edicao_item),
+                            botao_primario("✓ Aplicar", on_click=_salvar_edicao, expand=True),
+                        ],
+                        spacing=8,
+                    ),
+                ],
+                spacing=10,
+            ),
+            bgcolor=T.SURFACE,
+            border=borda(1.5, T.PRIMARY),
+            border_radius=12,
+            padding=pad(all_=12),
+        )
 
     # ── Blocos visuais de cada fase ───────────────────────────────────────────
     def _montar_barra_fallbacks() -> ft.Control:
@@ -909,35 +1398,89 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                 )
             )
 
-        botoes_alt = ft.Row(
-            controls=[
-                ft.TextButton(
-                    content="Enviar áudio gravado",
-                    icon=ft.Icons.UPLOAD_FILE_ROUNDED,
-                    on_click=_enviar_arquivo_audio,
-                    style=ft.ButtonStyle(
-                        color=T.TEXT_MUTED,
-                        icon_color=T.TEXT_MUTED,
-                        text_style=ft.TextStyle(size=12.5, weight=ft.FontWeight.W_600),
-                    ),
+        botoes_linha: list[ft.Control] = [
+            ft.TextButton(
+                content="Enviar áudio gravado",
+                icon=ft.Icons.UPLOAD_FILE_ROUNDED,
+                on_click=_enviar_arquivo_audio,
+                style=ft.ButtonStyle(
+                    color=T.TEXT_MUTED,
+                    icon_color=T.TEXT_MUTED,
+                    text_style=ft.TextStyle(size=12.5, weight=ft.FontWeight.W_600),
                 ),
+            ),
+            ft.Text("·", color=T.BORDER, size=14),
+            ft.TextButton(
+                content="Digitar / ditar rápido",
+                icon=ft.Icons.KEYBOARD_ALT_OUTLINED,
+                on_click=_alternar_texto_rapido,
+                style=ft.ButtonStyle(
+                    color=T.PRIMARY if estado["mostrar_texto_rapido"] else T.TEXT_MUTED,
+                    icon_color=T.PRIMARY if estado["mostrar_texto_rapido"] else T.TEXT_MUTED,
+                    text_style=ft.TextStyle(size=12.5, weight=ft.FontWeight.W_600),
+                ),
+            ),
+        ]
+
+        if modo_web:
+            botoes_linha.extend([
                 ft.Text("·", color=T.BORDER, size=14),
                 ft.TextButton(
-                    content="Digitar / ditar rápido",
-                    icon=ft.Icons.KEYBOARD_ALT_OUTLINED,
-                    on_click=_alternar_texto_rapido,
+                    content="Atalho 1-toque",
+                    icon=ft.Icons.ADD_TO_HOME_SCREEN_ROUNDED,
+                    on_click=_alternar_dica_pwa,
                     style=ft.ButtonStyle(
-                        color=T.PRIMARY if estado["mostrar_texto_rapido"] else T.TEXT_MUTED,
-                        icon_color=T.PRIMARY if estado["mostrar_texto_rapido"] else T.TEXT_MUTED,
+                        color=T.INFO if estado["mostrar_dica_pwa"] else T.TEXT_MUTED,
+                        icon_color=T.INFO if estado["mostrar_dica_pwa"] else T.TEXT_MUTED,
                         text_style=ft.TextStyle(size=12.5, weight=ft.FontWeight.W_600),
                     ),
                 ),
-            ],
-            alignment=ft.MainAxisAlignment.CENTER,
-            spacing=4,
-            wrap=True,
+            ])
+
+        controles.append(
+            ft.Row(
+                controls=botoes_linha,
+                alignment=ft.MainAxisAlignment.CENTER,
+                spacing=4,
+                wrap=True,
+            )
         )
-        controles.append(botoes_alt)
+
+        if modo_web and estado["mostrar_dica_pwa"]:
+            bg_info, fg_info = estilo_badge_adaptativo(T.INFO)
+            controles.append(
+                ft.Container(
+                    content=ft.Row(
+                        controls=[
+                            ft.Icon(ft.Icons.INSTALL_MOBILE_ROUNDED, size=18, color=fg_info),
+                            ft.Column(
+                                controls=[
+                                    ft.Text(
+                                        "Atalho 1-toque direto no /voz",
+                                        size=12.5,
+                                        weight=ft.FontWeight.W_700,
+                                        color=fg_info,
+                                    ),
+                                    ft.Text(
+                                        "• Android (Chrome): menu ⋮ → 'Adicionar à tela inicial' (ou segure o ícone do DemBase → 'Voz').\n"
+                                        "• iPhone (Safari): toque em Compartilhar (↑) → 'Adicionar à Tela de Início'.",
+                                        size=11.5,
+                                        color=fg_info,
+                                    ),
+                                ],
+                                spacing=3,
+                                expand=True,
+                            ),
+                        ],
+                        spacing=8,
+                        vertical_alignment=ft.CrossAxisAlignment.START,
+                    ),
+                    bgcolor=bg_info,
+                    border=borda(1, T.INFO),
+                    border_radius=12,
+                    padding=pad(h=12, v=10),
+                )
+            )
 
         if estado["mostrar_texto_rapido"]:
             controles.append(
@@ -945,7 +1488,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                     content=ft.Column(
                         controls=[
                             ft.Text(
-                                "Digitar ou usar o ditado do teclado",
+                                "Digitar ou usar o ditado do teclado (1 ou vários lançamentos)",
                                 size=12.5,
                                 weight=ft.FontWeight.W_600,
                                 color=T.TEXT_PRIMARY,
@@ -954,7 +1497,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                             ft.Row(
                                 controls=[
                                     botao_primario(
-                                        "Entender lançamento",
+                                        "Entender lançamentos",
                                         icone=ft.Icons.AUTO_AWESOME_ROUNDED,
                                         on_click=_processar_texto_rapido,
                                         expand=True,
@@ -1007,7 +1550,6 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             alignment=centro(),
         )
 
-        # Cheat-sheet com os 3 exemplos naturais
         itens_exemplos = [
             ft.Container(
                 content=ft.Row(
@@ -1055,7 +1597,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             controls=[
                 ft.Container(height=4),
                 ft.Row(
-                    controls=[_pill("🎙️ 1 lançamento por vez", T.INFO)],
+                    controls=[_pill("🎙️ Fale 1 ou vários lançamentos", T.INFO)],
                     alignment=ft.MainAxisAlignment.CENTER,
                 ),
                 ft.Container(height=8),
@@ -1068,7 +1610,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                     text_align=ft.TextAlign.CENTER,
                 ),
                 ft.Text(
-                    "Toque novamente quando terminar. Você revisa antes de salvar.",
+                    "Toque novamente quando terminar. Você revisa os cards antes de enviar ao Sininho.",
                     size=12,
                     color=T.TEXT_MUTED,
                     text_align=ft.TextAlign.CENTER,
@@ -1111,7 +1653,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             controls=[
                 ft.Container(height=10),
                 ft.Row(
-                    controls=[_pill("● Gravando · 1 lançamento por vez", T.ERROR)],
+                    controls=[_pill("● Gravando · 1 ou vários lançamentos", T.ERROR)],
                     alignment=ft.MainAxisAlignment.CENTER,
                 ),
                 ft.Container(height=14),
@@ -1126,7 +1668,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                     text_align=ft.TextAlign.CENTER,
                 ),
                 ft.Text(
-                    "Diga o valor, o que foi, a forma de pagamento e a conta/cartão.",
+                    "Pode falar vários gastos ou ganhos seguidos (valor, o que foi e forma de pagamento).",
                     size=12,
                     color=T.TEXT_MUTED,
                     text_align=ft.TextAlign.CENTER,
@@ -1150,14 +1692,14 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                     ft.ProgressRing(width=44, height=44, stroke_width=4, color=T.PRIMARY),
                     ft.Container(height=6),
                     ft.Text(
-                        "Entendendo seu lançamento...",
+                        "Entendendo seus lançamentos...",
                         size=16,
                         weight=ft.FontWeight.W_700,
                         color=T.TEXT_PRIMARY,
                         text_align=ft.TextAlign.CENTER,
                     ),
                     ft.Text(
-                        "Transcrevendo e identificando conta, cartão, categoria e pote.",
+                        "Transcrevendo e identificando contas, cartões, categorias, potes e trabalho.",
                         size=12.5,
                         color=T.TEXT_MUTED,
                         text_align=ft.TextAlign.CENTER,
@@ -1173,54 +1715,27 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             alignment=centro(),
         )
 
-    def _linha_campo(rotulo: str, valor_ctrl: ft.Control) -> ft.Row:
-        return ft.Row(
-            controls=[
-                ft.Text(rotulo, size=12, color=T.TEXT_MUTED, width=116),
-                ft.Container(content=valor_ctrl, expand=True),
-            ],
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=8,
-        )
-
-    def _valor_ou_faltante(texto: str, texto_faltante: str = "Não identificado") -> ft.Control:
-        if texto:
-            return ft.Text(texto, size=13.5, weight=ft.FontWeight.W_600, color=T.TEXT_PRIMARY)
-        return _pill(f"⚠ {texto_faltante}", T.WARNING)
-
     def _montar_palco_preview() -> ft.Control:
-        res = estado["resultado"]
-        transcricao = str(getattr(res, "transcricao", "") or "").strip()
-        dados = getattr(res, "dados_estruturados", None) or {}
-        labels = dados.get("_labels") if isinstance(dados.get("_labels"), dict) else {}
-        campos_faltantes: list[str] = list(getattr(res, "campos_faltantes", None) or [])
-        avisos: list[str] = list(getattr(res, "avisos", None) or [])
-        completo = bool(getattr(res, "completo", False)) and len(campos_faltantes) == 0
+        itens: list[VoiceParseResult] = list(estado.get("itens_preview") or [])
+        transcricao = str(estado.get("transcricao_atual") or "").strip()
+        avisos: list[str] = list(estado.get("avisos_lote") or [])
+        lat_ms = int(estado.get("latencia_ms") or 0)
 
-        tipo = str(dados.get("tipo") or "Despesa")
-        eh_receita = tipo.lower() == "receita"
-        tipo_cor = T.RECEITA if eh_receita else T.DESPESA
-        descricao = str(dados.get("descricao") or "").strip()
-        valor_raw = dados.get("valor")
-        valor_fmt = _fmt_brl(valor_raw)
-        data_fmt = _fmt_data_segura(dados.get("data"))
-        forma = str(dados.get("forma_movimentacao") or "").strip()
-        total_parcelas = int(dados.get("total_parcelas") or 1)
-        competencia_fmt = _fmt_competencia(dados.get("competencia_mes"))
+        total = len(itens)
+        prontos = sum(
+            1 for it in itens
+            if bool(getattr(it, "completo", False)) and not (getattr(it, "campos_faltantes", None) or [])
+        )
+        todos_prontos = total > 0 and prontos == total
 
-        conta_nome = str(labels.get("conta_nome") or "").strip()
-        cartao_nome = str(labels.get("cartao_nome") or "").strip()
-        caixinha_nome = str(labels.get("caixinha_nome") or "").strip()
-        categoria_nome = str(labels.get("categoria_nome") or "").strip()
-        subcategoria_nome = str(labels.get("subcategoria_nome") or "").strip()
-        pote_nome = str(labels.get("pote_nome") or "").strip()
-        pote_pos_raw = labels.get("pote_posicao")
-        try:
-            pote_pos = int(pote_pos_raw) if pote_pos_raw is not None else None
-        except (TypeError, ValueError):
-            pote_pos = None
+        resumo_txt = (
+            f"1 lançamento identificado · {'pronto' if prontos == 1 else 'revisar'}"
+            if total == 1
+            else f"{total} lançamentos identificados · {prontos} prontos"
+        )
+        if lat_ms > 0:
+            resumo_txt += f" · {lat_ms / 1000:.1f}s"
 
-        # Bloco transcrição literal
         bloco_transcricao = ft.Container(
             content=ft.Row(
                 controls=[
@@ -1230,7 +1745,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                             ft.Text("Você disse:", size=11, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
                             ft.Text(
                                 f'"{transcricao}"' if transcricao else "(sem transcrição)",
-                                size=13.5,
+                                size=13,
                                 italic=True,
                                 color=T.TEXT_PRIMARY,
                             ),
@@ -1248,105 +1763,6 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             padding=pad(h=12, v=10),
         )
 
-        # Montagem das linhas estruturadas
-        linhas_campos: list[ft.Control] = [
-            _linha_campo("Tipo", _pill(tipo, tipo_cor)),
-            _linha_campo("Descrição", _valor_ou_faltante(descricao, "Falta descrição")),
-            _linha_campo(
-                "Valor",
-                ft.Text(valor_fmt, size=16, weight=ft.FontWeight.W_700, color=tipo_cor)
-                if valor_fmt
-                else _pill("⚠ Falta valor", T.WARNING),
-            ),
-        ]
-
-        if data_fmt:
-            linhas_campos.append(_linha_campo("Data", ft.Text(data_fmt, size=13, color=T.TEXT_PRIMARY)))
-
-        # Forma + Conta / Cartão / DemBox
-        meio_ctrl: ft.Control
-        if forma == "Caixinha":
-            if caixinha_nome:
-                meio_ctrl = ft.Text(
-                    f"DemBox · {caixinha_nome}",
-                    size=13.5,
-                    weight=ft.FontWeight.W_600,
-                    color=T.TEXT_PRIMARY,
-                )
-            else:
-                meio_ctrl = _pill("⚠ Falta definir o DemBox", T.WARNING)
-        elif forma == "Crédito":
-            if cartao_nome:
-                meio_ctrl = ft.Text(
-                    f"Crédito · {cartao_nome}",
-                    size=13.5,
-                    weight=ft.FontWeight.W_600,
-                    color=T.TEXT_PRIMARY,
-                )
-            else:
-                meio_ctrl = _pill("⚠ Falta definir o cartão", T.WARNING)
-        elif forma:
-            if conta_nome:
-                meio_ctrl = ft.Text(
-                    f"{forma} · {conta_nome}",
-                    size=13.5,
-                    weight=ft.FontWeight.W_600,
-                    color=T.TEXT_PRIMARY,
-                )
-            else:
-                meio_ctrl = ft.Row(
-                    controls=[
-                        ft.Text(forma, size=13.5, weight=ft.FontWeight.W_600, color=T.TEXT_PRIMARY),
-                        _pill("⚠ Falta definir a conta", T.WARNING),
-                    ],
-                    spacing=6,
-                    wrap=True,
-                )
-        else:
-            meio_ctrl = _pill("⚠ Falta forma / conta", T.WARNING)
-        linhas_campos.append(_linha_campo("Pagamento", meio_ctrl))
-
-        # Parcelas (somente se > 1)
-        if total_parcelas > 1:
-            parc_txt = f"{total_parcelas}x"
-            try:
-                v_num = float(valor_raw or 0)
-                if v_num > 0:
-                    parc_txt = f"{total_parcelas}x de R$ {formatar_moeda_input(v_num / total_parcelas)}"
-            except (TypeError, ValueError):
-                pass
-            linhas_campos.append(_linha_campo("Parcelas", _pill(parc_txt, T.INFO)))
-
-        # Categoria / Subcategoria
-        if categoria_nome:
-            cat_txt = f"{emoji_categoria(categoria_nome)} {categoria_nome}"
-            if subcategoria_nome:
-                cat_txt += f" › {subcategoria_nome}"
-            cat_ctrl = _pill(cat_txt, cor_categoria_adaptativa(categoria_nome))
-        else:
-            cat_ctrl = _pill("⚠ Falta definir a categoria", T.WARNING)
-        linhas_campos.append(_linha_campo("Categoria", cat_ctrl))
-
-        # Pote canônico (somente para Despesa, nunca "6 Potes" genérico)
-        if not eh_receita:
-            p_nome_exib = pote_nome or (nome_pote_padrao(pote_pos) if pote_pos else "")
-            if p_nome_exib:
-                p_emoji = emoji_pote(pote_pos, p_nome_exib)
-                p_cor = cor_pote_adaptativa(pote_pos, p_nome_exib)
-                pote_ctrl = _pill(f"{p_emoji} {p_nome_exib}", p_cor)
-            else:
-                pote_ctrl = _pill("⚠ Falta definir o pote", T.WARNING)
-            linhas_campos.append(_linha_campo("Pote", pote_ctrl))
-
-        # Competência Pote 6 (quando presente)
-        if competencia_fmt:
-            linhas_campos.append(
-                _linha_campo(
-                    "Competência",
-                    _pill(f"📅 {competencia_fmt}", cor_pote_adaptativa(6)),
-                )
-            )
-
         blocos_preview: list[ft.Control] = [
             ft.Row(
                 controls=[
@@ -1357,17 +1773,15 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                         color=T.TEXT_PRIMARY,
                         expand=True,
                     ),
-                    _pill(
-                        "✓ Pronto p/ aprovar" if completo else "⚠ Faltam dados",
-                        T.PRIMARY if completo else T.WARNING,
-                    ),
+                    _pill(resumo_txt, T.PRIMARY if todos_prontos else T.WARNING),
                 ],
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                wrap=True,
+                spacing=6,
             ),
             bloco_transcricao,
         ]
 
-        # Banner amigável de avisos (ex: falou mais de 1 lançamento)
         if avisos:
             bg_info, fg_info = estilo_badge_adaptativo(T.INFO)
             blocos_preview.append(
@@ -1386,57 +1800,30 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                 )
             )
 
-        # Card dos campos estruturados
-        blocos_preview.append(
-            ft.Container(
-                content=ft.Column(controls=linhas_campos, spacing=10),
-                bgcolor=T.SURFACE_ALT,
-                border=borda(1, T.BORDER),
-                border_radius=12,
-                padding=pad(all_=14),
-            )
-        )
-
-        # Caixa de destaque se houver campos faltantes
-        if campos_faltantes:
-            bg_warn, fg_warn = estilo_badge_adaptativo(T.WARNING)
-            blocos_preview.append(
-                ft.Container(
-                    content=ft.Row(
-                        controls=[
-                            ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, size=18, color=fg_warn),
-                            ft.Column(
-                                controls=[
-                                    ft.Text(
-                                        "Você pode enviar mesmo assim e completar no Sininho:",
-                                        size=12,
-                                        weight=ft.FontWeight.W_600,
-                                        color=fg_warn,
-                                    ),
-                                    ft.Text(
-                                        "\n".join(f"• {c}" for c in campos_faltantes),
-                                        size=11.5,
-                                        color=fg_warn,
-                                    ),
-                                ],
-                                spacing=3,
-                                expand=True,
-                            ),
-                        ],
-                        spacing=8,
-                        vertical_alignment=ft.CrossAxisAlignment.START,
-                    ),
-                    bgcolor=bg_warn,
-                    border=borda(1, T.WARNING),
-                    border_radius=10,
-                    padding=pad(h=12, v=10),
+        # Cards compactos empilhados (ou editor inline no índice selecionado)
+        cards_empilhados: list[ft.Control] = []
+        edit_idx = estado.get("item_editando_idx")
+        for idx, item in enumerate(itens):
+            if edit_idx == idx:
+                cards_empilhados.append(_montar_editor_inline_item(idx, item))
+            else:
+                cards_empilhados.append(
+                    montar_card_preview_item(
+                        idx,
+                        item,
+                        contexto=estado.get("contexto"),
+                        on_editar=_abrir_edicao_item,
+                        on_excluir=_excluir_item_preview,
+                        ocupado=estado["salvando"],
+                    )
                 )
-            )
 
-        # Ações obrigatórias do Preview
+        blocos_preview.append(ft.Column(controls=cards_empilhados, spacing=10))
+
+        # Rodapé de ações em 1 clique
         btn_enviar = botao_primario(
-            "Enviando..." if estado["salvando"] else "✓ Enviar p/ Sininho",
-            on_click=None if estado["salvando"] else _enviar_para_sininho,
+            _rotulo_botao_enviar_lote(total, salvando=estado["salvando"]),
+            on_click=None if estado["salvando"] else _enviar_lote_para_sininho,
             expand=True,
         )
         btn_regravar = botao_outline(
@@ -1455,7 +1842,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         return ft.Container(
             content=ft.Column(controls=blocos_preview, spacing=12),
             bgcolor=T.SURFACE,
-            border=borda(1, T.BORDER if completo else T.WARNING),
+            border=borda(1, T.BORDER if todos_prontos else T.WARNING),
             border_radius=16,
             padding=pad(all_=16),
         )
