@@ -19,6 +19,7 @@ import inspect
 import os
 from pathlib import Path
 import tempfile
+import time
 import uuid
 from typing import Any, Optional
 
@@ -55,6 +56,7 @@ from services.inbox_service import (
 from services.voice_ai import VoiceAIError, obter_voice_service
 try:
     from services.voice_ai.audio_capture import (
+        calcular_nivel_pcm16,
         criar_gravador_flet,
         detectar_mime_audio,
         extrair_chunk_pcm16,
@@ -64,6 +66,7 @@ try:
     )
 except ImportError:
     from services.voice_ai.audio_capture import (
+        calcular_nivel_pcm16,
         criar_gravador_flet,
         detectar_mime_audio,
         extrair_chunk_pcm16,
@@ -232,6 +235,10 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         "pcm_bytes_total": 0,
         "stream_sample_rate": 16000,
         "stream_channels": 1,
+        "nivel_voz": 0.0,
+        "voz_detectada": False,
+        "ultimo_update_viz": 0.0,
+        "ultimo_chunk_ts": 0.0,
         "contexto": None,
         "contexto_carregando": False,
         "resultado": None,
@@ -395,6 +402,81 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         animate_opacity=ft.Animation(600, ft.AnimationCurve.EASE_IN_OUT),
     )
 
+    # ── Visualizador de ondas sonoras em tempo real (7 barras reativas) ───────
+    _BARRAS_PESOS = (0.42, 0.72, 0.94, 1.0, 0.90, 0.68, 0.40)
+    _INTERVALO_VIZ_SEG = 0.10
+    _cor_viz_ativa = T.NEON if T.IS_DARK else T.PRIMARY
+    viz_barras: list[ft.Container] = [
+        ft.Container(
+            width=6,
+            height=8,
+            border_radius=999,
+            bgcolor=T.BORDER,
+            animate=ft.Animation(110, ft.AnimationCurve.EASE_OUT),
+        )
+        for _ in _BARRAS_PESOS
+    ]
+    viz_status_text = ft.Text(
+        "Aguardando som do microfone...",
+        size=11.5,
+        weight=ft.FontWeight.W_600,
+        color=T.TEXT_MUTED,
+        text_align=ft.TextAlign.CENTER,
+    )
+    viz_container = ft.Container(
+        content=ft.Column(
+            controls=[
+                ft.Row(
+                    controls=viz_barras,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=6,
+                    height=38,
+                ),
+                viz_status_text,
+            ],
+            spacing=4,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        bgcolor=T.SURFACE,
+        border=borda(1, T.BORDER),
+        border_radius=14,
+        padding=pad(h=18, v=8),
+    )
+
+    def _atualizar_visualizador(nivel: float, *, forcar: bool = False) -> None:
+        agora = time.monotonic()
+        if not forcar and (agora - estado["ultimo_update_viz"]) < _INTERVALO_VIZ_SEG:
+            return
+        estado["ultimo_update_viz"] = agora
+        n = max(0.0, min(1.0, float(nivel)))
+        estado["nivel_voz"] = n
+        ativo = n >= 0.04
+        if ativo:
+            estado["voz_detectada"] = True
+
+        cor_barra = _cor_viz_ativa if ativo else T.BORDER
+        fase_onda = (agora * 8.0) % 6.28
+        for idx, (barra, peso) in enumerate(zip(viz_barras, _BARRAS_PESOS)):
+            # Leve variação orgânica entre barras enquanto há voz ativa
+            fator_org = 0.86 + 0.14 * ((idx + int(fase_onda)) % 3) / 2.0 if ativo else 1.0
+            altura = int(8 + (30 * n * peso * fator_org))
+            barra.height = max(8, min(38, altura))
+            barra.bgcolor = cor_barra
+
+        if ativo:
+            viz_status_text.value = "Ouvindo sua voz..."
+            viz_status_text.color = _cor_viz_ativa
+        elif estado["voz_detectada"]:
+            viz_status_text.value = "Microfone ativo"
+            viz_status_text.color = T.TEXT_MUTED
+        else:
+            viz_status_text.value = "Aguardando som do microfone..."
+            viz_status_text.color = T.TEXT_MUTED
+
+        if estado["fase"] == "recording":
+            _safe_update()
+
     campo_texto_rapido = ft.TextField(
         **campo_estilo(
             hint_text='Ex: "50 de gasolina na caixinha Moto no Pix"',
@@ -424,7 +506,15 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                 timer_text.value = _fmt_timer(estado["segundos"])
                 pulse_ring.scale = ft.Scale(1.20 if estado["pulso_ativo"] else 1.0)
                 pulse_ring.opacity = 0.12 if estado["pulso_ativo"] else 0.28
-                _safe_update()
+                if estado["modo_web_stream"]:
+                    # Se não chegou chunk recente (>0.4s), retorna barras ao repouso
+                    if (time.monotonic() - estado["ultimo_chunk_ts"]) > 0.40:
+                        _atualizar_visualizador(0.0, forcar=True)
+                    else:
+                        _safe_update()
+                else:
+                    # Desktop: feedback suave do equalizador durante a gravação
+                    _atualizar_visualizador(0.45 if estado["pulso_ativo"] else 0.22, forcar=True)
         except asyncio.CancelledError:
             pass
 
@@ -435,10 +525,12 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         chunk = extrair_chunk_pcm16(e)
         if not chunk:
             return
-        if estado["pcm_bytes_total"] + len(chunk) > _MAX_PCM_BYTES:
-            return
-        estado["pcm_chunks"].append(chunk)
-        estado["pcm_bytes_total"] += len(chunk)
+        estado["ultimo_chunk_ts"] = time.monotonic()
+        if estado["pcm_bytes_total"] + len(chunk) <= _MAX_PCM_BYTES:
+            estado["pcm_chunks"].append(chunk)
+            estado["pcm_bytes_total"] += len(chunk)
+        nivel = calcular_nivel_pcm16(chunk)
+        _atualizar_visualizador(nivel)
 
     def _obter_ou_criar_recorder() -> tuple[Any, bool]:
         if estado["recorder"] is not None:
@@ -580,9 +672,13 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             estado["fase"] = "recording"
             estado["segundos"] = 0
             estado["pulso_ativo"] = True
+            estado["voz_detectada"] = False
+            estado["ultimo_chunk_ts"] = time.monotonic()
             timer_text.value = "00:00"
             pulse_ring.scale = ft.Scale(1.15)
             pulse_ring.opacity = 0.24
+            _atualizar_visualizador(0.0, forcar=True)
+            estado["ultimo_update_viz"] = 0.0
             _renderizar_palco()
 
             _parar_timer()
@@ -643,6 +739,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                     chunks,
                     sample_rate=estado["stream_sample_rate"],
                     channels=estado["stream_channels"],
+                    validar_silencio=True,
                 )
             except VoiceAIError as exc:
                 estado["erro_msg"] = str(exc)
@@ -1019,6 +1116,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                 ),
                 ft.Container(height=14),
                 botao_stop,
+                viz_container,
                 timer_text,
                 ft.Text(
                     "Toque novamente para finalizar",

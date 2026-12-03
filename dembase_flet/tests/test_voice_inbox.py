@@ -1006,9 +1006,14 @@ class TestCapturaMicrofoneWebEDesktop:
                 m_perm.assert_awaited_once()
                 m_start.assert_awaited_once_with()
 
-                # Simula chunks PCM16 chegando do navegador mobile via WebSocket
-                rec.on_stream(SimpleNamespace(chunk=b"\x00\x01" * 320))
-                rec.on_stream(SimpleNamespace(chunk=b"\x02\x03" * 320))
+                # Simula chunks PCM16 audíveis (~0.3s a 16kHz mono) chegando via WebSocket
+                chunk_voz = (b"\x00\x20\x00\xe0" * 1200)  # 4800 bytes (~0.15s cada)
+                rec.on_stream(SimpleNamespace(chunk=chunk_voz))
+                rec.on_stream(SimpleNamespace(chunk=chunk_voz))
+
+                # Verifica que o visualizador reagiu à voz em tempo real
+                textos_gravando = " ".join(self._coletar_textos(view))
+                assert "Ouvindo sua voz..." in textos_gravando
 
                 # 2º toque: encerra gravação, empacota WAV em RAM e processa via Gemini
                 btn_stop = self._encontrar_por_tooltip(view, "Toque novamente para finalizar")
@@ -1064,3 +1069,49 @@ class TestCapturaMicrofoneWebEDesktop:
         rec = recorders[0]
         assert rec.configuration.encoder == far.AudioEncoder.WAV
         assert rec.on_stream is None
+
+    def test_calcular_nivel_e_validacao_silencio_pcm16(self):
+        from services.voice_ai.audio_capture import calcular_nivel_pcm16
+
+        silencio = b"\x00\x00" * 4000  # 0.25s de silêncio puro
+        assert calcular_nivel_pcm16(silencio) == 0.0
+        with pytest.raises(VoiceAIError) as exc_sil:
+            pcm16_para_wav_bytes([silencio], sample_rate=16000, channels=1, validar_silencio=True)
+        assert exc_sil.value.codigo == "audio_silencioso"
+
+        curto = b"\x00\x20" * 200  # < 0.20s
+        with pytest.raises(VoiceAIError) as exc_curto:
+            pcm16_para_wav_bytes([curto], sample_rate=16000, channels=1, validar_silencio=True)
+        assert exc_curto.value.codigo == "audio_vazio"
+
+        voz_audivel = b"\x00\x20\x00\xe0" * 2000  # 0.25s audível
+        assert calcular_nivel_pcm16(voz_audivel) > 0.2
+        wav = pcm16_para_wav_bytes([voz_audivel], sample_rate=16000, channels=1, validar_silencio=True)
+        assert wav[:4] == b"RIFF"
+
+    def test_gemini_fallback_automatico_em_404_e_sanitizacao_erro(self, contexto_real: VoiceUserContext):
+        prov = GeminiVoiceProvider(api_key="AIzaSyFakeSecretKey1234567890", model="modelo-inexistente-xyz")
+        fake_client = mock.MagicMock()
+        # 1ª chamada (modelo custom) falha com 404; 2ª chamada (fallback gemini-2.5-flash) sucede!
+        fake_client.models.generate_content.side_effect = [
+            RuntimeError("404 NOT_FOUND: models/modelo-inexistente-xyz is not found"),
+            SimpleNamespace(
+                text='{"inaudivel": false, "transcricao": "Almoço 40 reais", "tipo": "Despesa", "descricao": "Almoço", "valor": 40.0}'
+            ),
+        ]
+        with mock.patch("google.genai.Client", return_value=fake_client):
+            dados = prov.extrair_texto("Almoço 40 reais", contexto_real)
+        assert dados["descricao"] == "Almoço"
+        assert fake_client.models.generate_content.call_count == 2
+
+        # Erro genérico sanitiza chave de API e não vaza segredo
+        fake_client_err = mock.MagicMock()
+        fake_client_err.models.generate_content.side_effect = RuntimeError(
+            "Falha inesperada com AIzaSyFakeSecretKey1234567890 no payload"
+        )
+        with mock.patch("google.genai.Client", return_value=fake_client_err):
+            with pytest.raises(VoiceAIError) as exc_info:
+                prov.extrair_texto("Almoço 40 reais", contexto_real)
+        assert exc_info.value.codigo == "erro_api"
+        assert "AIzaSyFakeSecretKey" not in str(exc_info.value)
+        assert "[CHAVE_OCULTA]" in str(exc_info.value)

@@ -7,8 +7,11 @@ Garante limpeza imediata de arquivos temporários (zero persistência de áudio)
 """
 from __future__ import annotations
 
+from array import array
 import io
+import math
 import os
+import sys
 import tempfile
 import wave
 from pathlib import Path
@@ -112,10 +115,41 @@ def ler_e_apagar_audio_temp(path: str) -> tuple[bytes, str]:
     return audio_bytes, mime_type
 
 
+def calcular_nivel_pcm16(pcm_bytes: bytes) -> float:
+    """
+    Calcula o nível de volume normalizado (`0.0` a `1.0`) de um bloco PCM16 little-endian.
+    Usa curva perceptual (raiz quadrada do RMS) para resposta visual natural à fala.
+    """
+    if not pcm_bytes or len(pcm_bytes) < 2:
+        return 0.0
+    n_bytes = len(pcm_bytes) - (len(pcm_bytes) % 2)
+    amostras = array("h")
+    amostras.frombytes(pcm_bytes[:n_bytes])
+    if sys.byteorder != "little":
+        amostras.byteswap()
+    if not amostras:
+        return 0.0
+    # Amostragem leve (stride) para manter custo mínimo em chunks maiores no mobile
+    passo = max(1, len(amostras) // 256)
+    soma_quad = 0.0
+    cont = 0
+    for i in range(0, len(amostras), passo):
+        v = amostras[i]
+        soma_quad += v * v
+        cont += 1
+    if cont == 0:
+        return 0.0
+    rms = math.sqrt(soma_quad / cont) / 32768.0
+    # Ganho suave para voz normal (RMS típico de fala fica entre 0.02 e 0.25)
+    nivel = min(1.0, math.sqrt(min(1.0, rms * 6.0)))
+    return round(nivel, 4)
+
+
 def pcm16_para_wav_bytes(
     pcm_chunks: bytes | bytearray | list[bytes],
     sample_rate: int = 16000,
     channels: int = 1,
+    validar_silencio: bool = False,
 ) -> bytes:
     """
     Empacota chunks brutos PCM16 (streaming do `flet_audio_recorder`) em WAV na RAM,
@@ -126,17 +160,39 @@ def pcm16_para_wav_bytes(
     else:
         raw_pcm = bytes(pcm_chunks or b"")
 
+    # Garante alinhamento exato de 2 bytes por amostra (PCM 16-bit)
+    if len(raw_pcm) % 2 != 0:
+        raw_pcm = raw_pcm[:-1]
+
     if not raw_pcm:
         raise VoiceAIError(
-            "Áudio vazio ou inaudível. Tente gravar novamente.",
+            "Nenhum som foi captado pelo microfone. Fale mais perto do aparelho e tente novamente.",
             codigo="audio_vazio",
         )
 
+    sr = max(8000, int(sample_rate))
+    ch = max(1, int(channels))
+
+    if validar_silencio:
+        duracao_seg = len(raw_pcm) / float(sr * ch * 2)
+        if duracao_seg < 0.20:
+            raise VoiceAIError(
+                "Áudio muito curto ou nenhum som foi captado pelo microfone. "
+                "Toque para gravar, fale o lançamento e depois toque para parar.",
+                codigo="audio_vazio",
+            )
+        if calcular_nivel_pcm16(raw_pcm) < 0.015:
+            raise VoiceAIError(
+                "Nenhum som foi captado pelo microfone (áudio em silêncio). "
+                "Verifique se o microfone do aparelho não está mudo ou bloqueado e tente novamente.",
+                codigo="audio_silencioso",
+            )
+
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
-        wf.setnchannels(max(1, int(channels)))
+        wf.setnchannels(ch)
         wf.setsampwidth(2)  # PCM 16-bit = 2 bytes
-        wf.setframerate(max(8000, int(sample_rate)))
+        wf.setframerate(sr)
         wf.writeframes(raw_pcm)
     return buf.getvalue()
 

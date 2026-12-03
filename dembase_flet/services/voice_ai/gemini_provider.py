@@ -23,7 +23,19 @@ try:
 except Exception:
     pass
 
-_MODELO_PADRAO = "gemini-3.5-flash-lite"
+_MODELO_PADRAO = "gemini-2.5-flash"
+_MODELOS_FALLBACK = ("gemini-2.5-flash", "gemini-2.5-flash-lite")
+
+
+def _sanitizar_detalhe_erro(exc: Exception, limite: int = 140) -> str:
+    """Remove possíveis segredos/chaves de uma mensagem de erro para exibição segura."""
+    texto = str(exc or "").replace("\r", " ").replace("\n", " ").strip()
+    texto = re.sub(r"AIza[0-9A-Za-z\-_]{10,}", "[CHAVE_OCULTA]", texto)
+    texto = re.sub(r"(?i)(api[_-]?key\s*[=:]\s*)[^\s,;\"']+", r"\1[OCULTA]", texto)
+    texto = re.sub(r"\s+", " ", texto).strip()
+    if len(texto) > limite:
+        texto = texto[: limite - 1].rstrip() + "…"
+    return texto
 
 
 def _resumir_contexto_para_prompt(contexto: VoiceUserContext) -> dict[str, Any]:
@@ -167,8 +179,17 @@ def _extrair_json_resposta(texto: str) -> dict[str, Any]:
     return parsed
 
 
-def _traduzir_erro_api(exc: Exception) -> VoiceAIError:
+def _eh_erro_modelo_indisponivel(exc: Exception) -> bool:
     msg = str(exc or "").lower()
+    return any(
+        k in msg
+        for k in ("404", "not_found", "not found", "is not found", "model_not_found")
+    )
+
+
+def _traduzir_erro_api(exc: Exception, *, modelo: str = "") -> VoiceAIError:
+    msg = str(exc or "").lower()
+    detalhe = _sanitizar_detalhe_erro(exc)
     if any(k in msg for k in ("429", "quota", "resource_exhausted", "rate limit")):
         return VoiceAIError(
             "Limite temporário da IA atingido. Aguarde alguns instantes e tente novamente.",
@@ -176,16 +197,34 @@ def _traduzir_erro_api(exc: Exception) -> VoiceAIError:
         )
     if any(k in msg for k in ("401", "403", "api key", "api_key", "permission_denied", "unauthenticated")):
         return VoiceAIError(
-            "Chave da IA (GEMINI_API_KEY) inválida ou sem permissão. Verifique o arquivo .env.",
+            "Chave da IA (GEMINI_API_KEY) inválida ou sem permissão. Verifique as variáveis de ambiente do servidor.",
             codigo="chave_invalida",
+        )
+    if _eh_erro_modelo_indisponivel(exc):
+        sufixo = f" ({modelo})" if modelo else ""
+        return VoiceAIError(
+            f"Modelo de IA configurado{sufixo} indisponível na API. Verifique GEMINI_VOICE_MODEL no servidor.",
+            codigo="modelo_indisponivel",
+        )
+    if any(k in msg for k in ("400", "invalid_argument", "bad request", "unsupported mime", "unable to process input")):
+        return VoiceAIError(
+            f"O áudio enviado não pôde ser reconhecido pela IA ({detalhe or 'formato inválido'}). "
+            "Tente gravar novamente falando mais perto do microfone.",
+            codigo="audio_invalido",
+        )
+    if any(k in msg for k in ("500", "502", "503", "504", "unavailable", "overloaded", "internal error")):
+        return VoiceAIError(
+            "O serviço de IA está temporariamente instável. Tente novamente em alguns segundos.",
+            codigo="servico_indisponivel",
         )
     if any(k in msg for k in ("timeout", "timed out", "connection", "network", "dns", "connecterror", "offline")):
         return VoiceAIError(
             "Sem conexão com o serviço de IA. Verifique sua internet e tente novamente.",
             codigo="erro_rede",
         )
+    sufixo_diag = f" [{detalhe}]" if detalhe else ""
     return VoiceAIError(
-        "Não foi possível processar seu comando agora. Tente novamente em instantes.",
+        f"Não foi possível processar seu comando agora{sufixo_diag}. Tente novamente em instantes.",
         codigo="erro_api",
     )
 
@@ -231,19 +270,50 @@ class GeminiVoiceProvider:
 
         try:
             client = genai.Client(api_key=api_key)
-            response = client.models.generate_content(
-                model=modelo,
-                contents=contents,
-                config=types.GenerateContentConfig(
-                    response_mime_type="application/json",
-                    temperature=0.1,
-                ),
+            cfg = types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.1,
             )
-            texto_resp = getattr(response, "text", None) or ""
+            modelos_tentar = [modelo]
+            for fb in _MODELOS_FALLBACK:
+                if fb not in modelos_tentar:
+                    modelos_tentar.append(fb)
+
+            texto_resp = ""
+            ultimo_erro: Optional[Exception] = None
+            modelo_usado = modelo
+            for idx, mod_atual in enumerate(modelos_tentar):
+                modelo_usado = mod_atual
+                try:
+                    response = client.models.generate_content(
+                        model=mod_atual,
+                        contents=contents,
+                        config=cfg,
+                    )
+                    texto_resp = getattr(response, "text", None) or ""
+                    ultimo_erro = None
+                    break
+                except Exception as exc:
+                    ultimo_erro = exc
+                    print(
+                        f"[DemBase Voz] Erro Gemini ({mod_atual}): "
+                        f"{type(exc).__name__}: {_sanitizar_detalhe_erro(exc, 240)}"
+                    )
+                    # Só tenta modelo de fallback se o erro for 404/modelo indisponível
+                    if _eh_erro_modelo_indisponivel(exc) and idx + 1 < len(modelos_tentar):
+                        continue
+                    raise _traduzir_erro_api(exc, modelo=mod_atual) from exc
+
+            if ultimo_erro is not None:
+                raise _traduzir_erro_api(ultimo_erro, modelo=modelo_usado) from ultimo_erro
         except VoiceAIError:
             raise
         except Exception as exc:
-            raise _traduzir_erro_api(exc) from exc
+            print(
+                f"[DemBase Voz] Erro inesperado Gemini ({modelo}): "
+                f"{type(exc).__name__}: {_sanitizar_detalhe_erro(exc, 240)}"
+            )
+            raise _traduzir_erro_api(exc, modelo=modelo) from exc
 
         dados = _extrair_json_resposta(texto_resp)
         if dados.get("inaudivel") is True:

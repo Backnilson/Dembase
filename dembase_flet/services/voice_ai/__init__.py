@@ -10,6 +10,7 @@ from typing import Optional
 
 from services.voice_ai.audio_capture import (
     apagar_arquivo_silencioso,
+    calcular_nivel_pcm16,
     criar_caminho_audio_temp,
     criar_gravador_flet,
     detectar_mime_audio,
@@ -98,6 +99,7 @@ __all__ = [
     "flet_audio_recorder_disponivel",
     "gravador_disponivel",
     "detectar_mime_audio",
+    "calcular_nivel_pcm16",
     "extrair_chunk_pcm16",
     "criar_caminho_audio_temp",
     "apagar_arquivo_silencioso",
