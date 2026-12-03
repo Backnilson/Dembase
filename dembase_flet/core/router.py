@@ -28,7 +28,7 @@ import flet as ft
 
 
 
-from core.constants import session_get
+from core.constants import ROTA_VOZ, session_get, session_set
 
 from core import storage
 
@@ -76,7 +76,7 @@ ROTA_COFRE                 = "/cofre"
 
 
 
-_ROTAS_SEM_SHELL = {ROTA_AUTH}
+_ROTAS_SEM_SHELL = {ROTA_AUTH, ROTA_VOZ}
 
 
 
@@ -420,6 +420,18 @@ def _build_investimentos(page: ft.Page, match: RouteMatch) -> ft.View:
     return v
 
 
+def _build_voz(page: ft.Page, match: RouteMatch) -> ft.View:
+    from views.voz_view import construir_view_voz
+    sig = inspect.signature(construir_view_voz)
+    if len(sig.parameters) >= 2:
+        v = construir_view_voz(page, match)
+    else:
+        v = construir_view_voz(page)
+    v.route = match.rota_completa
+    v.can_pop = False
+    return v
+
+
 
 
 
@@ -598,6 +610,8 @@ ROTAS_TABELA: list[RotaDef] = [
     RotaDef(ROTA_DASHBOARD,             _build_dashboard,             pai=None),
 
     RotaDef("/",                        _build_dashboard,             pai=None),
+
+    RotaDef(ROTA_VOZ,                   _build_voz,                   pai=None,                     requer_login=True),
 
     RotaDef(ROTA_LANCAMENTO,            _build_lancamento,            pai=ROTA_DASHBOARD),
 
@@ -934,6 +948,9 @@ def configurar_rotas(page: ft.Page):
         # Bloqueia qualquer rota se o usuário não realizou login
 
         if not logado:
+
+            if path_atual == ROTA_VOZ:
+                session_set(page, "rota_pos_login", ROTA_VOZ)
 
             if page.route != ROTA_AUTH:
 

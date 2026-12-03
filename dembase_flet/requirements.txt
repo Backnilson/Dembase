@@ -3,3 +3,5 @@ flet-web>=1.0.0
 supabase>=2.9.0
 python-dotenv>=1.0.0
 flet-charts>=1.0.0
+flet-audio-recorder>=1.0.1
+google-genai>=1.0.0

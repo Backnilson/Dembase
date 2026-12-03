@@ -228,7 +228,7 @@ class LancamentoForm(ft.Column):
         self.historico_memoria: list[dict] = []
 
         # Flags de controle de interação manual na sessão do modal
-        self._pote_escolhido_manualmente: bool = bool(state.lancamento_id)
+        self._pote_escolhido_manualmente: bool = bool(state.lancamento_id or state.pote_id)
         self._ultimo_termo_autofill: str = ""
         self._formatando_valor: bool = False
         self._ultimo_valor_formatado: str = formatar_moeda_input(state.valor) if (state.valor and state.valor > 0) else ""
@@ -2783,6 +2783,7 @@ class LancamentoForm(ft.Column):
         self._construir_chips_membro()
         self._construir_chips_forma()
         self._construir_chips_potes()
+        self._atualizar_visibilidade_competencia_pote6(atualizar_ui=False)
 
         # 5. Switches Fixa e Repetir: Ocultos em Transferência, Crédito e Caixinha
         mostrar_rec = (not is_transf and not is_credito and not is_caixinha)

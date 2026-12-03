@@ -11,7 +11,7 @@ from core import theme as T
 from core.theme import pad, borda, centro, mostrar_feedback, traduzir_erro_auth
 from core.router import ROTA_DASHBOARD, navegar
 from core.window_manager import ajustar_janela_principal
-from core.constants import session_clear
+from core.constants import ROTA_VOZ, session_clear, session_pop
 from core import storage
 import services.supabase_client as db
 
@@ -361,12 +361,16 @@ def criar_view_auth(page: ft.Page) -> ft.View:
                 await storage.salvar_sessao_autenticada(page, acc, ref, email=email, persistir=manter)
 
             await ajustar_janela_principal(page)
-            db.aquecer_cache()
-            try:
-                db.gerar_recorrentes_pendentes()
-            except Exception:
-                pass
-            navegar(page, ROTA_DASHBOARD)
+            rota_pos_login = session_pop(page, "rota_pos_login", None)
+            if rota_pos_login == ROTA_VOZ:
+                navegar(page, ROTA_VOZ)
+            else:
+                db.aquecer_cache()
+                try:
+                    db.gerar_recorrentes_pendentes()
+                except Exception:
+                    pass
+                navegar(page, rota_pos_login or ROTA_DASHBOARD)
         except Exception as ex:
             mostrar_feedback(page, traduzir_erro_auth(str(ex)), "erro")
             set_loading(False)

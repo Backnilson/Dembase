@@ -18,6 +18,7 @@ Adaptativo:
 
 from __future__ import annotations
 
+import asyncio
 import calendar
 
 import flet as ft
@@ -47,7 +48,7 @@ from core.periodo import (
 
 )
 
-from core.nav import voltar
+from core.nav import ir_voz, voltar
 
 from core import storage
 
@@ -134,6 +135,21 @@ def sincronizar_shell_periodo(page: ft.Page) -> None:
 
         except Exception:
 
+            pass
+
+
+def sincronizar_shell_inbox_badge(page: ft.Page, qtd: int | None = None) -> None:
+    """Atualiza o badge numérico do Sininho (Caixa de Entrada) no header do Shell."""
+    fn = getattr(page, "_shell_atualizar_inbox_badge", None)
+    if callable(fn):
+        try:
+            fn(qtd)
+        except TypeError:
+            try:
+                fn()
+            except Exception:
+                pass
+        except Exception:
             pass
 
 
@@ -585,6 +601,121 @@ def criar_shell(
 
         await abrir_lancamento_async(page, on_saved=_ao_salvar_lancamento)
 
+    # -------------------------------------------------------------------------
+    # SININHO (CAIXA DE ENTRADA / INBOX) + BOTÃO DISCRETO DE VOZ (/voz)
+    # -------------------------------------------------------------------------
+    txt_badge_inbox = ft.Text(
+        "0",
+        size=9.5,
+        weight=ft.FontWeight.BOLD,
+        color="#FFFFFF",
+        text_align=ft.TextAlign.CENTER,
+    )
+    badge_inbox = ft.Container(
+        content=txt_badge_inbox,
+        bgcolor=T.DESPESA,
+        border_radius=10,
+        padding=pad(h=4, v=1),
+        alignment=ft.Alignment(0, 0),
+        right=1 if mobile else 3,
+        top=1 if mobile else 3,
+        visible=False,
+    )
+
+    def _aplicar_contagem_inbox(qtd: int) -> None:
+        qtd_int = max(0, int(qtd or 0))
+        if qtd_int > 0:
+            txt_badge_inbox.value = "99+" if qtd_int > 99 else str(qtd_int)
+            badge_inbox.visible = True
+            btn_bell_icon.icon = ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED
+            btn_bell_icon.icon_color = T.PRIMARY
+        else:
+            txt_badge_inbox.value = "0"
+            badge_inbox.visible = False
+            btn_bell_icon.icon = ft.Icons.NOTIFICATIONS_NONE_ROUNDED
+            btn_bell_icon.icon_color = T.TEXT_MUTED
+        try:
+            btn_sininho.update()
+        except Exception:
+            try:
+                page.update()
+            except Exception:
+                pass
+
+    async def _carregar_badge_inbox_async():
+        try:
+            from services.inbox_service import contar_inbox_pendentes
+            qtd = await asyncio.to_thread(contar_inbox_pendentes)
+            _aplicar_contagem_inbox(qtd)
+        except Exception:
+            pass
+
+    def _atualizar_inbox_badge(qtd: int | None = None):
+        if qtd is not None:
+            _aplicar_contagem_inbox(qtd)
+            return
+        try:
+            loop = getattr(page, "loop", None)
+            if isinstance(loop, asyncio.AbstractEventLoop) and loop.is_running() and hasattr(page, "run_task"):
+                page.run_task(_carregar_badge_inbox_async)
+        except Exception:
+            pass
+
+    def _ao_mudar_inbox():
+        _atualizar_inbox_badge()
+        if callable(on_lancamento_saved):
+            try:
+                on_lancamento_saved()
+            except Exception:
+                pass
+
+    async def _abrir_inbox(_=None):
+        from views.widgets.inbox_sheet import abrir_inbox_sheet_async
+        await abrir_inbox_sheet_async(page, on_changed=_ao_mudar_inbox)
+
+    btn_bell_icon = ft.IconButton(
+        icon=ft.Icons.NOTIFICATIONS_NONE_ROUNDED,
+        icon_color=T.TEXT_MUTED,
+        icon_size=20 if mobile else 21,
+        width=34 if mobile else 38,
+        height=34 if mobile else 38,
+        tooltip="Caixa de Entrada (Lançamentos por Voz)",
+        on_click=_abrir_inbox,
+        style=ft.ButtonStyle(
+            padding=pad(all_=0) if mobile else pad(all_=6),
+            bgcolor=ft.Colors.TRANSPARENT if mobile else T.SURFACE_ALT,
+            shape=ft.RoundedRectangleBorder(radius=8),
+            side=None if mobile else ft.BorderSide(width=1, color=T.BORDER),
+        ),
+    )
+    btn_sininho = ft.Stack(
+        width=34 if mobile else 38,
+        height=34 if mobile else 38,
+        controls=[
+            btn_bell_icon,
+            badge_inbox,
+        ],
+    )
+
+    btn_mic_voz = ft.IconButton(
+        icon=ft.Icons.MIC_ROUNDED,
+        icon_color=T.TEXT_MUTED,
+        icon_size=19 if mobile else 20,
+        width=32 if mobile else 38,
+        height=32 if mobile else 38,
+        tooltip="Lançamento por Voz (/voz)",
+        on_click=lambda _: ir_voz(page),
+        style=ft.ButtonStyle(
+            padding=pad(all_=0) if mobile else pad(all_=6),
+            bgcolor=ft.Colors.TRANSPARENT if mobile else T.SURFACE_ALT,
+            shape=ft.RoundedRectangleBorder(radius=8),
+            side=None if mobile else ft.BorderSide(width=1, color=T.BORDER),
+        ),
+    )
+
+    page._shell_atualizar_inbox_badge = _atualizar_inbox_badge
+    _atualizar_inbox_badge()
+
 
 
     # -------------------------------------------------------------------------
@@ -665,7 +796,7 @@ def criar_shell(
 
             ),
 
-            actions=[seletor_perfil_mobile, seletor_mes, ft.Container(width=4)],
+            actions=[seletor_perfil_mobile, seletor_mes, btn_mic_voz, btn_sininho, ft.Container(width=2)],
 
         )
 
@@ -1210,6 +1341,10 @@ def criar_shell(
                         seletor_perfil,
 
                         seletor_mes,
+
+                        btn_sininho,
+
+                        btn_mic_voz,
 
                         ft.FilledButton(
 

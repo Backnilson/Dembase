@@ -21,7 +21,7 @@ from core.lancamento_state import LancamentoFormState
 from core.potes import obter_regra_pote, eh_pote_investimento
 from core.responsive import is_mobile
 import core.theme as T
-from core.theme import pad, mostrar_feedback
+from core.theme import pad, borda, mostrar_feedback
 import services.supabase_client as db
 import services.potes_service as potes_svc
 from views.widgets.lancamento_form import LancamentoForm
@@ -83,8 +83,9 @@ async def abrir_lancamento_async(page: ft.Page, **kwargs) -> None:
     Versão não bloqueante de abrir_lancamento: se o cache RAM já estiver quente,
     abre instantaneamente em 0ms; caso contrário pré-aquece em paralelo em thread.
     """
-    if not _cache_formulario_quente(kwargs.get("lancamento")):
-        await asyncio.to_thread(_preaquecer_formulario, kwargs.get("lancamento"))
+    alvo_cache = kwargs.get("lancamento") or kwargs.get("prefill")
+    if not _cache_formulario_quente(alvo_cache):
+        await asyncio.to_thread(_preaquecer_formulario, alvo_cache)
     abrir_lancamento(page, **kwargs)
 
 
@@ -98,6 +99,9 @@ def abrir_lancamento(
     categoria_inicial: Optional[str] = None,
     regra_inicial: Optional[str] = None,
     pote_inicial: Optional[str] = None,
+    prefill: Optional[dict] = None,
+    referencia_transcricao: Optional[str] = None,
+    on_saved_id: Optional[Callable[[Optional[str]], None]] = None,
 ):
     """
     Abre o modal/bottom sheet de criação ou edição de lançamento financeiro.
@@ -239,30 +243,112 @@ def abrir_lancamento(
         state.mais_detalhes_aberto = True
     else:
         from core.membro_state import obter_membro_padrao_para_lancamento
-        state.membro_id = obter_membro_padrao_para_lancamento(
-            page,
-            conta_id=conta_inicial,
-            cartao_id=cartao_inicial,
+        pf = prefill if isinstance(prefill, dict) else {}
+        conta_ref = pf.get("conta_id") or conta_inicial
+        cartao_ref = pf.get("cartao_id") or cartao_inicial
+        state.membro_id = (
+            str(pf["membro_id"])
+            if pf.get("membro_id")
+            else obter_membro_padrao_para_lancamento(
+                page,
+                conta_id=conta_ref,
+                cartao_id=cartao_ref,
+            )
         )
-        if tipo_inicial:
-            state.mudar_tipo(tipo_inicial)
-        if cartao_inicial:
+
+        tipo_pf = pf.get("tipo") or tipo_inicial
+        if tipo_pf:
+            state.mudar_tipo(str(tipo_pf))
+
+        if pf.get("forma_movimentacao"):
+            state.mudar_forma(str(pf["forma_movimentacao"]))
+        elif pf.get("cartao_id") or cartao_inicial:
             state.mudar_tipo("Despesa")
             state.mudar_forma("Crédito")
-            state.cartao_id = str(cartao_inicial)
-        elif conta_inicial:
-            state.conta_id = str(conta_inicial)
-        if categoria_inicial:
-            state.categoria_id = str(categoria_inicial)
-        if regra_inicial and state.eh_despesa:
-            state.regra = obter_regra_pote(regra_inicial)
-        if pote_inicial and state.eh_despesa:
-            state.pote_id = str(pote_inicial)
-            state.regra = obter_regra_pote(pote_inicial)
+
+        if pf.get("caixinha_id") and state.eh_despesa:
+            state.mudar_forma("Caixinha")
+            state.caixinha_id = str(pf["caixinha_id"])
+        elif pf.get("cartao_id") or cartao_inicial:
+            state.cartao_id = str(pf.get("cartao_id") or cartao_inicial)
+        elif pf.get("conta_id") or conta_inicial:
+            state.conta_id = str(pf.get("conta_id") or conta_inicial)
+
+        if pf.get("destino_id") and state.eh_transferencia:
+            state.destino_id = str(pf["destino_id"])
+
+        if pf.get("descricao") is not None:
+            state.descricao = str(pf.get("descricao") or "")
+
+        if pf.get("valor") is not None:
+            try:
+                val_pf = float(pf["valor"] or 0.0)
+                if val_pf > 0:
+                    state.valor = round(val_pf, 2)
+            except (TypeError, ValueError):
+                pass
+
+        d_pf = pf.get("data") or pf.get("data_compra")
+        if isinstance(d_pf, str) and d_pf[:10]:
+            try:
+                state.atualizar_data(datetime.fromisoformat(d_pf[:10]).date())
+            except Exception:
+                pass
+        elif isinstance(d_pf, (date, datetime)):
+            state.atualizar_data(d_pf if isinstance(d_pf, date) else d_pf.date())
+
+        if pf.get("hora") is not None:
+            try:
+                state.hora = max(0, min(23, int(pf["hora"])))
+            except (TypeError, ValueError):
+                pass
+
+        cat_pf = pf.get("categoria_id") or categoria_inicial
+        if cat_pf:
+            state.categoria_id = str(cat_pf)
+        if pf.get("subcategoria_id"):
+            state.subcategoria_id = str(pf["subcategoria_id"])
+
+        regra_pf = pf.get("regra") or regra_inicial
+        pote_pf = pf.get("pote_id") or pote_inicial
+        if regra_pf and state.eh_despesa:
+            state.regra = obter_regra_pote(regra_pf)
+        if pote_pf and state.eh_despesa:
+            state.pote_id = str(pote_pf)
+            state.regra = obter_regra_pote(pote_pf)
+
+        cm_pf = pf.get("competencia_mes")
+        if isinstance(cm_pf, str) and cm_pf[:10]:
+            try:
+                cm_dt = datetime.fromisoformat(cm_pf[:10]).date()
+                state.competencia_mes = date(cm_dt.year, cm_dt.month, 1)
+            except Exception:
+                state.competencia_mes = None
+        elif isinstance(cm_pf, (date, datetime)):
+            cm_dt = cm_pf if isinstance(cm_pf, date) else cm_pf.date()
+            state.competencia_mes = date(cm_dt.year, cm_dt.month, 1)
+
+        tot_parc_pf = pf.get("total_parcelas") or pf.get("quantidade")
+        if tot_parc_pf is not None and state.eh_credito:
+            try:
+                qtd_pf = int(tot_parc_pf)
+                if qtd_pf > 1:
+                    state.quantidade = qtd_pf
+                    state.modo_calculo_parcela = "total"
+                    if state.valor > 0:
+                        state.definir_valor_total(state.valor)
+            except (TypeError, ValueError):
+                pass
+
+        if pf.get("status") and not state.eh_credito and not state.eh_caixinha:
+            st_pf = str(pf["status"]).strip().lower()
+            if st_pf in ("pago", "pendente"):
+                state.status_pago = (st_pf == "pago")
+                state.status_manual = True
 
     # 2. Instanciação do formulário
     form = LancamentoForm(page, state)
-    if pote_inicial or regra_inicial:
+    if pote_inicial or regra_inicial or (isinstance(prefill, dict) and (prefill.get("pote_id") or prefill.get("regra"))):
         form._pote_escolhido_manualmente = True
 
     # 3. Controle de Fechamento e Tecla ESC (Flet 1.0.1)
@@ -377,7 +463,7 @@ def abrir_lancamento(
             except Exception:
                 pass
 
-        def _gravar_no_banco_sync() -> str:
+        def _gravar_no_banco_sync() -> tuple[str, Optional[str]]:
             tipo_db = (
                 "Transferência"
                 if state.eh_transferencia
@@ -632,7 +718,7 @@ def abrir_lancamento(
                 db.invalidar_cache("dashboard")
                 db.invalidar_cache("lancamentos")
                 db.aquecer_cache()
-                return "Lançamento atualizado com sucesso!"
+                return "Lançamento atualizado com sucesso!", str(state.lancamento_id) if state.lancamento_id else None
             else:
                 modo = state.modo_recorrencia()
                 valor_modo = "parcelado" if (state.eh_credito and modo == "parcelada") else "repetido"
@@ -687,7 +773,13 @@ def abrir_lancamento(
                         print(f"[LancamentoSheet] Aviso ao atualizar saldo da caixinha: {ex_cx}")
 
                 db.aquecer_cache()
-                return "Lançamento salvo com sucesso!"
+                lanc_id_final = (
+                    res.get("id")
+                    or (res.get("lancamento", {}).get("id") if isinstance(res.get("lancamento"), dict) else None)
+                    if isinstance(res, dict)
+                    else None
+                )
+                return "Lançamento salvo com sucesso!", (str(lanc_id_final) if lanc_id_final else None)
 
         loop_check = getattr(page, "loop", None)
         eh_loop_ativo = (
@@ -699,9 +791,14 @@ def abrir_lancamento(
         if eh_loop_ativo:
             async def _executar_salvamento_async():
                 try:
-                    msg_sucesso = await asyncio.to_thread(_gravar_no_banco_sync)
+                    msg_sucesso, lanc_id_salvo = await asyncio.to_thread(_gravar_no_banco_sync)
                     fechar_dialog()
                     mostrar_feedback(page, msg_sucesso, "sucesso")
+                    if on_saved_id:
+                        try:
+                            on_saved_id(lanc_id_salvo)
+                        except Exception:
+                            pass
                     if on_saved:
                         try:
                             on_saved()
@@ -721,9 +818,14 @@ def abrir_lancamento(
             page.run_task(_executar_salvamento_async)
         else:
             try:
-                msg_sucesso = _gravar_no_banco_sync()
+                msg_sucesso, lanc_id_salvo = _gravar_no_banco_sync()
                 fechar_dialog()
                 mostrar_feedback(page, msg_sucesso, "sucesso")
+                if on_saved_id:
+                    try:
+                        on_saved_id(lanc_id_salvo)
+                    except Exception:
+                        pass
                 if on_saved:
                     try:
                         on_saved()
@@ -942,22 +1044,53 @@ def abrir_lancamento(
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
-    if mobile:
-        altura_sheet = int((page.height or 760) * 0.90)
-        conteudo_sheet = ft.Container(
-            content=ft.Column(
+    banner_transcricao: Optional[ft.Control] = None
+    texto_ref = str(referencia_transcricao or "").strip()
+    if texto_ref:
+        banner_transcricao = ft.Container(
+            padding=pad(h=10, v=7),
+            bgcolor=T.SURFACE_ALT,
+            border_radius=10,
+            border=borda(1, T.BORDER),
+            content=ft.Row(
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.START,
                 controls=[
-                    header_row,
-                    ft.Divider(height=1, color=T.BORDER),
-                    ft.Container(content=form, expand=True),
-                    ft.Divider(height=1, color=T.BORDER),
-                    ft.Row(
-                        controls=[btn_cancelar, ft.Container(content=btn_salvar, expand=True)],
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        spacing=10,
+                    ft.Text("🎙️", size=13),
+                    ft.Text(
+                        f'Você disse: "{texto_ref}"',
+                        size=12,
+                        italic=True,
+                        color=T.TEXT_MUTED,
+                        max_lines=3,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                        expand=True,
                     ),
                 ],
+            ),
+        )
+
+    if mobile:
+        altura_sheet = int((page.height or 760) * 0.90)
+        controles_mobile: list[ft.Control] = [
+            header_row,
+            ft.Divider(height=1, color=T.BORDER),
+        ]
+        if banner_transcricao is not None:
+            controles_mobile.append(banner_transcricao)
+        controles_mobile.extend([
+            ft.Container(content=form, expand=True),
+            ft.Divider(height=1, color=T.BORDER),
+            ft.Row(
+                controls=[btn_cancelar, ft.Container(content=btn_salvar, expand=True)],
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=10,
+            ),
+        ])
+        conteudo_sheet = ft.Container(
+            content=ft.Column(
+                controls=controles_mobile,
                 spacing=8,
                 expand=True,
             ),
@@ -977,6 +1110,19 @@ def abrir_lancamento(
         altura_disp = int((page.height or 800) * 0.74)
         altura_corpo = max(460, min(580, altura_disp))
 
+        conteudo_desktop: ft.Control = (
+            ft.Column(
+                controls=[
+                    banner_transcricao,
+                    ft.Container(content=form, expand=True),
+                ],
+                spacing=8,
+                expand=True,
+            )
+            if banner_transcricao is not None
+            else form
+        )
+
         container_dialog = ft.AlertDialog(
             modal=False,
             bgcolor=T.SURFACE,
@@ -995,7 +1141,7 @@ def abrir_lancamento(
                 tight=True,
             ),
             content=ft.Container(
-                content=form,
+                content=conteudo_desktop,
                 width=520,
                 height=altura_corpo,
             ),

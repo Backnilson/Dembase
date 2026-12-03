@@ -8,6 +8,11 @@ Esta é a única fonte de verdade sobre as regras de negócio do domínio.
 from datetime import datetime, date
 
 # =============================================================================
+# ROTAS ESPECIAIS COMPARTILHADAS
+# =============================================================================
+ROTA_VOZ = "/voz"
+
+# =============================================================================
 # DROPDOWNS E OPÇÕES DE NEGÓCIO
 # =============================================================================
 TIPOS_LANCAMENTO = ["Receita", "Despesa", "Transferência"]

@@ -209,3 +209,8 @@ def ir_relatorio_fluxo(
 
 def ir_investimentos(page: ft.Page) -> None:
     navegar(page, "/investimentos")
+
+
+def ir_voz(page: ft.Page) -> None:
+    from core.constants import ROTA_VOZ
+    navegar(page, ROTA_VOZ)

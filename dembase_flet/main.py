@@ -8,7 +8,8 @@ Splash Screen de inicialização e renovação silenciosa de sessão.
 import asyncio
 import flet as ft
 from core import theme as T
-from core.router import configurar_rotas, navegar, ROTA_AUTH, ROTA_DASHBOARD
+from core.constants import ROTA_VOZ, session_set
+from core.router import configurar_rotas, navegar, separar_rota, ROTA_AUTH, ROTA_DASHBOARD
 from core.window_manager import ajustar_janela_login, ajustar_janela_principal
 from core import storage
 from core import click_guard
@@ -50,6 +51,11 @@ def _criar_view_splash() -> ft.View:
 async def main(page: ft.Page):
     page.title   = "DemBase Finanças"
     page.padding = 0
+
+    # Captura a rota inicial (ex.: atalho PWA/web para /voz) antes da Splash Screen
+    _rota_inicial_raw = getattr(page, "route", None) or "/"
+    _path_inicial, _ = separar_rota(_rota_inicial_raw)
+    _eh_rota_voz_inicial = (_path_inicial == ROTA_VOZ)
 
     # 1. Configuração do Tema - Modo Escuro Padrão Absoluto DemBase
     page.theme_mode = ft.ThemeMode.DARK
@@ -106,20 +112,30 @@ async def main(page: ft.Page):
 
     if sessao_restaurada:
         await ajustar_janela_principal(page)
-        try:
-            await asyncio.to_thread(db.aquecer_cache)
-        except Exception:
-            pass
-        try:
-            await asyncio.to_thread(db.gerar_recorrentes_pendentes)
-        except Exception:
-            pass
-        page.route = ROTA_DASHBOARD
-        if hasattr(page, "_reconstruir_rota") and callable(page._reconstruir_rota):
-            page._reconstruir_rota(forcar_rebuild=True)
+        if _eh_rota_voz_inicial:
+            # Caminho crítico instantâneo para /voz: não aquece Dashboard/Relatórios/Recorrentes
+            page.route = ROTA_VOZ
+            if hasattr(page, "_reconstruir_rota") and callable(page._reconstruir_rota):
+                page._reconstruir_rota(forcar_rebuild=True)
+            else:
+                navegar(page, ROTA_VOZ)
         else:
-            navegar(page, ROTA_DASHBOARD)
+            try:
+                await asyncio.to_thread(db.aquecer_cache)
+            except Exception:
+                pass
+            try:
+                await asyncio.to_thread(db.gerar_recorrentes_pendentes)
+            except Exception:
+                pass
+            page.route = ROTA_DASHBOARD
+            if hasattr(page, "_reconstruir_rota") and callable(page._reconstruir_rota):
+                page._reconstruir_rota(forcar_rebuild=True)
+            else:
+                navegar(page, ROTA_DASHBOARD)
     else:
+        if _eh_rota_voz_inicial:
+            session_set(page, "rota_pos_login", ROTA_VOZ)
         await ajustar_janela_login(page)
         page.route = ROTA_AUTH
         if hasattr(page, "_reconstruir_rota") and callable(page._reconstruir_rota):
