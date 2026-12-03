@@ -889,3 +889,178 @@ class TestRenderUIDarkLight:
              mock.patch.object(inbox_sheet, "abrir_dialogo") as m_abrir_v:
             asyncio.run(inbox_sheet.abrir_inbox_sheet_async(page_vazio))
         m_abrir_v.assert_called_once()
+
+
+# =============================================================================
+# 11. CAPTURA DE MICROFONE AO VIVO (WEB/PWA PCM16 STREAMING + DESKTOP WAV)
+# =============================================================================
+class TestCapturaMicrofoneWebEDesktop:
+    def _coletar_controles(self, ctrl) -> list:
+        out = []
+
+        def _walk(c):
+            if c is None:
+                return
+            out.append(c)
+            for attr in ("content", "controls"):
+                v = getattr(c, attr, None)
+                if v is None:
+                    continue
+                for filho in (v if isinstance(v, list) else [v]):
+                    if isinstance(filho, ft.Control):
+                        _walk(filho)
+
+        _walk(ctrl)
+        return out
+
+    def _encontrar_por_tooltip(self, view: ft.View, tooltip: str):
+        for c in self._coletar_controles(view):
+            if getattr(c, "tooltip", None) == tooltip:
+                return c
+        return None
+
+    def _coletar_textos(self, view: ft.View) -> list[str]:
+        return [
+            str(getattr(c, "value", "") or "")
+            for c in self._coletar_controles(view)
+            if isinstance(c, ft.Text)
+        ]
+
+    def test_criar_gravador_flet_instancia_sem_typeerror_web_e_desktop(self):
+        import flet_audio_recorder as far
+        from services.voice_ai.audio_capture import criar_gravador_flet, extrair_chunk_pcm16
+
+        # Desktop (WAV)
+        rec_desk = criar_gravador_flet(encoder_pcm=False, sample_rate=16000, channels=1)
+        assert isinstance(rec_desk, far.AudioRecorder)
+        assert rec_desk.configuration.encoder == far.AudioEncoder.WAV
+        assert rec_desk.configuration.channels == 1
+        assert rec_desk.configuration.sample_rate == 16000
+
+        # Web/PWA (PCM16 streaming)
+        cb = lambda e: None
+        rec_web = criar_gravador_flet(on_stream=cb, encoder_pcm=True, sample_rate=16000, channels=1)
+        assert isinstance(rec_web, far.AudioRecorder)
+        assert rec_web.configuration.encoder == far.AudioEncoder.PCM16BITS
+        assert rec_web.configuration.channels == 1
+        assert rec_web.on_stream is cb
+
+        # Extração robusta de chunks PCM16
+        assert extrair_chunk_pcm16(SimpleNamespace(chunk=b"\x01\x02")) == b"\x01\x02"
+        assert extrair_chunk_pcm16(bytearray(b"\x03\x04")) == b"\x03\x04"
+        assert extrair_chunk_pcm16([10, 20, 30]) == bytes([10, 20, 30])
+        assert extrair_chunk_pcm16("AQID") == b"\x01\x02\x03"
+        assert extrair_chunk_pcm16(None) == b""
+
+    def test_fluxo_web_pwa_dois_toques_pcm16_streaming_ate_preview(self, contexto_real: VoiceUserContext):
+        import flet_audio_recorder as far
+        from views import voz_view
+
+        T.aplicar_paleta(True)
+        page = _mock_page(width=390, height=844)
+        page.web = True
+
+        resultado_fake = VoiceParseResult(
+            transcricao="Paguei 50 de gasolina no Pix Santander",
+            dados_estruturados={
+                "tipo": "Despesa",
+                "descricao": "Gasolina",
+                "valor": 50.0,
+                "data": "2026-04-15",
+                "forma_movimentacao": "Pix",
+                "total_parcelas": 1,
+                "_labels": {
+                    "conta_nome": "Santander",
+                    "categoria_nome": "Transporte",
+                    "pote_nome": "Dia a Dia",
+                    "pote_posicao": 2,
+                },
+            },
+            campos_faltantes=[],
+            avisos=[],
+            completo=True,
+        )
+        svc_mock = mock.MagicMock()
+        svc_mock.processar_audio.return_value = resultado_fake
+
+        view = voz_view.construir_view_voz(page)
+
+        # 1. AudioRecorder já registrado antecipadamente em page.services com PCM16BITS e on_stream
+        recorders = [s for s in page.services if isinstance(s, far.AudioRecorder)]
+        assert len(recorders) == 1
+        rec = recorders[0]
+        assert rec.configuration.encoder == far.AudioEncoder.PCM16BITS
+        assert callable(rec.on_stream)
+
+        async def _cenario():
+            with mock.patch.object(rec, "has_permission", new=mock.AsyncMock(return_value=True)) as m_perm, \
+                 mock.patch.object(rec, "start_recording", new=mock.AsyncMock(return_value=True)) as m_start, \
+                 mock.patch.object(rec, "stop_recording", new=mock.AsyncMock(return_value=None)) as m_stop, \
+                 mock.patch.object(voz_view, "carregar_contexto_leve_voz", return_value=contexto_real), \
+                 mock.patch.object(voz_view, "obter_voice_service", return_value=svc_mock):
+                # 1º toque: inicia gravação via streaming (sem output_path)
+                btn_mic = self._encontrar_por_tooltip(view, "Toque para iniciar gravação")
+                assert btn_mic is not None
+                await btn_mic.on_click(None)
+
+                m_perm.assert_awaited_once()
+                m_start.assert_awaited_once_with()
+
+                # Simula chunks PCM16 chegando do navegador mobile via WebSocket
+                rec.on_stream(SimpleNamespace(chunk=b"\x00\x01" * 320))
+                rec.on_stream(SimpleNamespace(chunk=b"\x02\x03" * 320))
+
+                # 2º toque: encerra gravação, empacota WAV em RAM e processa via Gemini
+                btn_stop = self._encontrar_por_tooltip(view, "Toque novamente para finalizar")
+                assert btn_stop is not None
+                await btn_stop.on_click(None)
+                m_stop.assert_awaited_once()
+
+        asyncio.run(_cenario())
+
+        # Verifica que Gemini recebeu WAV válido gerado em RAM e a prévia foi renderizada
+        svc_mock.processar_audio.assert_called_once()
+        wav_enviado, mime_enviado, _ = svc_mock.processar_audio.call_args.args
+        assert wav_enviado[:4] == b"RIFF"
+        assert b"WAVE" in wav_enviado[:16]
+        assert mime_enviado == "audio/wav"
+
+        textos = " ".join(self._coletar_textos(view))
+        assert "Paguei 50 de gasolina no Pix Santander" in textos
+        assert "gravador de microfone ao vivo não está disponível" not in textos.lower()
+
+    def test_web_permissao_negada_exibe_orientacao_especifica(self):
+        import flet_audio_recorder as far
+        from views import voz_view
+
+        T.aplicar_paleta(False)
+        page = _mock_page(width=390, height=844)
+        page.web = True
+        view = voz_view.construir_view_voz(page)
+        rec = [s for s in page.services if isinstance(s, far.AudioRecorder)][0]
+
+        async def _cenario():
+            with mock.patch.object(rec, "has_permission", new=mock.AsyncMock(return_value=False)):
+                btn_mic = self._encontrar_por_tooltip(view, "Toque para iniciar gravação")
+                assert btn_mic is not None
+                await btn_mic.on_click(None)
+
+        asyncio.run(_cenario())
+        textos = " ".join(self._coletar_textos(view)).lower()
+        assert "permissão de microfone bloqueada" in textos
+        assert "cadeado" in textos
+        assert "não está disponível neste ambiente" not in textos
+
+    def test_desktop_preserva_gravacao_wav_em_arquivo_temporario(self):
+        import flet_audio_recorder as far
+        from views import voz_view
+
+        T.aplicar_paleta(True)
+        page = _mock_page(width=1280, height=800)
+        page.web = False
+        view = voz_view.construir_view_voz(page)
+        recorders = [s for s in page.services if isinstance(s, far.AudioRecorder)]
+        assert len(recorders) == 1
+        rec = recorders[0]
+        assert rec.configuration.encoder == far.AudioEncoder.WAV
+        assert rec.on_stream is None

@@ -141,27 +141,63 @@ def pcm16_para_wav_bytes(
     return buf.getvalue()
 
 
+def extrair_chunk_pcm16(evento_ou_chunk: Any) -> bytes:
+    """
+    Extrai bytes PCM16 brutos de um `AudioRecorderStreamEvent` (ou payload direto).
+    Suporta `bytes`, `bytearray`, `memoryview`, `list[int]` e string base64.
+    """
+    import base64
+
+    bruto = getattr(evento_ou_chunk, "chunk", evento_ou_chunk)
+    if bruto is None:
+        return b""
+    if isinstance(bruto, bytes):
+        return bruto
+    if isinstance(bruto, (bytearray, memoryview)):
+        return bytes(bruto)
+    if isinstance(bruto, str):
+        texto = bruto.strip()
+        if not texto:
+            return b""
+        try:
+            return base64.b64decode(texto)
+        except Exception:
+            return b""
+    if isinstance(bruto, (list, tuple)):
+        try:
+            return bytes(bruto)
+        except (ValueError, TypeError):
+            return b""
+    return b""
+
+
 def criar_gravador_flet(
     *,
     on_state_change: Optional[Callable[[Any], Any]] = None,
     on_stream: Optional[Callable[[Any], Any]] = None,
     encoder_pcm: bool = False,
     sample_rate: int = 16000,
+    channels: int = 1,
 ) -> Any:
     """
     Instancia `flet_audio_recorder.AudioRecorder` se disponível no ambiente.
     Retorna `None` de forma segura caso o pacote não esteja instalado.
+
+    Observação Flet 1.0.1+: `AudioRecorderConfiguration` usa `channels` (não `channels_num`).
+    Quando `on_stream` é fornecido ou `encoder_pcm=True`, usa `AudioEncoder.PCM16BITS`
+    (obrigatório para streaming em tempo real no modo Web/PWA).
     """
     try:
         import flet_audio_recorder as far
     except Exception:
         return None
 
-    encoder = far.AudioEncoder.PCM16BITS if encoder_pcm else far.AudioEncoder.WAV
+    usar_pcm = bool(encoder_pcm or on_stream is not None)
+    encoder = far.AudioEncoder.PCM16BITS if usar_pcm else far.AudioEncoder.WAV
     config = far.AudioRecorderConfiguration(
         encoder=encoder,
         sample_rate=sample_rate,
-        channels_num=1,
+        channels=max(1, int(channels)),
     )
     return far.AudioRecorder(
         configuration=config,

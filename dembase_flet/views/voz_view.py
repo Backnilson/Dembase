@@ -57,15 +57,19 @@ try:
     from services.voice_ai.audio_capture import (
         criar_gravador_flet,
         detectar_mime_audio,
+        extrair_chunk_pcm16,
         gravador_disponivel,
         ler_e_apagar_audio_temp,
+        pcm16_para_wav_bytes,
     )
 except ImportError:
     from services.voice_ai.audio_capture import (
         criar_gravador_flet,
         detectar_mime_audio,
+        extrair_chunk_pcm16,
         flet_audio_recorder_disponivel as gravador_disponivel,
         ler_e_apagar_audio_temp,
+        pcm16_para_wav_bytes,
     )
 from views.widgets.inbox_sheet import abrir_inbox_sheet_async
 
@@ -168,6 +172,33 @@ def _notificar_badge_shell(page: ft.Page) -> None:
         pass
 
 
+_MAX_PCM_BYTES = 10 * 1024 * 1024  # ~5 min de áudio mono 16kHz PCM16 (~32 KB/s)
+
+
+def _eh_erro_permissao_mic(exc: BaseException) -> bool:
+    """Identifica erros explícitos de permissão de microfone negada no navegador/SO."""
+    msg = str(exc or "").lower()
+    return any(
+        termo in msg
+        for termo in (
+            "notallowederror",
+            "permissiondenied",
+            "permission denied",
+            "permiss",
+            "denied",
+            "negad",
+        )
+    )
+
+
+def _mensagem_permissao_negada() -> str:
+    return (
+        "Permissão de microfone bloqueada no navegador. "
+        "Toque no ícone de cadeado (ou ajustes do site) ao lado do endereço, "
+        "libere o Microfone e tente novamente — ou use 'Enviar áudio gravado' ou 'Digitar / ditar rápido' abaixo."
+    )
+
+
 def _apagar_temp_silencioso(path: Optional[str]) -> None:
     if not path:
         return
@@ -186,6 +217,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
     Constrói a tela dedicada /voz (standalone, sem Shell, carregamento instantâneo).
     """
     mobile = is_mobile(page)
+    modo_web = bool(getattr(page, "web", False))
 
     estado: dict[str, Any] = {
         "fase": "idle",              # idle | recording | processing | preview | error
@@ -194,6 +226,12 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         "timer_task": None,
         "recorder": None,
         "temp_audio_path": None,
+        "modo_web_stream": modo_web,
+        "capturando_stream": False,
+        "pcm_chunks": [],
+        "pcm_bytes_total": 0,
+        "stream_sample_rate": 16000,
+        "stream_channels": 1,
         "contexto": None,
         "contexto_carregando": False,
         "resultado": None,
@@ -390,19 +428,49 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         except asyncio.CancelledError:
             pass
 
-    def _obter_ou_criar_recorder():
+    def _on_audio_stream(e: Any) -> None:
+        """Recebe chunks PCM16 em tempo real via WebSocket no modo Web/PWA."""
+        if estado["desmontado"] or not estado["capturando_stream"]:
+            return
+        chunk = extrair_chunk_pcm16(e)
+        if not chunk:
+            return
+        if estado["pcm_bytes_total"] + len(chunk) > _MAX_PCM_BYTES:
+            return
+        estado["pcm_chunks"].append(chunk)
+        estado["pcm_bytes_total"] += len(chunk)
+
+    def _obter_ou_criar_recorder() -> tuple[Any, bool]:
         if estado["recorder"] is not None:
-            return estado["recorder"]
+            return estado["recorder"], False
         if not gravador_disponivel():
-            return None
+            return None, False
         try:
-            rec = criar_gravador_flet()
-        except Exception:
+            if estado["modo_web_stream"]:
+                rec = criar_gravador_flet(
+                    on_stream=_on_audio_stream,
+                    encoder_pcm=True,
+                    sample_rate=estado["stream_sample_rate"],
+                    channels=estado["stream_channels"],
+                )
+            else:
+                rec = criar_gravador_flet(
+                    encoder_pcm=False,
+                    sample_rate=estado["stream_sample_rate"],
+                    channels=estado["stream_channels"],
+                )
+        except Exception as exc:
+            print(f"[DemBase Voz] Falha ao inicializar AudioRecorder: {exc}")
             rec = None
         if rec is not None:
             _registrar_servico(page, rec)
             estado["recorder"] = rec
-        return rec
+            return rec, True
+        return None, False
+
+    # Registro antecipado do AudioRecorder na montagem da view para que o cliente
+    # Web/Mobile já tenha o serviço montado antes do 1º toque no microfone.
+    _obter_ou_criar_recorder()
 
     # ── Pipeline IA (Áudio ou Texto) -> Preview Obrigatório ──────────────────
     async def _processar_bytes_audio(audio_bytes: bytes, mime_type: str):
@@ -460,7 +528,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
     async def _iniciar_gravacao(_=None):
         estado["aviso_mic"] = ""
         estado["erro_msg"] = ""
-        rec = _obter_ou_criar_recorder()
+        rec, recem_criado = _obter_ou_criar_recorder()
         if rec is None:
             estado["aviso_mic"] = (
                 "O gravador de microfone ao vivo não está disponível neste ambiente. "
@@ -470,24 +538,44 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             _renderizar_palco()
             return
 
+        # Se o serviço foi anexado agora, sincroniza com o cliente antes de invocar métodos.
+        if recem_criado:
+            _safe_update()
+
         try:
             if hasattr(rec, "has_permission"):
                 tem_perm = await _chamar_talvez_async(rec.has_permission)
                 if tem_perm is False:
-                    estado["aviso_mic"] = (
-                        "Permissão de microfone negada (ou conexão HTTP sem HTTPS). "
-                        "Você pode enviar um áudio gravado ou usar o ditado rápido abaixo."
-                    )
+                    estado["aviso_mic"] = _mensagem_permissao_negada()
                     estado["mostrar_texto_rapido"] = True
                     _renderizar_palco()
                     return
 
-            temp_path = os.path.join(
-                tempfile.gettempdir(),
-                f"dembase_voz_{uuid.uuid4().hex}.wav",
-            )
-            estado["temp_audio_path"] = temp_path
-            await _chamar_talvez_async(rec.start_recording, temp_path)
+            if estado["modo_web_stream"]:
+                estado["pcm_chunks"] = []
+                estado["pcm_bytes_total"] = 0
+                estado["capturando_stream"] = True
+                iniciado = await _chamar_talvez_async(rec.start_recording)
+                if iniciado is False:
+                    estado["capturando_stream"] = False
+                    estado["aviso_mic"] = _mensagem_permissao_negada()
+                    estado["mostrar_texto_rapido"] = True
+                    _renderizar_palco()
+                    return
+            else:
+                temp_path = os.path.join(
+                    tempfile.gettempdir(),
+                    f"dembase_voz_{uuid.uuid4().hex}.wav",
+                )
+                estado["temp_audio_path"] = temp_path
+                iniciado = await _chamar_talvez_async(rec.start_recording, temp_path)
+                if iniciado is False:
+                    _apagar_temp_silencioso(temp_path)
+                    estado["temp_audio_path"] = None
+                    estado["aviso_mic"] = _mensagem_permissao_negada()
+                    estado["mostrar_texto_rapido"] = True
+                    _renderizar_palco()
+                    return
 
             estado["fase"] = "recording"
             estado["segundos"] = 0
@@ -499,13 +587,21 @@ def construir_view_voz(page: ft.Page) -> ft.View:
 
             _parar_timer()
             estado["timer_task"] = asyncio.create_task(_loop_timer())
-        except Exception:
+        except Exception as exc:
+            estado["capturando_stream"] = False
+            estado["pcm_chunks"] = []
+            estado["pcm_bytes_total"] = 0
             _apagar_temp_silencioso(estado.get("temp_audio_path"))
             estado["temp_audio_path"] = None
-            estado["aviso_mic"] = (
-                "Não foi possível acessar o microfone neste dispositivo/navegador. "
-                "Use 'Enviar áudio gravado' ou 'Digitar / ditar rápido' abaixo."
-            )
+            if _eh_erro_permissao_mic(exc):
+                estado["aviso_mic"] = _mensagem_permissao_negada()
+            else:
+                print(f"[DemBase Voz] Erro ao iniciar gravação: {exc}")
+                estado["aviso_mic"] = (
+                    "Não foi possível acessar o microfone neste dispositivo/navegador. "
+                    "Verifique se o microfone está liberado no navegador ou use "
+                    "'Enviar áudio gravado' ou 'Digitar / ditar rápido' abaixo."
+                )
             estado["mostrar_texto_rapido"] = True
             estado["fase"] = "idle"
             _renderizar_palco()
@@ -522,15 +618,49 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             try:
                 output_path = await _chamar_talvez_async(rec.stop_recording)
             except Exception as exc:
+                estado["capturando_stream"] = False
+                estado["pcm_chunks"] = []
+                estado["pcm_bytes_total"] = 0
                 _apagar_temp_silencioso(temp_path)
                 estado["erro_msg"] = f"Erro ao finalizar a gravação: {exc}"
                 estado["fase"] = "error"
                 _renderizar_palco()
                 return
 
+        # ── Modo Web/PWA: áudio capturado via streaming PCM16 em RAM ──────────
+        if estado["modo_web_stream"]:
+            # Pequena margem para chegada do último frame WebSocket em rede móvel
+            if not estado["pcm_chunks"]:
+                await asyncio.sleep(0.15)
+            estado["capturando_stream"] = False
+            chunks = list(estado["pcm_chunks"])
+            estado["pcm_chunks"] = []
+            estado["pcm_bytes_total"] = 0
+            _apagar_temp_silencioso(temp_path)
+
+            try:
+                audio_bytes = pcm16_para_wav_bytes(
+                    chunks,
+                    sample_rate=estado["stream_sample_rate"],
+                    channels=estado["stream_channels"],
+                )
+            except VoiceAIError as exc:
+                estado["erro_msg"] = str(exc)
+                estado["fase"] = "error"
+                _renderizar_palco()
+                return
+            except Exception as exc:
+                estado["erro_msg"] = f"Não foi possível montar o áudio gravado ({exc})."
+                estado["fase"] = "error"
+                _renderizar_palco()
+                return
+
+            await _processar_bytes_audio(audio_bytes, "audio/wav")
+            return
+
+        # ── Modo Desktop / Nativo: leitura efêmera de arquivo temporário ──────
         caminho_final = str(output_path or temp_path or "").strip()
 
-        # Fallback gracioso para Web quando o navegador devolve blob: URL sem caminho local
         if not caminho_final or caminho_final.startswith("blob:") or caminho_final.startswith("http"):
             _apagar_temp_silencioso(temp_path)
             estado["aviso_mic"] = (
@@ -563,6 +693,9 @@ def construir_view_voz(page: ft.Page) -> ft.View:
 
     async def _cancelar_gravacao(_=None):
         _parar_timer()
+        estado["capturando_stream"] = False
+        estado["pcm_chunks"] = []
+        estado["pcm_bytes_total"] = 0
         rec = estado.get("recorder")
         temp_path = estado.get("temp_audio_path")
         estado["temp_audio_path"] = None
