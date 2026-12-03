@@ -115,6 +115,10 @@ class LancamentoFormState:
                 "Transferência" if self.eh_transferencia else self.tipo
             )
 
+        if self.eh_caixinha:
+            self.conta_id = None
+            self.cartao_id = None
+
         # Trava de Crédito: compras em fatura não paga permanecem Pendentes
         if self.eh_credito and str(self.fatura_status or "").lower() != "paga":
             self.status_pago = False
@@ -235,7 +239,8 @@ class LancamentoFormState:
             self.is_fixa = False
             self.is_repetir = False
             self.quantidade = 1
-            self.status_pago = True
+            if not self.status_manual:
+                self.status_pago = (self.data_selecionada <= date.today())
             self.subtipo = "Consumo Caixinha"
         else:
             self.cartao_id = None

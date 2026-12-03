@@ -65,19 +65,19 @@ _CORES_GENERICAS = {
 # =============================================================================
 MAPA_POTES_VISUAL: dict[int, dict[str, str]] = {
     1: {
-        "nome": "Contas Fixas", "emoji": "🏠", "dark": "#3B82F6", "light": "#2563EB",
+        "nome": "Contas Fixas", "emoji": "🏠", "dark": "#60A5FA", "light": "#1D4ED8",
         "dica": "Obrigações mensais e base da casa (aluguel, contas, mercado, dívidas).",
     },
     2: {
-        "nome": "Dia a Dia", "emoji": "⚡", "dark": "#EC4899", "light": "#DB2777",
+        "nome": "Dia a Dia", "emoji": "⚡", "dark": "#F472B6", "light": "#BE185D",
         "dica": "Gastos variáveis da rotina (transporte, academia, beleza, assinaturas, diversos).",
     },
     3: {
-        "nome": "Metas", "emoji": "🎯", "dark": "#A855F7", "light": "#7C3AED",
+        "nome": "Metas", "emoji": "🎯", "dark": "#C084FC", "light": "#6D28D9",
         "dica": "Projetos, equipamentos (DJ/tech), viagens planejadas e quitações.",
     },
     4: {
-        "nome": "Prazeres", "emoji": "🎉", "dark": "#F97316", "light": "#EA580C",
+        "nome": "Prazeres", "emoji": "🎉", "dark": "#FB923C", "light": "#C2410C",
         "dica": "Gastar sem culpa: cafés, delivery, bares, passeios e mimos.",
     },
     5: {
@@ -85,10 +85,24 @@ MAPA_POTES_VISUAL: dict[int, dict[str, str]] = {
         "dica": "Cursos, livros, IA, softwares e crescimento pessoal ou profissional.",
     },
     6: {
-        "nome": "Liberdade", "emoji": "🚀", "dark": "#818CF8", "light": "#4F46E5",
+        "nome": "Liberdade", "emoji": "🚀", "dark": "#818CF8", "light": "#4338CA",
         "dica": "Aportes, reserva de emergência e construção de patrimônio.",
     },
 }
+
+# Registra também as cores dos 6 Potes no mapa de adaptação Dark/Light (WCAG AA)
+for _pote_cfg in MAPA_POTES_VISUAL.values():
+    _HEX_PARA_FAMILIA[_pote_cfg["dark"].lower()] = _pote_cfg
+    _HEX_PARA_FAMILIA[_pote_cfg["light"].lower()] = _pote_cfg
+# Compatibilidade com hexes legados de potes
+_HEX_PARA_FAMILIA.setdefault("#3b82f6", MAPA_POTES_VISUAL[1])
+_HEX_PARA_FAMILIA.setdefault("#2563eb", MAPA_POTES_VISUAL[1])
+_HEX_PARA_FAMILIA.setdefault("#ec4899", MAPA_POTES_VISUAL[2])
+_HEX_PARA_FAMILIA.setdefault("#db2777", MAPA_POTES_VISUAL[2])
+_HEX_PARA_FAMILIA.setdefault("#a855f7", MAPA_POTES_VISUAL[3])
+_HEX_PARA_FAMILIA.setdefault("#7c3aed", MAPA_POTES_VISUAL[3])
+_HEX_PARA_FAMILIA.setdefault("#f97316", MAPA_POTES_VISUAL[4])
+_HEX_PARA_FAMILIA.setdefault("#ea580c", MAPA_POTES_VISUAL[4])
 
 
 def _resolver_pos_pote(posicao: int | None, nome: str | None = None) -> int | None:
@@ -261,5 +275,20 @@ def estilo_badge_adaptativo(
             txt = "#FFFFFF"
         return cor, txt
 
-    alpha = "26" if escuro else "1F"  # ~15% no Dark, ~12% no Light
+    alpha = "24" if escuro else "1A"  # ~14% no Dark, ~10% no Light (translúcido sutil WCAG AA)
     return f"{cor}{alpha}", cor
+
+
+def estilo_banner_adaptativo(
+    cor_hex: str | None,
+    is_dark: bool | None = None,
+) -> tuple[str, str, str]:
+    """
+    Retorna (bgcolor, border_color, text_color) para banners/alertas translúcidos
+    com alto contraste WCAG AA em Dark & Light Mode.
+    """
+    escuro = T.IS_DARK if is_dark is None else bool(is_dark)
+    cor = adaptar_cor(cor_hex, is_dark=escuro)
+    bg_alpha = "22" if escuro else "18"      # ~13% Dark | ~9% Light
+    border_alpha = "55" if escuro else "48"  # ~33% Dark | ~28% Light
+    return f"{cor}{bg_alpha}", f"{cor}{border_alpha}", cor

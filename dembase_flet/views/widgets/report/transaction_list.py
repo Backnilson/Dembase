@@ -437,9 +437,6 @@ class TransactionList(ft.Column):
                         val = float(payload.get("valor", 0) or 0)
                         direcao = payload.get("direcao_conta")
                         tipo = (payload.get("tipo") or "Despesa").lower()
-                        eh_consumo_cx_neutro = bool(payload.get("caixinha_id")) and str(payload.get("subtipo") or "").strip().lower() != "provisionamento"
-                        if eh_consumo_cx_neutro:
-                            continue
                         if direcao == "Entrada" or (not direcao and "rec" in tipo):
                             saldo_dia += val
                         elif direcao == "Saida" or (not direcao and "desp" in tipo):
@@ -466,9 +463,6 @@ class TransactionList(ft.Column):
                     val = float(it.get("valor", 0) or 0)
                     direcao = it.get("direcao_conta")
                     tipo = (it.get("tipo") or "Despesa").lower()
-                    eh_consumo_cx_neutro = bool(it.get("caixinha_id")) and str(it.get("subtipo") or "").strip().lower() != "provisionamento"
-                    if eh_consumo_cx_neutro:
-                        continue
                     if direcao == "Entrada" or (not direcao and "rec" in tipo):
                         saldo_dia += val
                     elif direcao == "Saida" or (not direcao and "desp" in tipo):
@@ -1318,6 +1312,28 @@ class TransactionList(ft.Column):
                             content=ft.Text("Recorrência", size=10, color=T.PRIMARY, weight=ft.FontWeight.BOLD),
                         )
                     )
+            elif bool(item.get("caixinha_id")) and str(item.get("subtipo") or "").strip().lower() != "provisionamento":
+                cx_nome = item.get("caixinha_nome") or (
+                    (item.get("caixinhas_teto") or {}).get("nome") if isinstance(item.get("caixinhas_teto"), dict) else None
+                ) or "DemBox"
+                badges_mobile.append(
+                    ft.Container(
+                        padding=pad(h=6, v=2),
+                        bgcolor=f"{T.PRIMARY}18",
+                        border_radius=6,
+                        border=borda(1, f"{T.PRIMARY}35"),
+                        tooltip="Pago via DemBox (já contabilizado na provisão — não desconta da conta/pote)",
+                        content=ft.Row(
+                            spacing=3,
+                            tight=True,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            controls=[
+                                ft.Icon(ft.Icons.INVENTORY_2_ROUNDED, size=10, color=T.PRIMARY),
+                                ft.Text(f"DemBox · {cx_nome}", size=10, color=T.PRIMARY, weight=ft.FontWeight.BOLD),
+                            ],
+                        ),
+                    )
+                )
             elif conta_nome:
                 badges_mobile.append(
                     ft.Container(

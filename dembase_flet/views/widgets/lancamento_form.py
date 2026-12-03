@@ -719,6 +719,32 @@ class LancamentoForm(ft.Column):
             on_select=self._ao_mudar_caixinha,
             **T.dropdown_estilo(content_padding=pad(h=12, v=10), text_size=13),
         )
+        self.btn_add_caixinha = ft.OutlinedButton(
+            content=ft.Row(
+                controls=[
+                    ft.Icon(ft.Icons.ADD_ROUNDED, size=16, color=T.PRIMARY),
+                    ft.Text(
+                        "Novo DemBox",
+                        size=12,
+                        weight=ft.FontWeight.W_700,
+                        color=T.PRIMARY,
+                        no_wrap=True,
+                    ),
+                ],
+                spacing=4,
+                tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            height=40,
+            tooltip="Criar novo DemBox sem perder os dados preenchidos",
+            on_click=self._abrir_modal_novo_dembox,
+            style=ft.ButtonStyle(
+                side=ft.BorderSide(1.2, T.PRIMARY),
+                bgcolor=f"{T.PRIMARY}12",
+                padding=pad(h=10, v=6),
+                shape=ft.RoundedRectangleBorder(radius=10),
+            ),
+        )
         self.badge_info_caixinha = ft.Container(
             padding=pad(h=10, v=6),
             bgcolor=f"{T.PRIMARY}14",
@@ -730,7 +756,7 @@ class LancamentoForm(ft.Column):
                 controls=[
                     ft.Icon(ft.Icons.SHIELD_ROUNDED, color=T.PRIMARY, size=14),
                     ft.Text(
-                        "Pago via DemBox (já contabilizado na provisão): desconta apenas do saldo deste DemBox.",
+                        "Consumo via DemBox: desconta do saldo deste DemBox (sem duplicar no pote).",
                         size=10.5,
                         color=T.TEXT_PRIMARY,
                         weight=ft.FontWeight.W_500,
@@ -753,6 +779,7 @@ class LancamentoForm(ft.Column):
                             border_radius=8,
                         ),
                         self.dd_caixinha,
+                        self.btn_add_caixinha,
                     ],
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     spacing=8,
@@ -2747,7 +2774,7 @@ class LancamentoForm(ft.Column):
         else:
             self.switch_status.disabled = False
             self.switch_status.value = self.state.status_pago
-            self.switch_status.visible = (not self.state.eh_transferencia and not self.state.eh_caixinha)
+            self.switch_status.visible = (not self.state.eh_transferencia)
             self.switch_status.label = "Recebida" if self.state.eh_receita else "Paga"
             self.switch_status.tooltip = None
 
@@ -3024,7 +3051,6 @@ class LancamentoForm(ft.Column):
             self.state.conta_id = None
             self.state.cartao_id = None
             self.state.subtipo = "Consumo Caixinha"
-            self.state.status_pago = True
             self.dd_forma.value = "Caixinha"
             self._vincular_dados_da_caixinha(cid, atualizar_ui=False)
             self._sincronizar_estado_com_ui()
@@ -3715,6 +3741,186 @@ class LancamentoForm(ft.Column):
             actions=[
                 ft.TextButton("Cancelar", on_click=lambda _: self._fechar_submodal(modal)),
                 ft.FilledButton("Criar", style=ft.ButtonStyle(bgcolor=T.PRIMARY), on_click=salvar),
+            ],
+        )
+        self._page.show_dialog(modal)
+
+    def _abrir_modal_novo_dembox(self, _=None):
+        """
+        Mini-diálogo rápido (+ Novo DemBox) dentro do modal de lançamento / Sininho.
+        Não perde nenhum campo já preenchido na despesa e seleciona automaticamente
+        o DemBox recém-criado.
+        """
+        self.sincronizar_valor_digitado(permitir_vazio=True)
+        nome_inicial = (self.txt_descricao.value or self.state.descricao or "").strip()
+        val_inicial = float(self.state.valor or 0.0)
+        meta_inicial_str = formatar_moeda_input(val_inicial) if val_inicial > 0 else ""
+
+        potes_lista = getattr(self, "_potes_cache", None) or []
+        if not potes_lista:
+            try:
+                potes_lista = potes_svc.carregar_potes() or []
+                self._potes_cache = potes_lista
+            except Exception:
+                potes_lista = []
+
+        opcoes_pote: list[ft.dropdown.Option] = []
+        pote_ids_validos: set[str] = set()
+        for p in potes_lista:
+            pid = str(getattr(p, "id", None) or (p.get("id") if isinstance(p, dict) else "")).strip()
+            pnome = str(getattr(p, "nome", None) or (p.get("nome") if isinstance(p, dict) else "")).strip()
+            ppos = getattr(p, "posicao", None) if not isinstance(p, dict) else p.get("posicao")
+            if pid and pnome:
+                pote_ids_validos.add(pid)
+                opcoes_pote.append(
+                    ft.dropdown.Option(key=pid, text=f"{emoji_pote(ppos, pnome)} {pnome}")
+                )
+
+        pote_inicial_sel = (
+            str(self.state.pote_id)
+            if (self.state.pote_id and str(self.state.pote_id) in pote_ids_validos)
+            else (opcoes_pote[0].key if opcoes_pote else None)
+        )
+
+        txt_nome = ft.TextField(
+            label="Nome do DemBox *",
+            hint_text="Ex: IPVA, Viagem, Manutenção Moto...",
+            value=nome_inicial,
+            autofocus=(not bool(nome_inicial)),
+            **T.campo_estilo(),
+        )
+        txt_meta = ft.TextField(
+            label="Meta / Valor alvo (R$)",
+            hint_text="0,00",
+            value=meta_inicial_str,
+            prefix=ft.Text("R$ ", size=13, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
+            keyboard_type=ft.KeyboardType.NUMBER,
+            input_filter=ft.InputFilter(regex_string=r"[0-9.,]", allow=True, replacement_string=""),
+            **T.campo_estilo(),
+        )
+        dd_pote = ft.Dropdown(
+            label="Pote Financeiro *",
+            value=pote_inicial_sel,
+            options=opcoes_pote,
+            **T.dropdown_estilo(content_padding=pad(h=12, v=10), text_size=13),
+        )
+        modalidade_ref = ["provisao_mensal"]
+
+        def _ao_mudar_mod(e):
+            sel = e.control.selected
+            if isinstance(sel, (list, set, tuple)) and len(sel) > 0:
+                modalidade_ref[0] = str(list(sel)[0])
+            e.control.selected = [modalidade_ref[0]]
+
+        seg_modalidade = ft.SegmentedButton(
+            selected=["provisao_mensal"],
+            allow_multiple_selection=False,
+            allow_empty_selection=False,
+            on_change=_ao_mudar_mod,
+            segments=[
+                ft.Segment(
+                    value="provisao_mensal",
+                    label=ft.Text("Provisão mensal", size=12, weight=ft.FontWeight.W_600),
+                    icon=ft.Icon(ft.Icons.CALENDAR_MONTH_ROUNDED, size=15),
+                ),
+                ft.Segment(
+                    value="divida",
+                    label=ft.Text("Dívida / Objetivo", size=12, weight=ft.FontWeight.W_600),
+                    icon=ft.Icon(ft.Icons.FLAG_ROUNDED, size=15),
+                ),
+            ],
+        )
+
+        def salvar(_):
+            nome = (txt_nome.value or "").strip()
+            if not nome:
+                mostrar_feedback(self._page, "Informe o nome do DemBox.", "alerta")
+                return
+            valor_meta = self._parse_input_valor(txt_meta.value or "")
+            pote_escolhido = (dd_pote.value or "").strip() or pote_inicial_sel
+            payload = {
+                "nome": nome,
+                "valor_meta": valor_meta,
+                "modalidade": modalidade_ref[0],
+                "cor": T.PRIMARY,
+                "icone": "inventory_2",
+            }
+            if pote_escolhido:
+                payload["pote_id"] = pote_escolhido
+            cat_id = self._obter_cat_id(self.state.categoria_id)
+            if cat_id:
+                payload["categoria_id"] = cat_id
+            subcat_id = self._obter_subcat_id(self.state.subcategoria_id)
+            if subcat_id:
+                payload["subcategoria_id"] = subcat_id
+            if self.state.membro_id:
+                payload["membro_id"] = self.state.membro_id
+
+            try:
+                nova = db.criar_caixinha(payload) or {}
+                novo_id = str(nova.get("id")) if nova.get("id") else None
+                self._fechar_submodal(modal)
+
+                try:
+                    db.invalidar_cache("caixinhas")
+                except Exception:
+                    pass
+                self.caixinhas = db.listar_caixinhas_opcoes() or []
+
+                if novo_id:
+                    self.state.caixinha_id = novo_id
+                    if self.state.eh_despesa:
+                        self.state.forma_movimentacao = "Caixinha"
+                        self.state.conta_id = None
+                        self.state.cartao_id = None
+                        self.state.subtipo = "Consumo Caixinha"
+                        self.dd_forma.value = "Caixinha"
+                    self._atualizar_opcoes_caixinhas(atualizar_ui=False)
+                    self._vincular_dados_da_caixinha(novo_id, atualizar_ui=False)
+                    self._sincronizar_estado_com_ui()
+                    self._safe_update(self)
+                    self._notificar_mudanca()
+                else:
+                    self._atualizar_opcoes_caixinhas(atualizar_ui=True)
+
+                mostrar_feedback(
+                    self._page,
+                    f"DemBox '{nome}' criado e selecionado!",
+                    "sucesso",
+                )
+            except Exception as ex:
+                mostrar_feedback(self._page, f"Erro ao criar DemBox: {ex}", "erro")
+
+        modal = ft.AlertDialog(
+            title=ft.Row(
+                controls=[
+                    ft.Icon(ft.Icons.INVENTORY_2_ROUNDED, color=T.PRIMARY, size=20),
+                    ft.Text("Novo DemBox", weight=ft.FontWeight.BOLD, size=16),
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            content=ft.Container(
+                width=380,
+                content=ft.Column(
+                    controls=[
+                        txt_nome,
+                        txt_meta,
+                        dd_pote,
+                        ft.Text("Tipo do DemBox", size=11.5, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
+                        seg_modalidade,
+                    ],
+                    tight=True,
+                    spacing=10,
+                ),
+            ),
+            actions=[
+                ft.TextButton("Cancelar", on_click=lambda _: self._fechar_submodal(modal)),
+                ft.FilledButton(
+                    "Criar e Selecionar",
+                    style=ft.ButtonStyle(bgcolor=T.PRIMARY, color=T.ON_PRIMARY),
+                    on_click=salvar,
+                ),
             ],
         )
         self._page.show_dialog(modal)

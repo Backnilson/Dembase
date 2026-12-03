@@ -1982,18 +1982,45 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
         categoria_info = item.get("categorias") or {}
         categoria_nome = item.get("categoria_nome") or categoria_info.get("nome", "Sem Categoria")
         conta_info = item.get("contas") or {}
-        conta_nome = item.get("conta_nome") or item.get("cartao_nome") or conta_info.get("nome", "Conta")
+        eh_consumo_dembox = bool(item.get("caixinha_id")) and str(item.get("subtipo") or "").strip().lower() != "provisionamento"
+        cx_nome = item.get("caixinha_nome") or (
+            (item.get("caixinhas_teto") or {}).get("nome") if isinstance(item.get("caixinhas_teto"), dict) else None
+        ) or "DemBox"
+        conta_nome = f"DemBox · {cx_nome}" if eh_consumo_dembox else (
+            item.get("conta_nome") or item.get("cartao_nome") or conta_info.get("nome", "Conta")
+        )
 
         status = item.get("status", "Pago")
         eh_pago = status == "Pago"
 
-        sub_badges = [
+        badge_origem = (
             ft.Container(
+                content=ft.Row(
+                    spacing=3,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[
+                        ft.Icon(ft.Icons.INVENTORY_2_ROUNDED, size=10, color=T.PRIMARY),
+                        ft.Text(conta_nome, size=10, color=T.PRIMARY, weight=ft.FontWeight.BOLD),
+                    ],
+                ),
+                bgcolor=f"{T.PRIMARY}1A",
+                border=borda(1, f"{T.PRIMARY}40"),
+                padding=pad(h=6, v=2),
+                border_radius=6,
+                tooltip="Pago via DemBox (não desconta novamente da conta bancária)",
+            )
+            if eh_consumo_dembox
+            else ft.Container(
                 content=ft.Text(conta_nome, size=10, color=T.TEXT_MUTED, weight=ft.FontWeight.W_500),
                 bgcolor=T.SURFACE_ALT,
                 padding=pad(h=6, v=2),
                 border_radius=6,
-            ),
+            )
+        )
+
+        sub_badges = [
+            badge_origem,
             ft.Container(
                 content=ft.Text(categoria_nome, size=10, color=T.PRIMARY_SOFT, weight=ft.FontWeight.W_500),
                 bgcolor=f"{T.PRIMARY}18",

@@ -275,6 +275,21 @@ def _notificar_refresh_dashboard(page: ft.Page, pacote: dict):
 
 
 def _abrir_modal_abastecer_rapido(page: ft.Page, caixinha: dict, pacote: dict):
+    from views.widgets.dembox_abastecer_modal import abrir_modal_abastecer_dembox
+
+    def _apos_sucesso():
+        cb_refresh = pacote.get("on_refresh")
+        if callable(cb_refresh):
+            cb_refresh()
+
+    abrir_modal_abastecer_dembox(
+        page=page,
+        db=db,
+        cx=caixinha,
+        on_sucesso=_apos_sucesso,
+    )
+    return
+    # Legado desativado abaixo (mantido apenas por compatibilidade de diff mínimo)
     cid = str(caixinha.get("id"))
     nome = caixinha.get("nome", "Caixinha")
     meta_v = float(caixinha.get("valor_meta", 0) or 0)
@@ -499,6 +514,12 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
     tot_meta = float(resumo.get("total_meta", 0) or 0)
     tot_saldo = float(resumo.get("total_saldo", 0) or 0)
     tot_gasto = float(resumo.get("total_gasto", 0) or 0)
+    tot_previsto = float(
+        resumo.get("total_previsto")
+        if resumo.get("total_previsto") is not None
+        else sum(float(c.get("valor_previsto", c.get("total_previsto", 0)) or 0) for c in caixinhas)
+    )
+    tot_falta_guardar = max(0.0, tot_previsto - max(0.0, tot_saldo))
 
     btn_gerenciar_topo = _chip_acao_header(
         "Gerenciar",
@@ -550,9 +571,15 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
         nome = c.get("nome", "Caixinha")
         cor_c = c.get("cor") or T.PRIMARY
         meta_c = float(c.get("valor_meta", 0) or 0)
-        saldo_c = float(c.get("saldo_atual", 0) or 0)
-        gasto_c = float(c.get("total_gasto", 0) or 0)
-        provisionado_c = float(c.get("valor_provisionado_periodo") or max(meta_c, saldo_c + gasto_c))
+        saldo_c = float(c.get("saldo_disponivel", c.get("saldo_atual", 0)) or 0)
+        gasto_c = float(c.get("valor_consumido", c.get("total_gasto", 0)) or 0)
+        previsto_c = float(c.get("valor_previsto", c.get("total_previsto", 0)) or 0)
+        cobertura_c = float(c.get("cobertura") if c.get("cobertura") is not None else (saldo_c - previsto_c))
+        provisoes_pend_c = c.get("provisoes_pendentes") or []
+        prov_agendada_c = float(c.get("provisao_agendada", 0) or 0)
+        if not prov_agendada_c and provisoes_pend_c:
+            prov_agendada_c = sum(float(p.get("valor", 0) or 0) for p in provisoes_pend_c)
+        provisionado_c = float(c.get("valor_provisionado_periodo") or max(meta_c, max(0.0, saldo_c) + gasto_c))
         pct_disp = min(1.0, max(0.0, saldo_c / provisionado_c)) if provisionado_c > 0 else 0.0
         pct_consumo = min(1.0, max(0.0, gasto_c / provisionado_c)) if provisionado_c > 0 else 0.0
 
@@ -628,8 +655,18 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
         falta_c = max(0.0, meta_c - guardado_c)
         pct_conq = min(1.0, max(0.0, guardado_c / meta_c)) if meta_c > 0 else 0.0
 
-        eh_pendente = (saldo_c <= 0 and gasto_c <= 0 and not eh_divida)
-        if eh_divida:
+        eh_pendente = (saldo_c == 0 and gasto_c <= 0 and previsto_c <= 0 and not eh_divida)
+        if saldo_c < -0.005:
+            cor_barra = T.DESPESA
+            status_lbl = f"Saldo negativo: {formatar_moeda(saldo_c)}"
+            cor_status = T.DESPESA
+            val_barra = 1.0
+            partes_rod = [f"Consumido: {formatar_moeda(gasto_c)}"]
+            if previsto_c > 0:
+                partes_rod.append(f"Previsto: {formatar_moeda(previsto_c)}")
+            partes_rod.append(status_lbl)
+            txt_rodape_esq = " · ".join(partes_rod)
+        elif eh_divida:
             cor_barra = T.PRIMARY if pct_conq >= 1.0 else cor_c
             if falta_c <= 0:
                 status_lbl = "100% Conquistado!"
@@ -640,45 +677,119 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
             val_barra = pct_conq
             txt_rodape_esq = f"Guardado: {formatar_moeda(guardado_c)} · {status_lbl}"
         else:
-            if eh_pendente:
+            if previsto_c > 0:
+                if cobertura_c >= -0.005:
+                    cor_barra = cor_c
+                    status_lbl = f"Coberto · Sobra {formatar_moeda(max(0.0, cobertura_c))} livre"
+                    cor_status = T.RECEITA
+                else:
+                    cor_barra = T.WARNING
+                    status_lbl = f"Falta guardar {formatar_moeda(abs(cobertura_c))}"
+                    cor_status = T.WARNING
+                val_barra = pct_disp
+                txt_rodape_esq = f"Previsto: {formatar_moeda(previsto_c)} · Consumido: {formatar_moeda(gasto_c)} · {status_lbl}"
+            elif eh_pendente:
                 cor_barra = T.WARNING
                 status_lbl = "Aguardando provisão"
                 cor_status = T.WARNING
+                val_barra = 0.0
+                txt_rodape_esq = f"Consumido: {formatar_moeda(gasto_c)} · {status_lbl}"
             elif pct_disp <= 0.20:
                 cor_barra = T.DESPESA
                 status_lbl = f"{pct_consumo * 100:.0f}% consumido"
                 cor_status = T.DESPESA
+                val_barra = pct_disp
+                txt_rodape_esq = f"Consumido: {formatar_moeda(gasto_c)} · {status_lbl}"
             elif pct_disp <= 0.50:
                 cor_barra = T.WARNING
                 status_lbl = f"{pct_consumo * 100:.0f}% consumido"
                 cor_status = T.WARNING
+                val_barra = pct_disp
+                txt_rodape_esq = f"Consumido: {formatar_moeda(gasto_c)} · {status_lbl}"
             else:
                 cor_barra = cor_c
                 status_lbl = f"{pct_disp * 100:.0f}% disponível"
                 cor_status = T.RECEITA
-            val_barra = pct_disp if not eh_pendente else 0.0
-            txt_rodape_esq = f"Consumido: {formatar_moeda(gasto_c)} · {status_lbl}"
+                val_barra = pct_disp
+                txt_rodape_esq = f"Consumido: {formatar_moeda(gasto_c)} · {status_lbl}"
 
-        # Botões de ação rápida inline
-        acoes_rapidas_item = [
+        # Botões de ação rápida inline (hierarquia limpa, sem duplicar Pagar Provisão)
+        prim_prov_c = c.get("proxima_provisao_pendente") or (provisoes_pend_c[0] if provisoes_pend_c else None)
+        tem_prov_pend_c = bool(prim_prov_c) or (prov_agendada_c > 0.005)
+
+        def _confirmar_prov_dash(prov_obj: dict, cx_obj: dict):
+            pid = (prov_obj or {}).get("id")
+            try:
+                if pid:
+                    db.pagar_provisao_caixinha(lancamento_id=str(pid))
+                else:
+                    _abrir_modal_abastecer_rapido(page, cx_obj, pacote)
+                    return
+                mostrar_feedback(page, f"Provisão de '{cx_obj.get('nome', 'DemBox')}' confirmada!", "sucesso")
+                cb_r = pacote.get("on_refresh")
+                if callable(cb_r):
+                    cb_r()
+            except Exception as ex_d:
+                mostrar_feedback(page, f"Erro ao confirmar provisão: {ex_d}", "erro")
+
+        acoes_rapidas_item = []
+        if saldo_c < -0.005:
+            acoes_rapidas_item.append(
+                ft.Container(
+                    padding=pad(h=8, v=4),
+                    bgcolor=T.DESPESA,
+                    border_radius=8,
+                    ink=True,
+                    tooltip="Cobrir saldo negativo deste DemBox",
+                    on_click=lambda _: navegar(page, ROTA_CAIXINHAS),
+                    content=ft.Row(
+                        spacing=3,
+                        tight=True,
+                        controls=[
+                            ft.Icon(ft.Icons.HEALING_ROUNDED, color=T.ON_PRIMARY, size=13),
+                            ft.Text("Cobrir Saldo", color=T.ON_PRIMARY, size=10.5, weight=ft.FontWeight.BOLD),
+                        ],
+                    ),
+                )
+            )
+        elif tem_prov_pend_c and prim_prov_c and prim_prov_c.get("id"):
+            acoes_rapidas_item.append(
+                ft.Container(
+                    padding=pad(h=8, v=4),
+                    bgcolor=T.PRIMARY,
+                    border_radius=8,
+                    ink=True,
+                    tooltip="Confirmar provisão agendada em 1 clique",
+                    on_click=lambda _, pr=prim_prov_c, cx=c: _confirmar_prov_dash(pr, cx),
+                    content=ft.Row(
+                        spacing=3,
+                        tight=True,
+                        controls=[
+                            ft.Icon(ft.Icons.CHECK_ROUNDED, color=T.ON_PRIMARY, size=13),
+                            ft.Text("Confirmar Provisão", color=T.ON_PRIMARY, size=10.5, weight=ft.FontWeight.BOLD),
+                        ],
+                    ),
+                )
+            )
+        acoes_rapidas_item.append(
             ft.Container(
                 padding=pad(h=8, v=4),
                 bgcolor=T.SURFACE,
                 border_radius=8,
                 border=borda(1, T.PRIMARY),
                 ink=True,
-                tooltip="Guardar valor neste DemBox" if not eh_pendente else "Pagar provisão agendada deste DemBox",
+                tooltip="Abastecer agora ou agendar provisão futura",
                 on_click=lambda _, cx=c: _abrir_modal_abastecer_rapido(page, cx, pacote),
                 content=ft.Row(
                     spacing=3,
                     tight=True,
                     controls=[
                         ft.Icon(ft.Icons.ADD_ROUNDED, color=T.PRIMARY, size=13),
-                        ft.Text("Guardar" if (eh_divida or not eh_pendente) else "Pagar Provisão", color=T.PRIMARY, size=10.5, weight=ft.FontWeight.BOLD),
+                        ft.Text("Abastecer / Agendar", color=T.PRIMARY, size=10.5, weight=ft.FontWeight.BOLD),
                     ],
                 ),
             )
-        ]
+        )
         if saldo_c > 0:
             acoes_rapidas_item.append(
                 ft.Container(
@@ -773,7 +884,7 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
                                             controls=[
                                                 ft.Text(
                                                     formatar_moeda(saldo_c),
-                                                    color=T.PRIMARY if saldo_c > 0 else T.TEXT_MUTED,
+                                                    color=T.DESPESA if saldo_c < -0.005 else (T.PRIMARY if saldo_c > 0 else T.TEXT_MUTED),
                                                     size=13,
                                                     weight=ft.FontWeight.BOLD,
                                                 ),
@@ -808,6 +919,29 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
                                 ft.Row(spacing=5, tight=True, controls=acoes_rapidas_item),
                             ],
                         ),
+                        *(
+                            [
+                                ft.Container(
+                                    padding=pad(h=8, v=4),
+                                    bgcolor=ft.Colors.with_opacity(0.12, T.WARNING),
+                                    border_radius=7,
+                                    border=borda(1, ft.Colors.with_opacity(0.35, T.WARNING)),
+                                    content=ft.Text(
+                                        f"⏳ Agendado: {formatar_moeda(prov_agendada_c)}"
+                                        + (
+                                            f" em {str((prim_prov_c or {}).get('data_vencimento') or (prim_prov_c or {}).get('data') or '')[8:10]}/{str((prim_prov_c or {}).get('data_vencimento') or (prim_prov_c or {}).get('data') or '')[5:7]}"
+                                            if len(str((prim_prov_c or {}).get("data_vencimento") or (prim_prov_c or {}).get("data") or "")) >= 10
+                                            else ""
+                                        ),
+                                        size=10,
+                                        color=T.WARNING,
+                                        weight=ft.FontWeight.W_600,
+                                    ),
+                                )
+                            ]
+                            if tem_prov_pend_c and prov_agendada_c > 0.005
+                            else []
+                        ),
                     ],
                 ),
             )
@@ -825,24 +959,38 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
                 ft.Column(
                     spacing=1,
                     controls=[
-                        ft.Text("Disponível nos DemBoxes", color=T.TEXT_MUTED, size=10),
-                        ft.Text(formatar_moeda(tot_saldo), color=T.PRIMARY, size=13, weight=ft.FontWeight.BOLD),
+                        ft.Text("Compromissos", color=T.TEXT_MUTED, size=10),
+                        ft.Text(formatar_moeda(tot_previsto), color=T.INFO if tot_previsto > 0 else T.TEXT_MUTED, size=12.5, weight=ft.FontWeight.BOLD),
                     ],
                 ),
                 ft.Column(
                     spacing=1,
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                     controls=[
-                        ft.Text("Consumido", color=T.TEXT_MUTED, size=10),
-                        ft.Text(formatar_moeda(tot_gasto), color=T.WARNING, size=12.5, weight=ft.FontWeight.BOLD),
+                        ft.Text("Já Guardado", color=T.TEXT_MUTED, size=10),
+                        ft.Text(
+                            formatar_moeda(tot_saldo),
+                            color=T.DESPESA if tot_saldo < -0.005 else T.PRIMARY,
+                            size=13,
+                            weight=ft.FontWeight.BOLD,
+                        ),
                     ],
                 ),
                 ft.Column(
                     spacing=1,
                     horizontal_alignment=ft.CrossAxisAlignment.END,
                     controls=[
-                        ft.Text("Total Provisionado", color=T.TEXT_MUTED, size=10),
-                        ft.Text(formatar_moeda(tot_meta), color=T.TEXT_PRIMARY, size=12.5, weight=ft.FontWeight.BOLD),
+                        ft.Text(
+                            "Falta Guardar" if tot_falta_guardar > 0.005 else "Consumido (Pago)",
+                            color=T.TEXT_MUTED,
+                            size=10,
+                        ),
+                        ft.Text(
+                            formatar_moeda(tot_falta_guardar if tot_falta_guardar > 0.005 else tot_gasto),
+                            color=T.WARNING if tot_falta_guardar > 0.005 else T.TEXT_PRIMARY,
+                            size=12.5,
+                            weight=ft.FontWeight.BOLD,
+                        ),
                     ],
                 ),
             ],

@@ -203,11 +203,9 @@ def _montar_payload_canonico(
         if (comp_dt.year, comp_dt.month) != (data_lanc.year, data_lanc.month):
             comp_mes_final = date(comp_dt.year, comp_dt.month, 1).isoformat()
 
-    # Status canônico (espelha LancamentoSheet L436-452)
+    # Status canônico (espelha LancamentoSheet — respeita status explícito ou data para DemBox)
     if eh_credito:
         status_final = "Pendente"
-    elif eh_cx:
-        status_final = "Pago"
     else:
         status_raw = str(dados_validados.get("status") or "").strip()
         if status_raw in ("Pago", "Pendente"):

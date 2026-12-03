@@ -177,13 +177,15 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
         else:
             txt_sub_fatura.value = "Crie atalhos de cartão abaixo"
 
-        # ── Card 3: Provisões do Mês (Consumo) ────────────────────────────────
-        prov_saldo = sum(float(c.get("saldo_atual", 0) or 0) for c in provisoes)
-        prov_gasto = sum(float(c.get("total_gasto", 0) or 0) for c in provisoes)
+        # ── Card 3: Provisões do Mês (Consumo / Anti-Cartão) ──────────────────
+        prov_saldo = sum(float(c.get("saldo_disponivel", c.get("saldo_atual", 0)) or 0) for c in provisoes)
+        prov_gasto = sum(float(c.get("valor_consumido", c.get("total_gasto", 0)) or 0) for c in provisoes)
+        prov_previsto = sum(float(c.get("valor_previsto", c.get("total_previsto", 0)) or 0) for c in provisoes)
+        prov_falta = max(0.0, prov_previsto - max(0.0, prov_saldo))
         hoje = date.today()
         ritmo_tot = 0.0
         for c in provisoes:
-            s = float(c.get("saldo_atual", 0) or 0)
+            s = float(c.get("saldo_disponivel", c.get("saldo_atual", 0)) or 0)
             dt_str = c.get("data_alvo")
             if dt_str and s > 0:
                 try:
@@ -193,7 +195,13 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                 except Exception:
                     pass
         txt_kpi_provisao.value = formatar_moeda(prov_saldo)
-        txt_sub_provisao.value = f"Gasto: {formatar_moeda(prov_gasto)} · {formatar_moeda(ritmo_tot)}/dia"
+        if prov_previsto > 0:
+            txt_sub_provisao.value = (
+                f"Previsto: {formatar_moeda(prov_previsto)} · Pago: {formatar_moeda(prov_gasto)}"
+                + (f" · Falta {formatar_moeda(prov_falta)}" if prov_falta > 0 else " · Coberto")
+            )
+        else:
+            txt_sub_provisao.value = f"Consumido (Pago): {formatar_moeda(prov_gasto)} · {formatar_moeda(ritmo_tot)}/dia"
 
         # ── Card 4: Dívidas & Quitações ───────────────────────────────────────
         div_meta = sum(float(c.get("valor_meta", 0) or 0) for c in dividas)
@@ -416,6 +424,21 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
 
     # ── Ação de Pagar Provisão e Encher o DemBox (Etapa A) ─────────────────────
     def confirmar_pagamento_provisao(caixinha: dict, ao_concluir=None):
+        prim_p = caixinha.get("proxima_provisao_pendente") or (
+            (caixinha.get("provisoes_pendentes") or [None])[0]
+        )
+        if isinstance(prim_p, dict) and prim_p.get("id"):
+            try:
+                db.pagar_provisao_caixinha(lancamento_id=str(prim_p["id"]))
+                mostrar_feedback(page, f"Provisão de '{caixinha.get('nome', 'DemBox')}' confirmada!", "sucesso")
+                carregar_dados(inicial=False, forcar=True)
+                if callable(ao_concluir):
+                    ao_concluir()
+            except Exception as ex_cp:
+                mostrar_feedback(page, f"Erro ao confirmar provisão: {ex_cp}", "erro")
+            return
+        abrir_modal_provisionar(caixinha, ao_concluir=ao_concluir)
+        return
         cid = str(caixinha.get("id"))
         nome = caixinha.get("nome", "DemBox")
         meta = float(caixinha.get("valor_meta", 0) or 0)
@@ -555,6 +578,20 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
 
     # ── Modal de Guardar Dinheiro / Aporte Adicional (Etapa A - 1 Clique) ──────
     def abrir_modal_provisionar(caixinha: dict, ao_concluir=None):
+        from views.widgets.dembox_abastecer_modal import abrir_modal_abastecer_dembox
+
+        def _apos_abastecer():
+            carregar_dados(inicial=False, forcar=True)
+            if callable(ao_concluir):
+                ao_concluir()
+
+        abrir_modal_abastecer_dembox(
+            page=page,
+            db=db,
+            cx=caixinha,
+            on_sucesso=_apos_abastecer,
+        )
+        return
         cid = str(caixinha.get("id"))
         nome = caixinha.get("nome", "DemBox")
         eh_divida = _eh_modo_divida(caixinha)
@@ -610,12 +647,109 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
 
         hoje_data = date.today()
         data_provisao_sel = [hoje_data]
+        status_prov_sel = ["Pago"]
+
+        txt_info_prov = ft.Text(
+            "O valor sai imediatamente da Conta Bancária escolhida e abastece o saldo disponível deste DemBox.",
+            size=11,
+            color=T.TEXT_PRIMARY,
+            expand=True,
+        )
+        ic_info_prov = ft.Icon(ft.Icons.VERIFIED_ROUNDED, color=T.PRIMARY, size=16)
+        box_info_prov = ft.Container(
+            padding=pad(h=10, v=8),
+            bgcolor=T.SURFACE_ALT,
+            border_radius=8,
+            border=borda(1, T.PRIMARY),
+            content=ft.Row([ic_info_prov, txt_info_prov], spacing=8),
+        )
+        btn_confirmar_prov = ft.FilledButton(
+            "Confirmar e Guardar",
+            on_click=None,
+            style=ft.ButtonStyle(
+                bgcolor=T.PRIMARY,
+                shape=ft.RoundedRectangleBorder(radius=8),
+                padding=pad(h=16, v=10),
+            ),
+        )
+        row_status_prov = ft.Row(spacing=8, wrap=True)
+
+        def _atualizar_ui_status_prov():
+            eh_pend = (status_prov_sel[0] == "Pendente")
+            dt_fmt = data_provisao_sel[0].strftime("%d/%m/%Y")
+            row_status_prov.controls.clear()
+            opcs_st = [
+                ("Pago", "✓ Já guardei (Pago)", T.PRIMARY),
+                ("Pendente", "⏳ Agendar p/ depois (Pendente)", T.WARNING),
+            ]
+            for st_k, st_lbl, st_cor in opcs_st:
+                ativo = (status_prov_sel[0] == st_k)
+                row_status_prov.controls.append(
+                    ft.Container(
+                        padding=pad(h=11, v=7),
+                        bgcolor=st_cor if ativo else T.SURFACE_ALT,
+                        border_radius=10,
+                        border=borda(1.2 if ativo else 1, st_cor if ativo else T.BORDER),
+                        ink=True,
+                        on_click=lambda _, k=st_k: _set_status_prov(k),
+                        content=ft.Text(
+                            st_lbl,
+                            size=11.5,
+                            weight=ft.FontWeight.BOLD if ativo else ft.FontWeight.W_600,
+                            color=T.ON_NEON if ativo else T.TEXT_PRIMARY,
+                        ),
+                    )
+                )
+            if eh_pend:
+                txt_info_prov.value = (
+                    f"Cria uma provisão pendente para {dt_fmt}. "
+                    "Não altera seu saldo bancário nem o DemBox até você marcar como Pago."
+                )
+                ic_info_prov.name = ft.Icons.SCHEDULE_ROUNDED
+                ic_info_prov.color = T.WARNING
+                box_info_prov.border = borda(1, T.WARNING)
+                btn_confirmar_prov.content = ft.Text("Agendar Provisão", weight=ft.FontWeight.BOLD, color=T.ON_NEON)
+                btn_confirmar_prov.style = ft.ButtonStyle(
+                    bgcolor=T.WARNING,
+                    shape=ft.RoundedRectangleBorder(radius=8),
+                    padding=pad(h=16, v=10),
+                )
+            else:
+                txt_info_prov.value = (
+                    "O valor sai imediatamente da Conta Bancária escolhida "
+                    "e abastece o saldo disponível deste DemBox."
+                )
+                ic_info_prov.name = ft.Icons.VERIFIED_ROUNDED
+                ic_info_prov.color = T.PRIMARY
+                box_info_prov.border = borda(1, T.PRIMARY)
+                btn_confirmar_prov.content = ft.Text("Confirmar e Guardar", weight=ft.FontWeight.BOLD, color=T.ON_NEON)
+                btn_confirmar_prov.style = ft.ButtonStyle(
+                    bgcolor=T.PRIMARY,
+                    shape=ft.RoundedRectangleBorder(radius=8),
+                    padding=pad(h=16, v=10),
+                )
+            try:
+                page.update()
+            except Exception:
+                pass
+
+        def _set_status_prov(novo_st: str):
+            status_prov_sel[0] = novo_st
+            _atualizar_ui_status_prov()
+
+        def _ao_mudar_data_prov(nova_dt: date):
+            data_provisao_sel[0] = nova_dt
+            if nova_dt > date.today():
+                status_prov_sel[0] = "Pendente"
+            _atualizar_ui_status_prov()
+
+        _atualizar_ui_status_prov()
 
         card_seletor_provisao = DatePickerField(
             page=page,
             label="Data em que guardou *" if eh_divida else "Data do Abastecimento *",
             data_inicial=hoje_data,
-            on_change=lambda nova_dt: data_provisao_sel.__setitem__(0, nova_dt),
+            on_change=_ao_mudar_data_prov,
             mostrar_atalhos=True,
             atalhos=("ontem", "hoje"),
             titulo_modal="Selecionar Data",
@@ -675,6 +809,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
             spinner.visible = True
             _safe_update()
             try:
+                st_escolhido = status_prov_sel[0]
                 db.injetar_saldo_caixinha(
                     caixinha_id=cid,
                     valor=val,
@@ -683,12 +818,18 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                     pote_id=pote_escolhido,
                     data_aporte=data_provisao_sel[0].isoformat(),
                     gerar_despesa=True,
+                    status_despesa=st_escolhido,
                 )
-                msg_ok = (
-                    f"{formatar_moeda(val)} guardados para '{nome}'! Descontado da conta '{nome_conta}' e abatido do Pote."
-                    if eh_divida
-                    else f"{formatar_moeda(val)} abastecidos em '{nome}' (conta '{nome_conta}')!"
-                )
+                if st_escolhido == "Pendente":
+                    msg_ok = (
+                        f"Provisão de {formatar_moeda(val)} agendada para {data_provisao_sel[0].strftime('%d/%m/%Y')} em '{nome}'!"
+                    )
+                else:
+                    msg_ok = (
+                        f"{formatar_moeda(val)} guardados para '{nome}'! Descontado da conta '{nome_conta}' e abatido do Pote."
+                        if eh_divida
+                        else f"{formatar_moeda(val)} abastecidos em '{nome}' (conta '{nome_conta}')!"
+                    )
                 mostrar_feedback(page, msg_ok, "sucesso")
                 carregar_dados(inicial=False, forcar=True)
                 if callable(ao_concluir):
@@ -697,6 +838,8 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                 spinner.visible = False
                 _safe_update()
                 mostrar_feedback(page, f"Erro ao guardar valor: {ex}", "erro")
+
+        btn_confirmar_prov.on_click = confirmar_provisao
 
         modal = ft.AlertDialog(
             modal=True,
@@ -737,6 +880,10 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                         row_valores_rapidos,
                         card_seletor_provisao,
                         ft.Column([
+                            ft.Text("Status do Abastecimento *", size=11.5, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
+                            row_status_prov,
+                        ], spacing=5),
+                        ft.Column([
                             ft.Text("De qual Conta Bancária vai sair? (1 Clique) *", size=11.5, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
                             row_contas,
                         ], spacing=5),
@@ -745,35 +892,13 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                             row_potes,
                         ], spacing=5),
                         txt_desc,
-                        ft.Container(
-                            padding=pad(h=10, v=8),
-                            bgcolor=T.SURFACE_ALT,
-                            border_radius=8,
-                            border=borda(1, T.PRIMARY),
-                            content=ft.Row([
-                                ft.Icon(ft.Icons.VERIFIED_ROUNDED, color=T.PRIMARY, size=16),
-                                ft.Text(
-                                    "Tira do saldo da Conta Bancária escolhida, abate do Pote vinculado neste mês e soma no saldo acumulado deste DemBox.",
-                                    size=11,
-                                    color=T.TEXT_PRIMARY,
-                                    expand=True,
-                                ),
-                            ], spacing=8),
-                        ),
+                        box_info_prov,
                     ],
                 ),
             ),
             actions=[
                 ft.TextButton("Cancelar", on_click=lambda _: fechar_dialogo(page, modal)),
-                ft.FilledButton(
-                    "Confirmar e Guardar",
-                    on_click=confirmar_provisao,
-                    style=ft.ButtonStyle(
-                        bgcolor=T.PRIMARY,
-                        shape=ft.RoundedRectangleBorder(radius=8),
-                        padding=pad(h=16, v=10),
-                    ),
-                ),
+                btn_confirmar_prov,
             ],
         )
         abrir_dialogo(page, modal)
@@ -1344,6 +1469,343 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
         abrir_dialogo(page, modal)
 
     # ── Raio-X Detalhado ao Clicar no Card (Histórico na Ponta do Lápis) ──────
+    # ------------------------------------------------------------------
+    # Mini-Sistema de Gestão de Saldo: Cobrir Negativo, Transferir e Virada de Mês
+    # ------------------------------------------------------------------
+    def _mes_relativo_iso(deslocamento_meses: int) -> str:
+        est = obter_estado_periodo_atual(page)
+        base_dt = est.get("data_inicio") or date.today().replace(day=1)
+        ano = base_dt.year
+        mes = base_dt.month + deslocamento_meses
+        while mes > 12:
+            mes -= 12
+            ano += 1
+        while mes < 1:
+            mes += 12
+            ano -= 1
+        return date(ano, mes, 1).isoformat()
+
+    def executar_transferir_mes_dembox(caixinha: dict, direcao: str = "proximo", ao_concluir=None):
+        cid = str(caixinha.get("id"))
+        nome = caixinha.get("nome", "DemBox")
+        saldo_atual = float(caixinha.get("saldo_disponivel", caixinha.get("saldo_atual", 0)) or 0)
+        saldo_ant = float(caixinha.get("saldo_anterior", 0) or 0)
+        valor_op = round(saldo_ant if direcao == "anterior" else saldo_atual, 2)
+        if valor_op <= 0:
+            mostrar_feedback(page, "Não há saldo positivo disponível para transferir.", "alerta")
+            return
+        mes_orig = _mes_relativo_iso(-1 if direcao == "anterior" else 0)
+        mes_dest = _mes_relativo_iso(0 if direcao == "anterior" else 1)
+        try:
+            if hasattr(db, "transferir_saldo_mes_dembox"):
+                db.transferir_saldo_mes_dembox(
+                    caixinha_id=cid,
+                    valor=valor_op,
+                    mes_origem=mes_orig,
+                    mes_destino=mes_dest,
+                )
+            else:
+                db.ajustar_saldo_caixinha(
+                    caixinha_id=cid,
+                    novo_saldo=max(0.0, saldo_atual + (valor_op if direcao == "anterior" else -valor_op)),
+                    descricao=f"Transferência de mês ({mes_orig[:7]} → {mes_dest[:7]})",
+                )
+            rot = "puxado do mês anterior" if direcao == "anterior" else "enviado para o próximo mês"
+            mostrar_feedback(page, f"{formatar_moeda(valor_op)} {rot} em '{nome}'!", "sucesso")
+            carregar_dados(forcar=True)
+            if callable(ao_concluir):
+                ao_concluir()
+        except Exception as ex:
+            mostrar_feedback(page, f"Erro ao transferir saldo entre meses: {ex}", "erro")
+
+    def abrir_modal_transferir_dembox(caixinha: dict, ao_concluir=None):
+        cid = str(caixinha.get("id"))
+        nome = caixinha.get("nome", "DemBox")
+        saldo_disp = round(float(caixinha.get("saldo_disponivel", caixinha.get("saldo_atual", 0)) or 0), 2)
+        if saldo_disp <= 0:
+            mostrar_feedback(page, "Sem saldo positivo disponível para transferir.", "alerta")
+            return
+        outros = [c for c in caixinhas_lista if str(c.get("id")) != cid]
+        if not outros:
+            mostrar_feedback(page, "Crie outro DemBox para transferir saldo.", "alerta")
+            return
+
+        dd_destino = ft.Dropdown(
+            label="DemBox de Destino *",
+            value=str(outros[0]["id"]),
+            options=[
+                ft.dropdown.Option(
+                    key=str(o["id"]),
+                    text=f"{o.get('nome', 'DemBox')} · Saldo: {formatar_moeda(float(o.get('saldo_disponivel', o.get('saldo_atual', 0)) or 0))}",
+                )
+                for o in outros
+            ],
+            border_color=T.BORDER,
+            focused_border_color=T.PRIMARY,
+            border_radius=10,
+            bgcolor=T.SURFACE_ALT,
+            text_size=13,
+        )
+        txt_val = ft.TextField(
+            label="Valor a transferir (R$) *",
+            value=f"{saldo_disp:.2f}".replace(".", ","),
+            prefix=ft.Text("R$ ", color=T.PRIMARY, weight=ft.FontWeight.BOLD),
+            keyboard_type=ft.KeyboardType.NUMBER,
+            border_color=T.BORDER,
+            focused_border_color=T.PRIMARY,
+            border_radius=10,
+            bgcolor=T.SURFACE_ALT,
+            text_size=14,
+            on_change=criar_handler_moeda(),
+        )
+        txt_desc = ft.TextField(
+            label="Descrição (opcional)",
+            value=f"Transferência de {nome}",
+            border_color=T.BORDER,
+            focused_border_color=T.PRIMARY,
+            border_radius=10,
+            bgcolor=T.SURFACE_ALT,
+            text_size=13,
+        )
+
+        def _confirmar(_):
+            val = parse_moeda_br(txt_val.value)
+            dest_id = dd_destino.value
+            if val <= 0:
+                mostrar_feedback(page, "Informe um valor maior que zero.", "alerta")
+                return
+            if val > saldo_disp + 0.005:
+                mostrar_feedback(page, f"Valor maior que o disponível ({formatar_moeda(saldo_disp)}).", "alerta")
+                return
+            if not dest_id:
+                mostrar_feedback(page, "Selecione o DemBox de destino.", "alerta")
+                return
+            try:
+                db.transferir_entre_demboxes(
+                    origem_id=cid,
+                    destino_id=dest_id,
+                    valor=val,
+                    descricao=txt_desc.value.strip() or f"Transferência de {nome}",
+                )
+                fechar_dialogo(page, dlg_tr)
+                mostrar_feedback(page, f"{formatar_moeda(val)} transferidos com sucesso!", "sucesso")
+                carregar_dados(forcar=True)
+                if callable(ao_concluir):
+                    ao_concluir()
+            except Exception as ex:
+                mostrar_feedback(page, f"Erro ao transferir: {ex}", "erro")
+
+        dlg_tr = ft.AlertDialog(
+            modal=True,
+            bgcolor=T.SURFACE,
+            shape=ft.RoundedRectangleBorder(radius=16),
+            title=ft.Row(
+                spacing=8,
+                controls=[
+                    ft.Icon(ft.Icons.SWAP_HORIZ_ROUNDED, color=T.PRIMARY, size=22),
+                    ft.Text(f"Transferir de {nome}", size=16, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY, expand=True),
+                ],
+            ),
+            content=ft.Container(
+                width=420,
+                content=ft.Column(
+                    tight=True,
+                    spacing=12,
+                    controls=[
+                        ft.Text(f"Disponível: {formatar_moeda(saldo_disp)} (100% neutro para Contas e 6 Potes)", size=11.5, color=T.TEXT_MUTED),
+                        dd_destino,
+                        txt_val,
+                        txt_desc,
+                    ],
+                ),
+            ),
+            actions=[
+                ft.TextButton("Cancelar", on_click=lambda _: fechar_dialogo(page, dlg_tr)),
+                ft.FilledButton(
+                    "Transferir",
+                    on_click=_confirmar,
+                    style=ft.ButtonStyle(bgcolor=T.PRIMARY, color=T.ON_NEON, shape=ft.RoundedRectangleBorder(radius=8)),
+                ),
+            ],
+        )
+        abrir_dialogo(page, dlg_tr)
+
+    def abrir_modal_cobrir_saldo(caixinha: dict, ao_concluir=None):
+        cid = str(caixinha.get("id"))
+        nome = caixinha.get("nome", "DemBox")
+        saldo_atual = round(float(caixinha.get("saldo_disponivel", caixinha.get("saldo_atual", 0)) or 0), 2)
+        deficit = round(abs(min(0.0, saldo_atual)), 2) or 10.0
+
+        origem_sel = ["conta"]
+        contas_disp = db.listar_contas() or []
+        outros_boxes = [
+            c for c in caixinhas_lista
+            if str(c.get("id")) != cid and float(c.get("saldo_disponivel", c.get("saldo_atual", 0)) or 0) > 0
+        ]
+
+        txt_val = ft.TextField(
+            label="Valor para cobrir (R$) *",
+            value=f"{deficit:.2f}".replace(".", ","),
+            prefix=ft.Text("R$ ", color=T.DESPESA, weight=ft.FontWeight.BOLD),
+            keyboard_type=ft.KeyboardType.NUMBER,
+            border_color=T.BORDER,
+            focused_border_color=T.PRIMARY,
+            border_radius=10,
+            bgcolor=T.SURFACE_ALT,
+            text_size=14,
+            on_change=criar_handler_moeda(),
+        )
+        dd_conta = ft.Dropdown(
+            label="Conta Bancária de Origem *",
+            value=str(caixinha.get("conta_id") or (contas_disp[0]["id"] if contas_disp else "")),
+            options=[ft.dropdown.Option(key=str(c["id"]), text=c.get("nome", "Conta")) for c in contas_disp],
+            border_color=T.BORDER,
+            focused_border_color=T.PRIMARY,
+            border_radius=10,
+            bgcolor=T.SURFACE_ALT,
+            text_size=13,
+            visible=True,
+        )
+        dd_box = ft.Dropdown(
+            label="Outro DemBox de Origem *",
+            value=str(outros_boxes[0]["id"]) if outros_boxes else "",
+            options=[
+                ft.dropdown.Option(
+                    key=str(o["id"]),
+                    text=f"{o.get('nome', 'DemBox')} · {formatar_moeda(float(o.get('saldo_disponivel', o.get('saldo_atual', 0)) or 0))}",
+                )
+                for o in outros_boxes
+            ],
+            border_color=T.BORDER,
+            focused_border_color=T.PRIMARY,
+            border_radius=10,
+            bgcolor=T.SURFACE_ALT,
+            text_size=13,
+            visible=False,
+        )
+        lbl_mes_info = ft.Text(
+            "Puxa a sobra disponível do mês anterior deste DemBox para cobrir o saldo negativo.",
+            size=11.5,
+            color=T.TEXT_MUTED,
+            visible=False,
+        )
+        row_origens = ft.Row(spacing=6, wrap=True)
+
+        def _render_origens():
+            row_origens.controls.clear()
+            opcs = [
+                ("conta", "Conta Bancária", ft.Icons.ACCOUNT_BALANCE_ROUNDED),
+                ("dembox", "Outro DemBox", ft.Icons.INVENTORY_2_ROUNDED),
+                ("mes_anterior", "Sobra Outro Mês", ft.Icons.HISTORY_ROUNDED),
+            ]
+            for k, lbl, ic in opcs:
+                ativo = (origem_sel[0] == k)
+                row_origens.controls.append(
+                    ft.Container(
+                        padding=pad(h=10, v=6),
+                        bgcolor=T.PRIMARY if ativo else T.SURFACE_ALT,
+                        border_radius=8,
+                        border=borda(1, T.PRIMARY if ativo else T.BORDER),
+                        ink=True,
+                        on_click=lambda _, key=k: _pick_origem(key),
+                        content=ft.Row(
+                            spacing=4,
+                            tight=True,
+                            controls=[
+                                ft.Icon(ic, size=14, color=T.ON_NEON if ativo else T.TEXT_MUTED),
+                                ft.Text(lbl, size=11.5, weight=ft.FontWeight.BOLD if ativo else ft.FontWeight.W_500, color=T.ON_NEON if ativo else T.TEXT_PRIMARY),
+                            ],
+                        ),
+                    )
+                )
+            dd_conta.visible = (origem_sel[0] == "conta")
+            dd_box.visible = (origem_sel[0] == "dembox")
+            lbl_mes_info.visible = (origem_sel[0] == "mes_anterior")
+            try:
+                page.update()
+            except Exception:
+                pass
+
+        def _pick_origem(key: str):
+            origem_sel[0] = key
+            _render_origens()
+
+        _render_origens()
+
+        def _confirmar_cobrir(_):
+            val = parse_moeda_br(txt_val.value)
+            if val <= 0:
+                mostrar_feedback(page, "Informe um valor maior que zero.", "alerta")
+                return
+            orig = origem_sel[0]
+            try:
+                if hasattr(db, "cobrir_saldo_dembox"):
+                    db.cobrir_saldo_dembox(
+                        caixinha_id=cid,
+                        valor=val,
+                        origem_tipo=orig,
+                        conta_id=dd_conta.value if orig == "conta" else None,
+                        origem_caixinha_id=dd_box.value if orig == "dembox" else None,
+                        mes_origem=_mes_relativo_iso(-1) if orig == "mes_anterior" else None,
+                    )
+                elif orig == "dembox":
+                    if not dd_box.value:
+                        mostrar_feedback(page, "Selecione o DemBox de origem.", "alerta")
+                        return
+                    db.transferir_entre_demboxes(dd_box.value, cid, val, f"Cobertura de saldo · {nome}")
+                else:
+                    db.injetar_saldo_caixinha(
+                        caixinha_id=cid,
+                        valor=val,
+                        conta_id=dd_conta.value if orig == "conta" else None,
+                        pote_id=caixinha.get("pote_id"),
+                        descricao=f"Cobertura de saldo · {nome}",
+                    )
+                fechar_dialogo(page, dlg_cob)
+                mostrar_feedback(page, f"Saldo de '{nome}' coberto com {formatar_moeda(val)}!", "sucesso")
+                carregar_dados(forcar=True)
+                if callable(ao_concluir):
+                    ao_concluir()
+            except Exception as ex:
+                mostrar_feedback(page, f"Erro ao cobrir saldo: {ex}", "erro")
+
+        dlg_cob = ft.AlertDialog(
+            modal=True,
+            bgcolor=T.SURFACE,
+            shape=ft.RoundedRectangleBorder(radius=16),
+            title=ft.Row(
+                spacing=8,
+                controls=[
+                    ft.Icon(ft.Icons.HEALING_ROUNDED, color=T.DESPESA, size=22),
+                    ft.Text(f"Cobrir Saldo · {nome}", size=16, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY, expand=True),
+                ],
+            ),
+            content=ft.Container(
+                width=440,
+                content=ft.Column(
+                    tight=True,
+                    spacing=12,
+                    controls=[
+                        ft.Text(f"Saldo atual: {formatar_moeda(saldo_atual)}. Escolha de onde virá o recurso:", size=12, color=T.TEXT_MUTED),
+                        row_origens,
+                        txt_val,
+                        dd_conta,
+                        dd_box,
+                        lbl_mes_info,
+                    ],
+                ),
+            ),
+            actions=[
+                ft.TextButton("Cancelar", on_click=lambda _: fechar_dialogo(page, dlg_cob)),
+                ft.FilledButton(
+                    "Cobrir Saldo",
+                    on_click=_confirmar_cobrir,
+                    style=ft.ButtonStyle(bgcolor=T.DESPESA, color=T.ON_PRIMARY, shape=ft.RoundedRectangleBorder(radius=8)),
+                ),
+            ],
+        )
+        abrir_dialogo(page, dlg_cob)
+
     def abrir_raio_x_dembox(caixinha: dict):
         cid = str(caixinha.get("id"))
         modal_rx = None
@@ -1431,11 +1893,14 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
             eh_divida = _eh_modo_divida(cx)
             meta = float(pacote_rx.get("valor_meta", cx.get("valor_meta", 0)) or 0)
             guardado = float(pacote_rx.get("total_guardado", cx.get("total_guardado", 0)) or 0)
-            abatido = float(pacote_rx.get("total_abatido", cx.get("total_abatido", 0)) or 0)
-            saldo = float(pacote_rx.get("saldo_atual", cx.get("saldo_atual", 0)) or 0)
+            abatido = float(pacote_rx.get("valor_consumido", pacote_rx.get("total_abatido", cx.get("valor_consumido", cx.get("total_abatido", 0)))) or 0)
+            previsto = float(pacote_rx.get("valor_previsto", cx.get("valor_previsto", cx.get("total_previsto", 0))) or 0)
+            saldo = float(pacote_rx.get("saldo_disponivel", pacote_rx.get("saldo_atual", cx.get("saldo_disponivel", cx.get("saldo_atual", 0)))) or 0)
+            cobertura = float(pacote_rx.get("cobertura") if pacote_rx.get("cobertura") is not None else (saldo - previsto))
+            saldo_anterior = float(pacote_rx.get("saldo_anterior", cx.get("saldo_anterior", 0)) or 0)
             falta = float(pacote_rx.get("falta_guardar", max(0.0, meta - (guardado if eh_divida else saldo))) or 0)
             pct = float(pacote_rx.get("pct_conquista", 0) or 0)
-            cor_cx = cx.get("cor") or T.PRIMARY
+            cor_cx = T.DESPESA if saldo < -0.005 else (cx.get("cor") or T.PRIMARY)
 
             def _mini_kpi(lbl: str, val_str: str, cor_v: str, sub: str = "") -> ft.Container:
                 return ft.Container(
@@ -1471,17 +1936,37 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                     else f"🎯 Progresso da Quitação: {pct * 100:.1f}% conquistado · Faltam {formatar_moeda(falta)}"
                 )
             else:
+                if saldo < -0.005:
+                    cob_lbl = f"Saldo negativo: {formatar_moeda(saldo)}"
+                    cob_cor = T.DESPESA
+                    cob_sub = "Necessário cobrir"
+                elif previsto > 0 and cobertura < -0.005:
+                    cob_lbl = f"Falta {formatar_moeda(abs(cobertura))}"
+                    cob_cor = T.WARNING
+                    cob_sub = "Para cobrir previstos"
+                else:
+                    cob_lbl = f"Sobra {formatar_moeda(max(0.0, cobertura))}"
+                    cob_cor = T.RECEITA
+                    cob_sub = "Coberto · livre"
+
                 kpis_rx = ft.ResponsiveRow(
                     spacing=8,
                     run_spacing=8,
                     controls=[
-                        _mini_kpi("Teto do Mês", formatar_moeda(meta), T.TEXT_PRIMARY, "Meta mensal"),
-                        _mini_kpi("Total Abastecido", formatar_moeda(guardado), T.PRIMARY, "Entradas"),
-                        _mini_kpi("Consumido", formatar_moeda(abatido), T.WARNING, "Saídas"),
-                        _mini_kpi("Saldo Disponível", formatar_moeda(saldo), T.INFO, f"{pct * 100:.0f}% restante"),
+                        _mini_kpi("Disponível", formatar_moeda(saldo), T.DESPESA if saldo < -0.005 else T.PRIMARY, f"Meta: {formatar_moeda(meta)}"),
+                        _mini_kpi("Previsto / Agendado", formatar_moeda(previsto), T.INFO if previsto > 0 else T.TEXT_MUTED, "Pendentes"),
+                        _mini_kpi("Consumido (Pago)", formatar_moeda(abatido), T.WARNING, "Saídas pagas"),
+                        _mini_kpi("Cobertura", cob_lbl, cob_cor, cob_sub),
                     ],
                 )
-                txt_status_barra = f"📦 Disponível no período: {formatar_moeda(saldo)} de {formatar_moeda(meta)} ({pct * 100:.0f}%)"
+                if saldo < -0.005:
+                    txt_status_barra = f"⚠️ Saldo negativo: {formatar_moeda(saldo)} · Use 'Cobrir Saldo' abaixo"
+                elif previsto > 0 and cobertura >= -0.005:
+                    txt_status_barra = f"✅ Coberto · Sobra {formatar_moeda(max(0.0, cobertura))} livre após {formatar_moeda(previsto)} previstos"
+                elif previsto > 0:
+                    txt_status_barra = f"⏳ Falta guardar {formatar_moeda(abs(cobertura))} para cobrir {formatar_moeda(previsto)} previstos"
+                else:
+                    txt_status_barra = f"📦 Disponível no período: {formatar_moeda(saldo)} de {formatar_moeda(meta)} ({pct * 100:.0f}%)"
 
             bloco_barra = ft.Container(
                 padding=pad(h=12, v=10),
@@ -1530,10 +2015,40 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                 fechar_dialogo(page, modal_rx)
                 abrir_modal_caixinha(cx)
 
+            def _acao_cobrir_rx(_):
+                fechar_dialogo(page, modal_rx)
+                abrir_modal_cobrir_saldo(cx)
+
+            def _acao_transferir_rx(_):
+                fechar_dialogo(page, modal_rx)
+                abrir_modal_transferir_dembox(cx)
+
+            def _acao_jogar_prox_mes_rx(_):
+                fechar_dialogo(page, modal_rx)
+                executar_transferir_mes_dembox(cx, direcao="proximo")
+
+            def _acao_puxar_mes_ant_rx(_):
+                fechar_dialogo(page, modal_rx)
+                executar_transferir_mes_dembox(cx, direcao="anterior")
+
             barra_acoes_rx = ft.Row(
                 spacing=8,
                 wrap=True,
                 controls=[
+                    *(
+                        [
+                            ft.FilledButton(
+                                content=ft.Row([
+                                    ft.Icon(ft.Icons.HEALING_ROUNDED, size=16, color=T.ON_PRIMARY),
+                                    ft.Text("Cobrir Saldo", size=12, weight=ft.FontWeight.BOLD, color=T.ON_PRIMARY),
+                                ], spacing=5, tight=True),
+                                on_click=_acao_cobrir_rx,
+                                style=ft.ButtonStyle(bgcolor=T.DESPESA, shape=ft.RoundedRectangleBorder(radius=8), padding=pad(h=12, v=8)),
+                            ),
+                        ]
+                        if saldo < -0.005
+                        else []
+                    ),
                     ft.FilledButton(
                         content=ft.Row([
                             ft.Icon(ft.Icons.ADD_ROUNDED, size=16, color=T.ON_NEON),
@@ -1541,6 +2056,42 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                         ], spacing=5, tight=True),
                         on_click=_acao_guardar_rx,
                         style=ft.ButtonStyle(bgcolor=T.PRIMARY, shape=ft.RoundedRectangleBorder(radius=8), padding=pad(h=12, v=8)),
+                    ),
+                    *(
+                        [
+                            ft.OutlinedButton(
+                                content=ft.Row([
+                                    ft.Icon(ft.Icons.SWAP_HORIZ_ROUNDED, size=15, color=T.INFO),
+                                    ft.Text("Transferir DemBox", size=11.5, weight=ft.FontWeight.W_600, color=T.INFO),
+                                ], spacing=4, tight=True),
+                                on_click=_acao_transferir_rx,
+                                style=ft.ButtonStyle(side=ft.BorderSide(1, T.INFO), shape=ft.RoundedRectangleBorder(radius=8), padding=pad(h=10, v=7)),
+                            ),
+                            ft.OutlinedButton(
+                                content=ft.Row([
+                                    ft.Icon(ft.Icons.FAST_FORWARD_ROUNDED, size=15, color=T.PRIMARY),
+                                    ft.Text("Jogar p/ Próximo Mês", size=11.5, weight=ft.FontWeight.W_600, color=T.PRIMARY),
+                                ], spacing=4, tight=True),
+                                on_click=_acao_jogar_prox_mes_rx,
+                                style=ft.ButtonStyle(side=ft.BorderSide(1, T.PRIMARY), shape=ft.RoundedRectangleBorder(radius=8), padding=pad(h=10, v=7)),
+                            ),
+                        ]
+                        if saldo > 0.005
+                        else []
+                    ),
+                    *(
+                        [
+                            ft.OutlinedButton(
+                                content=ft.Row([
+                                    ft.Icon(ft.Icons.HISTORY_ROUNDED, size=15, color=T.RECEITA),
+                                    ft.Text(f"Puxar saldo anterior ({formatar_moeda(saldo_anterior)})", size=11.5, weight=ft.FontWeight.W_600, color=T.RECEITA),
+                                ], spacing=4, tight=True),
+                                on_click=_acao_puxar_mes_ant_rx,
+                                style=ft.ButtonStyle(side=ft.BorderSide(1, T.RECEITA), shape=ft.RoundedRectangleBorder(radius=8), padding=pad(h=10, v=7)),
+                            ),
+                        ]
+                        if saldo_anterior > 0.005
+                        else []
                     ),
                     *(
                         [
@@ -2879,9 +3430,14 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
             # ── MODO B: PROVISÃO DE CONSUMO DO MÊS (MOTO, ALUGUEL, ETC.) ──────
             else:
                 pct = min(1.0, max(0.0, saldo / meta)) if meta > 0 else 0.0
-                dt_prov_raw = c.get("provisao_data") or c.get("data_provisao")
+                prim_p_card = c.get("proxima_provisao_pendente") or ((c.get("provisoes_pendentes") or [None])[0])
+                dt_prov_raw = (
+                    (prim_p_card.get("data_vencimento") or prim_p_card.get("data"))
+                    if isinstance(prim_p_card, dict)
+                    else None
+                )
                 dt_alvo_raw = c.get("data_alvo")
-                texto_ritmo = "Sem data alvo definida"
+                texto_ritmo = "Ciclo mensal ativo"
 
                 if dt_alvo_raw:
                     try:
@@ -2892,14 +3448,77 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                             if saldo > 0:
                                 ritmo_dia = (saldo / dias_rest)
                                 texto_ritmo = f"{dias_rest} dia{'s' if dias_rest > 1 else ''} restantes · {formatar_moeda(ritmo_dia)} / dia seguro"
+                            elif dt_prov_raw:
+                                texto_ritmo = "Provisão agendada · Aguardando confirmação"
                             else:
-                                texto_ritmo = "Provisão agendada · Aguardando pagamento para encher"
+                                texto_ritmo = f"Ciclo ativo · {dias_rest} dia{'s' if dias_rest > 1 else ''} restantes"
                         else:
-                            texto_ritmo = "Ciclo encerrado · Prazo atingido"
+                            texto_ritmo = "Provisão agendada no período" if dt_prov_raw else "Ciclo mensal ativo"
                     except Exception:
                         pass
 
-                if saldo <= 0:
+                saldo = float(c.get("saldo_disponivel", c.get("saldo_atual", 0)) or 0)
+                gasto = float(c.get("valor_consumido", c.get("total_gasto", 0)) or 0)
+                previsto = float(c.get("valor_previsto", c.get("total_previsto", 0)) or 0)
+                cobertura = float(c.get("cobertura") if c.get("cobertura") is not None else (saldo - previsto))
+                saldo_ant_c = float(c.get("saldo_anterior", 0) or 0)
+                provisoes_pend_c = c.get("provisoes_pendentes") or []
+                prov_agendada_c = float(c.get("provisao_agendada", 0) or 0)
+                if not prov_agendada_c and provisoes_pend_c:
+                    prov_agendada_c = sum(float(p.get("valor", 0) or 0) for p in provisoes_pend_c)
+
+                def _pagar_prov_1clique(prov_item: dict, cx_ref: dict):
+                    pid = prov_item.get("id")
+                    try:
+                        if pid:
+                            try:
+                                db.pagar_provisao_caixinha(lancamento_id=str(pid))
+                            except TypeError:
+                                db.atualizar_lancamento(str(pid), {"status": "Pago"})
+                        else:
+                            confirmar_pagamento_provisao(cx_ref)
+                            return
+                        mostrar_feedback(page, f"Provisão de '{cx_ref.get('nome', 'DemBox')}' paga com sucesso!", "sucesso")
+                        carregar_dados(inicial=False, forcar=True)
+                    except Exception as ex_p:
+                        mostrar_feedback(page, f"Erro ao pagar provisão: {ex_p}", "erro")
+
+                badge_prov_agendada_ctrl = []
+                if prov_agendada_c > 0.005 and provisoes_pend_c:
+                    prim_p = provisoes_pend_c[0]
+                    dt_p_raw = str(prim_p.get("data_vencimento") or prim_p.get("data") or "")[:10]
+                    dt_p_fmt = ""
+                    if len(dt_p_raw) == 10:
+                        try:
+                            dt_p_fmt = f" em {datetime.strptime(dt_p_raw, '%Y-%m-%d').strftime('%d/%m')}"
+                        except Exception:
+                            dt_p_fmt = ""
+                    badge_prov_agendada_ctrl.append(
+                        ft.Container(
+                            padding=pad(h=8, v=5),
+                            bgcolor=ft.Colors.with_opacity(0.12, T.WARNING),
+                            border_radius=8,
+                            border=borda(1, ft.Colors.with_opacity(0.35, T.WARNING)),
+                            content=ft.Text(
+                                f"⏳ Agendado: {formatar_moeda(prov_agendada_c)}{dt_p_fmt}",
+                                size=10.5,
+                                color=T.WARNING,
+                                weight=ft.FontWeight.W_600,
+                            ),
+                        )
+                    )
+
+                if saldo < -0.005:
+                    cor_barra = T.DESPESA
+                    status_texto = "Saldo negativo"
+                    cor_badge_txt = T.DESPESA
+                    cor_badge_borda = T.DESPESA
+                    texto_sub_saldo = (
+                        f"Consumido: {formatar_moeda(gasto)} · Previsto: {formatar_moeda(previsto)} · Negativo: {formatar_moeda(saldo)}"
+                        if previsto > 0
+                        else f"Consumido: {formatar_moeda(gasto)} · Saldo negativo: {formatar_moeda(saldo)}"
+                    )
+                elif saldo <= 0:
                     cor_barra = T.BORDER
                     if dt_prov_raw:
                         try:
@@ -2911,7 +3530,23 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                         status_texto = "Aguardando"
                     cor_badge_txt = T.WARNING
                     cor_badge_borda = T.WARNING
-                    texto_sub_saldo = f"Provisão de {formatar_moeda(meta)} agendada · Pendente"
+                    texto_sub_saldo = (
+                        f"Previsto: {formatar_moeda(previsto)} · Falta guardar {formatar_moeda(previsto)}"
+                        if previsto > 0
+                        else f"Provisão de {formatar_moeda(meta)} agendada · Pendente"
+                    )
+                elif previsto > 0:
+                    if cobertura >= -0.005:
+                        cor_barra = T.PRIMARY
+                        status_texto = f"Coberto · Sobra {formatar_moeda(max(0.0, cobertura))}"
+                        cor_badge_txt = T.RECEITA
+                        cor_badge_borda = T.RECEITA
+                    else:
+                        cor_barra = T.WARNING
+                        status_texto = f"Falta guardar {formatar_moeda(abs(cobertura))}"
+                        cor_badge_txt = T.WARNING
+                        cor_badge_borda = T.WARNING
+                    texto_sub_saldo = f"Previsto: {formatar_moeda(previsto)} · Consumido (Pago): {formatar_moeda(gasto)}"
                 elif pct >= 0.50:
                     cor_barra = T.PRIMARY
                     status_texto = f"{pct * 100:.0f}% restante"
@@ -2939,9 +3574,21 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                             formatar_moeda(saldo),
                             size=24,
                             weight=ft.FontWeight.BOLD,
-                            color=T.TEXT_PRIMARY if saldo > 0 else T.TEXT_MUTED,
+                            color=T.DESPESA if saldo < -0.005 else (T.TEXT_PRIMARY if saldo > 0 else T.TEXT_MUTED),
                         ),
-                        ft.Text(texto_sub_saldo, size=11.5, color=T.TEXT_MUTED),
+                        ft.Text(texto_sub_saldo, size=11.5, color=T.DESPESA if saldo < -0.005 else T.TEXT_MUTED),
+                        *badge_prov_agendada_ctrl,
+                        *(
+                            [
+                                ft.TextButton(
+                                    f"↩️ Puxar saldo anterior ({formatar_moeda(saldo_ant_c)})",
+                                    on_click=lambda _, it=c: executar_transferir_mes_dembox(it, direcao="anterior"),
+                                    style=ft.ButtonStyle(color=T.RECEITA, padding=pad(h=4, v=2)),
+                                )
+                            ]
+                            if saldo_ant_c > 0.005
+                            else []
+                        ),
                     ],
                 )
 
@@ -2966,13 +3613,64 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                     ),
                 )
 
-                if saldo <= 0:
+                if saldo < -0.005:
                     botoes_acao_card = ft.FilledButton(
                         content=ft.Row([
-                            ft.Icon(ft.Icons.SAVINGS_ROUNDED, size=16, color=T.ON_NEON),
-                            ft.Text("Pagar Provisão", size=12.5, weight=ft.FontWeight.BOLD, color=T.ON_NEON),
+                            ft.Icon(ft.Icons.HEALING_ROUNDED, size=16, color=T.ON_PRIMARY),
+                            ft.Text("Cobrir Saldo", size=12.5, weight=ft.FontWeight.BOLD, color=T.ON_PRIMARY),
                         ], spacing=6, alignment=ft.MainAxisAlignment.CENTER),
-                        on_click=lambda _, it=c: confirmar_pagamento_provisao(it),
+                        on_click=lambda _, it=c: abrir_modal_cobrir_saldo(it),
+                        style=ft.ButtonStyle(
+                            bgcolor=T.DESPESA,
+                            shape=ft.RoundedRectangleBorder(radius=8),
+                            padding=pad(v=10),
+                        ),
+                    )
+                elif provisoes_pend_c and isinstance(provisoes_pend_c[0], dict) and provisoes_pend_c[0].get("id"):
+                    botoes_acao_card = ft.Row(
+                        spacing=8,
+                        controls=[
+                            ft.Container(
+                                expand=True,
+                                content=ft.FilledButton(
+                                    content=ft.Row([
+                                        ft.Icon(ft.Icons.CHECK_ROUNDED, size=15, color=T.ON_NEON),
+                                        ft.Text("Confirmar Provisão", size=11.5, weight=ft.FontWeight.BOLD, color=T.ON_NEON),
+                                    ], spacing=4, alignment=ft.MainAxisAlignment.CENTER),
+                                    on_click=lambda _, pr=provisoes_pend_c[0], it=c: _pagar_prov_1clique(pr, it),
+                                    style=ft.ButtonStyle(
+                                        bgcolor=T.PRIMARY,
+                                        shape=ft.RoundedRectangleBorder(radius=8),
+                                        padding=pad(v=9),
+                                    ),
+                                ),
+                            ),
+                            ft.Container(
+                                expand=True,
+                                border_radius=8,
+                                border=borda(1, T.PRIMARY),
+                                content=ft.FilledButton(
+                                    content=ft.Row([
+                                        ft.Icon(ft.Icons.ADD_ROUNDED, size=15, color=T.PRIMARY),
+                                        ft.Text("Abastecer / Agendar", size=11.5, weight=ft.FontWeight.W_600, color=T.PRIMARY),
+                                    ], spacing=4, alignment=ft.MainAxisAlignment.CENTER),
+                                    on_click=lambda _, it=c: abrir_modal_provisionar(it),
+                                    style=ft.ButtonStyle(
+                                        bgcolor=T.SURFACE_ALT,
+                                        shape=ft.RoundedRectangleBorder(radius=8),
+                                        padding=pad(v=8),
+                                    ),
+                                ),
+                            ),
+                        ],
+                    )
+                elif saldo <= 0:
+                    botoes_acao_card = ft.FilledButton(
+                        content=ft.Row([
+                            ft.Icon(ft.Icons.ADD_ROUNDED, size=16, color=T.ON_NEON),
+                            ft.Text("+ Abastecer / Agendar", size=12.5, weight=ft.FontWeight.BOLD, color=T.ON_NEON),
+                        ], spacing=6, alignment=ft.MainAxisAlignment.CENTER),
+                        on_click=lambda _, it=c: abrir_modal_provisionar(it),
                         style=ft.ButtonStyle(
                             bgcolor=T.PRIMARY,
                             shape=ft.RoundedRectangleBorder(radius=8),
@@ -2990,7 +3688,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                                 content=ft.FilledButton(
                                     content=ft.Row([
                                         ft.Icon(ft.Icons.ADD_ROUNDED, size=15, color=T.PRIMARY),
-                                        ft.Text("Aportar", size=12, weight=ft.FontWeight.W_600, color=T.PRIMARY),
+                                        ft.Text("Abastecer / Agendar", size=11.5, weight=ft.FontWeight.W_600, color=T.PRIMARY),
                                     ], spacing=4, alignment=ft.MainAxisAlignment.CENTER),
                                     on_click=lambda _, it=c: abrir_modal_provisionar(it),
                                     style=ft.ButtonStyle(

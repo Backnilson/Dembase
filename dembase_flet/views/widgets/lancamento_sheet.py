@@ -133,6 +133,7 @@ def abrir_lancamento(
         state.caixinha_id = str(lancamento.get("caixinha_id")) if lancamento.get("caixinha_id") else None
         if state.caixinha_id and str(state.subtipo or "").strip().lower() != "provisionamento":
             state.forma_movimentacao = "Caixinha"
+            state.conta_id = None
         state.categoria_id = str(lancamento.get("categoria_id")) if lancamento.get("categoria_id") else None
         state.subcategoria_id = str(lancamento.get("subcategoria_id")) if lancamento.get("subcategoria_id") else None
         state.destino_id = str(lancamento.get("destino_id")) if lancamento.get("destino_id") else None
@@ -269,6 +270,7 @@ def abrir_lancamento(
         if pf.get("caixinha_id") and state.eh_despesa:
             state.mudar_forma("Caixinha")
             state.caixinha_id = str(pf["caixinha_id"])
+            state.conta_id = None
         elif pf.get("cartao_id") or cartao_inicial:
             state.cartao_id = str(pf.get("cartao_id") or cartao_inicial)
         elif pf.get("conta_id") or conta_inicial:
@@ -340,7 +342,7 @@ def abrir_lancamento(
             except (TypeError, ValueError):
                 pass
 
-        if pf.get("status") and not state.eh_credito and not state.eh_caixinha:
+        if pf.get("status") and not state.eh_credito:
             st_pf = str(pf["status"]).strip().lower()
             if st_pf in ("pago", "pendente"):
                 state.status_pago = (st_pf == "pago")
@@ -482,7 +484,7 @@ def abrir_lancamento(
             cartao_id_final = form._obter_cartao_id(state.cartao_id) if state.eh_credito else None
             caixinha_id_final = (
                 form._obter_caixinha_id(state.caixinha_id)
-                if (state.eh_despesa and (eh_cx or state.caixinha_id))
+                if (state.eh_despesa and eh_cx)
                 else None
             )
             cat_id_final = form._obter_cat_id(state.categoria_id) if not state.eh_transferencia else None
@@ -535,7 +537,7 @@ def abrir_lancamento(
                 else:
                     status_final = "Pendente"
             else:
-                status_final = "Pago" if (state.status_pago or state.eh_transferencia or eh_cx) else "Pendente"
+                status_final = "Pago" if (state.status_pago or state.eh_transferencia) else "Pendente"
 
             pote_id_final = None
             if state.eh_despesa:

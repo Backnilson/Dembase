@@ -139,6 +139,7 @@ def _montar_card_rascunho(
     on_aprovar: Callable[[dict], Any],
     on_editar: Callable[[dict], Any],
     on_descartar: Callable[[dict], Any],
+    on_dembox: Optional[Callable[[dict], Any]] = None,
     ocupado: bool = False,
 ) -> ft.Container:
     dados = item.get("dados_estruturados") or {}
@@ -236,9 +237,10 @@ def _montar_card_rascunho(
     # Forma + Conta / Cartão / DemBox
     meio_partes: list[str] = []
     if forma:
-        meio_partes.append(forma)
-    if forma == "Caixinha" and caixinha_nome:
-        meio_partes.append(f"DemBox {caixinha_nome}")
+        meio_partes.append("DemBox" if forma == "Caixinha" else forma)
+    if forma == "Caixinha":
+        if caixinha_nome:
+            meio_partes.append(caixinha_nome)
     elif forma == "Crédito" and cartao_nome:
         meio_partes.append(cartao_nome)
     elif conta_nome:
@@ -411,8 +413,27 @@ def _montar_card_rascunho(
         ),
     )
 
+    acoes_controles: list[ft.Control] = [btn_aprovar, btn_editar]
+    if not eh_receita and callable(on_dembox) and forma != "Caixinha":
+        acoes_controles.append(
+            ft.OutlinedButton(
+                content="📦 DemBox",
+                disabled=ocupado,
+                tooltip="Converter para DemBox (escolher existente ou criar + Novo DemBox)",
+                on_click=lambda _: on_dembox(item),
+                style=ft.ButtonStyle(
+                    color=T.PRIMARY,
+                    side=ft.BorderSide(1, T.PRIMARY),
+                    shape=ft.RoundedRectangleBorder(radius=10),
+                    padding=pad(h=10, v=10),
+                    text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_600),
+                ),
+            )
+        )
+    acoes_controles.append(btn_descartar)
+
     acoes_row = ft.Row(
-        controls=[btn_aprovar, btn_editar, btn_descartar],
+        controls=acoes_controles,
         spacing=8,
         run_spacing=8,
         wrap=True,
@@ -547,6 +568,7 @@ async def abrir_inbox_sheet_async(
                         on_aprovar=lambda it: page.run_task(_acao_aprovar, it),
                         on_editar=lambda it: page.run_task(_acao_editar, it),
                         on_descartar=lambda it: page.run_task(_acao_descartar, it),
+                        on_dembox=lambda it: page.run_task(_acao_editar, it, True),
                         ocupado=(estado["ocupado_id"] == item_id),
                     )
                 )
@@ -595,13 +617,17 @@ async def abrir_inbox_sheet_async(
             estado["ocupado_id"] = None
             _renderizar_lista()
 
-    async def _acao_editar(item: dict):
+    async def _acao_editar(item: dict, forcar_dembox: bool = False):
         from views.widgets.lancamento_sheet import abrir_lancamento_async
 
         item_id = str(item.get("id") or "")
         dados = item.get("dados_estruturados") or {}
         transcricao = str(item.get("transcricao") or "").strip()
         prefill = rascunho_para_prefill(dados)
+        if forcar_dembox or prefill.get("forma_movimentacao") == "Caixinha" or prefill.get("caixinha_id"):
+            prefill["forma_movimentacao"] = "Caixinha"
+            prefill["conta_id"] = None
+            prefill["cartao_id"] = None
 
         async def _finalizar_aprovacao_editada(lanc_id: Optional[str]):
             try:
