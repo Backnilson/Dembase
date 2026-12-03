@@ -24,7 +24,7 @@ except Exception:
     pass
 
 _MODELO_PADRAO = "gemini-2.5-flash"
-_MODELOS_FALLBACK = ("gemini-2.5-flash", "gemini-2.5-flash-lite")
+_MODELOS_FALLBACK = ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
 
 
 def _sanitizar_detalhe_erro(exc: Exception, limite: int = 140) -> str:
