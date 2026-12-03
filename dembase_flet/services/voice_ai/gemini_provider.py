@@ -24,7 +24,17 @@ except Exception:
     pass
 
 _MODELO_PADRAO = "gemini-2.5-flash"
-_MODELOS_FALLBACK = ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")
+_MODELOS_FALLBACK = ("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-2.0-flash")
+_TERMOS_MODELO_NAO_GERAL = ("image", "omni", "tts", "embedding", "robotics", "computer-use", "audio-dialog")
+
+
+def _normalizar_mime_audio(mime_type: Optional[str]) -> str:
+    """Normaliza MIME types de navegadores mobile (ex: 'audio/webm;codecs=opus' -> 'audio/webm')."""
+    bruto = str(mime_type or "").strip().lower()
+    if not bruto:
+        return "audio/wav"
+    base = bruto.split(";", 1)[0].strip()
+    return base or "audio/wav"
 
 
 def _sanitizar_detalhe_erro(exc: Exception, limite: int = 140) -> str:
@@ -180,11 +190,73 @@ def _extrair_json_resposta(texto: str) -> dict[str, Any]:
 
 
 def _eh_erro_modelo_indisponivel(exc: Exception) -> bool:
+    """Retorna True apenas quando a API indica modelo inexistente/indisponível (404)."""
     msg = str(exc or "").lower()
+    if any(
+        k in msg
+        for k in (
+            "400",
+            "401",
+            "403",
+            "api key",
+            "api_key",
+            "permission_denied",
+            "unauthenticated",
+            "invalid_argument",
+            "bad request",
+            "unsupported mime",
+        )
+    ):
+        return False
+    codigo = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if codigo == 404:
+        return True
     return any(
         k in msg
         for k in ("404", "not_found", "not found", "is not found", "model_not_found")
     )
+
+
+def _descobrir_modelos_flash(client: Any, ja_tentados: set[str]) -> list[str]:
+    """Consulta a API Gemini para descobrir modelos Flash ativos compatíveis com generateContent."""
+    try:
+        modelos_api = list(client.models.list())
+    except Exception as exc:
+        print(
+            f"[DemBase Voz] Falha ao listar modelos Gemini: "
+            f"{type(exc).__name__}: {_sanitizar_detalhe_erro(exc, 200)}"
+        )
+        return []
+
+    candidatos: list[str] = []
+    for item in modelos_api:
+        nome_bruto = str(getattr(item, "name", "") or "").strip()
+        if not nome_bruto:
+            continue
+        nome = nome_bruto.removeprefix("models/")
+        nome_lower = nome.lower()
+        if "flash" not in nome_lower:
+            continue
+        if any(termo in nome_lower for termo in _TERMOS_MODELO_NAO_GERAL):
+            continue
+        acoes = getattr(item, "supported_actions", None) or getattr(item, "supported_generation_methods", None)
+        if acoes is not None:
+            acoes_lower = {str(a).lower() for a in acoes}
+            if "generatecontent" not in acoes_lower and "generate_content" not in acoes_lower:
+                continue
+        if nome not in ja_tentados and nome not in candidatos:
+            candidatos.append(nome)
+
+    def _prioridade(n: str) -> tuple[int, str]:
+        nl = n.lower()
+        if "lite" not in nl and "preview" not in nl:
+            return (0, nl)
+        if "lite" in nl and "preview" not in nl:
+            return (1, nl)
+        return (2, nl)
+
+    candidatos.sort(key=_prioridade)
+    return candidatos
 
 
 def _traduzir_erro_api(exc: Exception, *, modelo: str = "") -> VoiceAIError:
@@ -282,8 +354,15 @@ class GeminiVoiceProvider:
             texto_resp = ""
             ultimo_erro: Optional[Exception] = None
             modelo_usado = modelo
-            for idx, mod_atual in enumerate(modelos_tentar):
+            tentados: set[str] = set()
+            descoberta_executada = False
+
+            idx = 0
+            while idx < len(modelos_tentar):
+                mod_atual = modelos_tentar[idx]
+                idx += 1
                 modelo_usado = mod_atual
+                tentados.add(mod_atual)
                 try:
                     response = client.models.generate_content(
                         model=mod_atual,
@@ -299,10 +378,15 @@ class GeminiVoiceProvider:
                         f"[DemBase Voz] Erro Gemini ({mod_atual}): "
                         f"{type(exc).__name__}: {_sanitizar_detalhe_erro(exc, 240)}"
                     )
-                    # Só tenta modelo de fallback se o erro for 404/modelo indisponível
-                    if _eh_erro_modelo_indisponivel(exc) and idx + 1 < len(modelos_tentar):
-                        continue
-                    raise _traduzir_erro_api(exc, modelo=mod_atual) from exc
+                    if not _eh_erro_modelo_indisponivel(exc):
+                        raise _traduzir_erro_api(exc, modelo=mod_atual) from exc
+
+                    if idx >= len(modelos_tentar) and not descoberta_executada:
+                        descoberta_executada = True
+                        novos = _descobrir_modelos_flash(client, tentados)
+                        if novos:
+                            print(f"[DemBase Voz] Modelos Flash descobertos via API: {novos}")
+                            modelos_tentar.extend(novos)
 
             if ultimo_erro is not None:
                 raise _traduzir_erro_api(ultimo_erro, modelo=modelo_usado) from ultimo_erro
@@ -344,9 +428,10 @@ class GeminiVoiceProvider:
             ) from exc
 
         prompt = _construir_prompt(contexto)
+        mime_normalizado = _normalizar_mime_audio(mime_type)
         parte_audio = types.Part.from_bytes(
             data=audio_bytes,
-            mime_type=mime_type or "audio/wav",
+            mime_type=mime_normalizado,
         )
         return self._executar_chamada([parte_audio, prompt])
 

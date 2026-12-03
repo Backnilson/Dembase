@@ -1115,3 +1115,47 @@ class TestCapturaMicrofoneWebEDesktop:
         assert exc_info.value.codigo == "erro_api"
         assert "AIzaSyFakeSecretKey" not in str(exc_info.value)
         assert "[CHAVE_OCULTA]" in str(exc_info.value)
+
+    def test_normalizacao_mime_mobile_e_nao_mascarar_erros(self):
+        from services.voice_ai.gemini_provider import (
+            _eh_erro_modelo_indisponivel,
+            _normalizar_mime_audio,
+        )
+
+        assert _normalizar_mime_audio("audio/webm;codecs=opus") == "audio/webm"
+        assert _normalizar_mime_audio("AUDIO/OGG; codecs=opus") == "audio/ogg"
+        assert _normalizar_mime_audio("") == "audio/wav"
+
+        # 400 / 403 nunca devem ser confundidos com 404 mesmo que contenham "not found"
+        assert not _eh_erro_modelo_indisponivel(RuntimeError("400 INVALID_ARGUMENT: resource not found"))
+        assert not _eh_erro_modelo_indisponivel(RuntimeError("403 PERMISSION_DENIED: key not found"))
+        assert _eh_erro_modelo_indisponivel(RuntimeError("404 NOT_FOUND: models/gemini-2.0-flash is not found"))
+
+    def test_descoberta_dinamica_modelos_flash_apos_404(self, contexto_real: VoiceUserContext):
+        prov = GeminiVoiceProvider(api_key="AIzaSyFakeSecretKey1234567890", model="gemini-2.0-flash")
+        fake_client = mock.MagicMock()
+
+        # Todos os modelos estáticos falham com 404; depois descobre gemini-3.8-flash via list()
+        erro_404 = RuntimeError("404 NOT_FOUND: model is not found")
+        ok_resp = SimpleNamespace(
+            text='{"inaudivel": false, "transcricao": "Café 12 reais", "tipo": "Despesa", "descricao": "Café", "valor": 12.0}'
+        )
+        fake_client.models.generate_content.side_effect = [
+            erro_404,  # gemini-2.0-flash
+            erro_404,  # gemini-2.5-flash
+            erro_404,  # gemini-2.5-flash-lite
+            erro_404,  # gemini-flash-latest
+            ok_resp,   # gemini-3.8-flash (descoberto via list)
+        ]
+        fake_client.models.list.return_value = [
+            SimpleNamespace(name="models/gemini-2.5-flash-image", supported_actions=["generateContent"]),
+            SimpleNamespace(name="models/gemini-3.8-flash", supported_actions=["generateContent"]),
+        ]
+
+        with mock.patch("google.genai.Client", return_value=fake_client):
+            dados = prov.transcrever_e_extrair_audio(b"WEBM_BYTES", "audio/webm;codecs=opus", contexto_real)
+
+        assert dados["descricao"] == "Café"
+        assert fake_client.models.list.call_count == 1
+        ultima_chamada = fake_client.models.generate_content.call_args_list[-1]
+        assert ultima_chamada.kwargs["model"] == "gemini-3.8-flash"
