@@ -17,6 +17,7 @@ Painel do Trabalhador (/trabalho/:perfil_trabalho_id):
 from __future__ import annotations
 
 import calendar
+import math
 from datetime import date, timedelta
 from typing import Any
 
@@ -37,7 +38,7 @@ from core.periodo import (
     obter_estado_periodo_atual,
     atualizar_datas_periodo_global,
 )
-from core.trabalho import CAMPOS_EXTRAS_PADRAO
+from core.trabalho import CAMPOS_EXTRAS_PADRAO, formatar_titulo_perfil_trabalho
 from views.shell_view import criar_shell, sincronizar_shell_periodo
 from views.widgets.custom_date_picker import abrir_modal_periodo_mobills
 from views.widgets.trabalho_calendario import construir_calendario_trabalho
@@ -56,6 +57,38 @@ _CAMPOS_TOGGLE_RAPIDO: list[tuple[str, str, str]] = [
     ("manutencao_km", "Manutenção por KM", "Reserva estimada de manutenção"),
     ("aluguel_veiculo", "Aluguel do Veículo", "Custo fixo proporcional"),
 ]
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    """Converte valor arbitrário para float finito, protegendo contra None/NaN/inf."""
+    if val is None:
+        return default
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return default
+    return f if math.isfinite(f) else default
+
+
+def _opt_float(val: Any) -> float | None:
+    """Converte valor opcional para float finito ou None."""
+    if val is None:
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _clamp_progress(val: Any) -> float:
+    """Garante valor finito no intervalo [0.0, 1.0] para ft.ProgressBar."""
+    f = _safe_float(val, 0.0)
+    if f < 0.0:
+        return 0.0
+    if f > 1.0:
+        return 1.0
+    return f
 
 
 def _normalizar_metricas_extras(
@@ -79,20 +112,20 @@ def _normalizar_metricas_extras(
     mn_blk = ex.get("manutencao_km") if isinstance(ex.get("manutencao_km"), dict) else {}
     km_l_blk = ex.get("consumo_kml") if isinstance(ex.get("consumo_kml"), dict) else {}
 
-    rec_bruta = float(kpis.get("receita_bruta", 0.0) or 0.0)
-    dias_trab = max(1, int(kpis.get("dias_trabalhados", 1) or 1))
+    rec_bruta = _safe_float(kpis.get("receita_bruta", 0.0))
+    dias_trab = max(1, int(_safe_float(kpis.get("dias_trabalhados", 1), 1.0)))
 
-    meta_d_val = float(md_blk.get("meta_diaria_valor", md_blk.get("meta", 0.0)) or 0.0)
-    meta_s_val = float(ms_blk.get("meta_semanal_valor", ms_blk.get("meta", 0.0)) or 0.0)
+    meta_d_val = _safe_float(md_blk.get("meta_diaria_valor", md_blk.get("meta", 0.0)))
+    meta_s_val = _safe_float(ms_blk.get("meta_semanal_valor", ms_blk.get("meta", 0.0)))
 
     return {
-        "km_rodados_total": km_blk.get("km_rodados", ex.get("km_rodados_total", hist.get("km_rodados", 0.0))),
+        "km_rodados_total": _safe_float(km_blk.get("km_rodados", ex.get("km_rodados_total", hist.get("km_rodados", 0.0)))),
         "r_por_km_bruto": km_blk.get("r_por_km_bruto", ex.get("r_por_km_bruto")),
         "r_por_km_liquido": km_blk.get("r_por_km_liquido", ex.get("r_por_km_liquido")),
-        "horas_trabalhadas_total": hr_blk.get("horas_trabalhadas", ex.get("horas_trabalhadas_total", hist.get("horas_trabalhadas", 0.0))),
+        "horas_trabalhadas_total": _safe_float(hr_blk.get("horas_trabalhadas", ex.get("horas_trabalhadas_total", hist.get("horas_trabalhadas", 0.0)))),
         "r_por_hora": hr_blk.get("r_por_hora", hr_blk.get("r_por_hora_liquido", ex.get("r_por_hora"))),
         "r_por_minuto": hr_blk.get("r_por_minuto", hr_blk.get("r_por_minuto_liquido", ex.get("r_por_minuto"))),
-        "qtd_corridas_total": cr_blk.get("qtd_corridas", ex.get("qtd_corridas_total", hist.get("qtd_corridas", 0))),
+        "qtd_corridas_total": int(_safe_float(cr_blk.get("qtd_corridas", ex.get("qtd_corridas_total", hist.get("qtd_corridas", 0))))),
         "ticket_medio": cr_blk.get("ticket_medio", ex.get("ticket_medio")),
         "reserva_manutencao_km": mn_blk.get("reserva_manutencao_km", ex.get("reserva_manutencao_km")),
         "alerta_manutencao": bool(mn_blk.get("alerta_manutencao", ex.get("alerta_manutencao", False))),
@@ -101,13 +134,13 @@ def _normalizar_metricas_extras(
         "lucro_apos_aluguel": al_blk.get("lucro_apos_aluguel", ex.get("lucro_apos_aluguel")),
         "meta_diaria": {
             "meta": meta_d_val,
-            "realizado_medio": md_blk.get("realizado_medio", round(rec_bruta / dias_trab, 2)),
-            "progresso_pct": float(md_blk.get("progresso_pct", 0.0) or 0.0),
+            "realizado_medio": _safe_float(md_blk.get("realizado_medio", round(rec_bruta / dias_trab, 2))),
+            "progresso_pct": _safe_float(md_blk.get("progresso_pct", 0.0)),
         } if meta_d_val > 0 else None,
         "meta_semanal": {
             "meta": meta_s_val,
-            "realizado": ms_blk.get("realizado", rec_bruta),
-            "progresso_pct": float(ms_blk.get("progresso_pct", 0.0) or 0.0),
+            "realizado": _safe_float(ms_blk.get("realizado", rec_bruta)),
+            "progresso_pct": _safe_float(ms_blk.get("progresso_pct", 0.0)),
         } if meta_s_val > 0 else None,
     }
 
@@ -118,32 +151,32 @@ def _normalizar_painel(raw: dict | None, perfil_fallback: dict | None) -> dict[s
     perfil = dados.get("perfil") if isinstance(dados.get("perfil"), dict) else (perfil_fallback or {})
     kpis_raw = dados.get("kpis") if isinstance(dados.get("kpis"), dict) else dados
 
-    receita_bruta = float(
-        kpis_raw.get("receita_bruta", kpis_raw.get("faturamento_bruto", 0.0)) or 0.0
+    receita_bruta = _safe_float(
+        kpis_raw.get("receita_bruta", kpis_raw.get("faturamento_bruto", 0.0))
     )
-    receita_recebida = float(
-        kpis_raw.get("receita_recebida", kpis_raw.get("recebido", 0.0)) or 0.0
+    receita_recebida = _safe_float(
+        kpis_raw.get("receita_recebida", kpis_raw.get("recebido", 0.0))
     )
-    receita_pendente = float(
-        kpis_raw.get("receita_pendente", kpis_raw.get("a_receber_pendente", kpis_raw.get("pendente", 0.0))) or 0.0
+    receita_pendente = _safe_float(
+        kpis_raw.get("receita_pendente", kpis_raw.get("a_receber_pendente", kpis_raw.get("pendente", 0.0)))
     )
     if receita_bruta <= 0.005 and (receita_recebida > 0 or receita_pendente > 0):
         receita_bruta = receita_recebida + receita_pendente
 
-    despesas = float(
-        kpis_raw.get("despesas_operacionais", kpis_raw.get("despesas", 0.0)) or 0.0
+    despesas = _safe_float(
+        kpis_raw.get("despesas_operacionais", kpis_raw.get("despesas", 0.0))
     )
-    lucro = float(
+    lucro = _safe_float(
         kpis_raw.get("lucro_liquido")
         if kpis_raw.get("lucro_liquido") is not None
         else kpis_raw.get("lucro", receita_bruta - despesas)
     )
-    margem = float(
+    margem = _safe_float(
         kpis_raw.get("margem_liquida_pct")
         if kpis_raw.get("margem_liquida_pct") is not None
         else ((lucro / receita_bruta * 100.0) if receita_bruta > 0.005 else 0.0)
     )
-    dias_trab = int(kpis_raw.get("dias_trabalhados", 0) or 0)
+    dias_trab = max(0, int(_safe_float(kpis_raw.get("dias_trabalhados", 0))))
 
     kpis_norm = {
         "receita_bruta": receita_bruta,
@@ -159,13 +192,52 @@ def _normalizar_painel(raw: dict | None, perfil_fallback: dict | None) -> dict[s
     historico_raw = dados.get("historico_extras") if isinstance(dados.get("historico_extras"), dict) else {}
     extras = _normalizar_metricas_extras(extras_raw, kpis_norm, historico_raw)
     modulos_ativos = dados.get("modulos_ativos") if isinstance(dados.get("modulos_ativos"), dict) else {}
-    por_fonte = dados.get("por_fonte") if isinstance(dados.get("por_fonte"), list) else []
+    por_fonte_raw = dados.get("por_fonte") if isinstance(dados.get("por_fonte"), list) else []
     por_sub = dados.get("por_subcategoria") if isinstance(dados.get("por_subcategoria"), list) else []
     repasses = dados.get("repasses_pendentes") if isinstance(dados.get("repasses_pendentes"), list) else []
     serie_raw = dados.get("serie_diaria")
     if not isinstance(serie_raw, list) or not serie_raw:
         serie_raw = dados.get("dias")
     serie = serie_raw if isinstance(serie_raw, list) else []
+
+    # Normaliza por_fonte aceitando tanto `total` (RPC SQL) quanto `receita_bruta` / `valor`
+    por_fonte: list[dict[str, Any]] = []
+    for item in por_fonte_raw:
+        if not isinstance(item, dict):
+            continue
+        val_f = _safe_float(
+            item.get("total")
+            if item.get("total") is not None
+            else item.get("receita_bruta")
+            if item.get("receita_bruta") is not None
+            else item.get("valor", 0.0)
+        )
+        norm_item = dict(item)
+        norm_item["nome"] = str(item.get("nome") or item.get("fonte_nome") or "Geral / Sem fonte")
+        norm_item["total"] = round(val_f, 2)
+        norm_item["receita_bruta"] = round(val_f, 2)
+        por_fonte.append(norm_item)
+
+    # Fallback defensivo: se a RPC/mock retornar receita_bruta > 0 mas por_fonte vazio,
+    # deriva o breakdown a partir da mesma série diária do período
+    if not por_fonte and receita_bruta > 0.005 and serie:
+        acum_f: dict[str, dict[str, Any]] = {}
+        for d_item in serie:
+            if not isinstance(d_item, dict):
+                continue
+            for lanc in (d_item.get("lancamentos") or []):
+                if not isinstance(lanc, dict):
+                    continue
+                if str(lanc.get("tipo") or "").strip().lower() != "receita":
+                    continue
+                fn = str(lanc.get("fonte_nome") or lanc.get("descricao") or "Geral / Sem fonte").strip()
+                fv = _safe_float(lanc.get("valor", 0.0))
+                if fv <= 0.005:
+                    continue
+                bucket = acum_f.setdefault(fn, {"nome": fn, "total": 0.0, "receita_bruta": 0.0, "cor": lanc.get("fonte_cor") or T.RECEITA})
+                bucket["total"] = round(bucket["total"] + fv, 2)
+                bucket["receita_bruta"] = bucket["total"]
+        por_fonte = sorted(acum_f.values(), key=lambda x: x["total"], reverse=True)
 
     return {
         "perfil": perfil,
@@ -182,7 +254,7 @@ def _normalizar_painel(raw: dict | None, perfil_fallback: dict | None) -> dict[s
 def _cor_tipo(tipo: str | None) -> tuple[str, str, str]:
     t = str(tipo or "").strip().lower()
     if t == "servicos":
-        return TT.adaptar_cor("#C084FC"), "🎧", "Renda Extra / Serviços"
+        return TT.adaptar_cor("#C084FC"), "💼", "Renda Extra / Serviços"
     return TT.adaptar_cor("#38BDF8"), "🏍️", "Veículo / App"
 
 
@@ -194,17 +266,20 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
     hoje_d = date.today()
     estado_p = obter_estado_periodo_atual(page)
 
+    _df_init = estado_p.get("data_fim") if isinstance(estado_p, dict) else None
+    _cal_ano_init = _df_init.year if isinstance(_df_init, date) and 1900 <= _df_init.year <= 2200 else hoje_d.year
+    _cal_mes_init = _df_init.month if isinstance(_df_init, date) and 1 <= _df_init.month <= 12 else hoje_d.month
+
     estado = {
-        "aba": "visao_geral",  # "visao_geral" | "calendario"
         "preset_ativo": "mes",
-        "cal_ano": estado_p["data_fim"].year,
-        "cal_mes": estado_p["data_fim"].month,
+        "cal_ano": _cal_ano_init,
+        "cal_mes": _cal_mes_init,
         "perfil": None,
         "painel": None,
         "painel_calendario": None,
     }
 
-    conteudo_principal = ft.Column(spacing=16, expand=True)
+    conteudo_principal = ft.Column(spacing=16)
 
     def _carregar_dados_perfil() -> dict | None:
         try:
@@ -400,8 +475,17 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
         topo = ft.Row(
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=6,
             controls=[
-                ft.Text(titulo, size=12, color=T.TEXT_MUTED, weight=ft.FontWeight.W_600),
+                ft.Text(
+                    titulo,
+                    size=12,
+                    color=T.TEXT_MUTED,
+                    weight=ft.FontWeight.W_600,
+                    expand=True,
+                    max_lines=2,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                ),
                 *(
                     [
                         ft.Container(
@@ -445,11 +529,12 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
         chave_val: str,
         cor_padrao: str,
         vazio_msg: str,
+        expand: bool = False,
     ) -> ft.Control:
         linhas: list[ft.Control] = [
             ft.Text(titulo, size=14, weight=ft.FontWeight.W_700, color=T.TEXT_PRIMARY)
         ]
-        total_soma = sum(float(i.get(chave_val, 0) or 0) for i in itens if isinstance(i, dict))
+        total_soma = sum(_safe_float(i.get(chave_val, 0)) for i in itens if isinstance(i, dict))
         if not itens or total_soma <= 0.005:
             linhas.append(
                 ft.Text(vazio_msg, size=12, color=T.TEXT_MUTED, italic=True)
@@ -459,10 +544,10 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
                 if not isinstance(item, dict):
                     continue
                 nome = str(item.get(chave_nome) or "Geral")
-                val = float(item.get(chave_val, 0) or 0)
+                val = _safe_float(item.get(chave_val, 0))
                 if val <= 0.005:
                     continue
-                pct = min(1.0, val / total_soma) if total_soma > 0 else 0.0
+                pct = _clamp_progress(val / total_soma) if total_soma > 0 else 0.0
                 cor_it = TT.adaptar_cor(item.get("cor") or cor_padrao)
                 linhas.append(
                     ft.Column(
@@ -472,7 +557,15 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
                             ft.Row(
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                 controls=[
-                                    ft.Text(nome, size=12.5, weight=ft.FontWeight.W_600, color=T.TEXT_PRIMARY),
+                                    ft.Text(
+                                        nome,
+                                        size=12.5,
+                                        weight=ft.FontWeight.W_600,
+                                        color=T.TEXT_PRIMARY,
+                                        expand=True,
+                                        max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS,
+                                    ),
                                     ft.Text(
                                         f"{formatar_moeda(val)} ({pct * 100:.0f}%)",
                                         size=12.5,
@@ -485,19 +578,19 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
                                 value=pct,
                                 color=cor_it,
                                 bgcolor=T.SURFACE_ALT,
-                                height=7,
+                                bar_height=7,
                                 border_radius=999,
                             ),
                         ],
                     )
                 )
         return ft.Container(
-            expand=True,
+            expand=expand,
             padding=pad(all_=16),
             bgcolor=T.SURFACE,
             border_radius=16,
             border=borda(1, T.BORDER),
-            content=ft.Column(spacing=10, controls=linhas),
+            content=ft.Column(spacing=10, tight=True, controls=linhas),
         )
 
     def _construir_visao_geral(painel: dict) -> ft.Control:
@@ -604,49 +697,53 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
         metas_ctrls: list[ft.Control] = []
         if cfg_extras.get("meta_diaria") and extras.get("meta_diaria"):
             md = extras["meta_diaria"]
-            if isinstance(md, dict) and float(md.get("meta", 0) or 0) > 0:
-                pct_m = min(1.0, float(md.get("progresso_pct", 0) or 0) / 100.0)
+            if isinstance(md, dict) and _safe_float(md.get("meta", 0)) > 0:
+                prog_md = _safe_float(md.get("progresso_pct", 0))
+                pct_m = _clamp_progress(prog_md / 100.0)
                 metas_ctrls.append(
                     ft.Column(
                         spacing=4,
+                        tight=True,
                         controls=[
                             ft.Row(
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                 controls=[
                                     ft.Text("🎯 Meta Diária (média/dia)", size=12.5, weight=ft.FontWeight.W_600, color=T.TEXT_PRIMARY),
                                     ft.Text(
-                                        f"{formatar_moeda(md.get('realizado_medio', 0))} / {formatar_moeda(md.get('meta', 0))} ({md.get('progresso_pct', 0):.0f}%)",
+                                        f"{formatar_moeda(_safe_float(md.get('realizado_medio', 0)))} / {formatar_moeda(_safe_float(md.get('meta', 0)))} ({max(0.0, prog_md):.0f}%)",
                                         size=12,
                                         weight=ft.FontWeight.W_700,
                                         color=T.RECEITA if pct_m >= 1.0 else T.INFO,
                                     ),
                                 ],
                             ),
-                            ft.ProgressBar(value=pct_m, color=T.RECEITA if pct_m >= 1.0 else T.INFO, bgcolor=T.SURFACE_ALT, height=8, border_radius=999),
+                            ft.ProgressBar(value=pct_m, color=T.RECEITA if pct_m >= 1.0 else T.INFO, bgcolor=T.SURFACE_ALT, bar_height=8, border_radius=999),
                         ],
                     )
                 )
         if cfg_extras.get("meta_semanal") and extras.get("meta_semanal"):
             ms = extras["meta_semanal"]
-            if isinstance(ms, dict) and float(ms.get("meta", 0) or 0) > 0:
-                pct_ms = min(1.0, float(ms.get("progresso_pct", 0) or 0) / 100.0)
+            if isinstance(ms, dict) and _safe_float(ms.get("meta", 0)) > 0:
+                prog_ms = _safe_float(ms.get("progresso_pct", 0))
+                pct_ms = _clamp_progress(prog_ms / 100.0)
                 metas_ctrls.append(
                     ft.Column(
                         spacing=4,
+                        tight=True,
                         controls=[
                             ft.Row(
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                 controls=[
                                     ft.Text("🏆 Meta Semanal", size=12.5, weight=ft.FontWeight.W_600, color=T.TEXT_PRIMARY),
                                     ft.Text(
-                                        f"{formatar_moeda(ms.get('realizado', 0))} / {formatar_moeda(ms.get('meta', 0))} ({ms.get('progresso_pct', 0):.0f}%)",
+                                        f"{formatar_moeda(_safe_float(ms.get('realizado', 0)))} / {formatar_moeda(_safe_float(ms.get('meta', 0)))} ({max(0.0, prog_ms):.0f}%)",
                                         size=12,
                                         weight=ft.FontWeight.W_700,
                                         color=T.RECEITA if pct_ms >= 1.0 else T.PRIMARY,
                                     ),
                                 ],
                             ),
-                            ft.ProgressBar(value=pct_ms, color=T.RECEITA if pct_ms >= 1.0 else T.PRIMARY, bgcolor=T.SURFACE_ALT, height=8, border_radius=999),
+                            ft.ProgressBar(value=pct_ms, color=T.RECEITA if pct_ms >= 1.0 else T.PRIMARY, bgcolor=T.SURFACE_ALT, bar_height=8, border_radius=999),
                         ],
                     )
                 )
@@ -665,13 +762,14 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
         chips_extras: list[ft.Control] = []
 
         def _chip_extra(titulo: str, valor: str, sub: str, cor: str) -> ft.Control:
-            bg_c, txt_c = TT.estilo_badge_adaptativo(cor)
+            cor_norm = TT.adaptar_cor(cor)
+            bg_c, txt_c = TT.estilo_badge_adaptativo(cor_norm)
             return ft.Container(
                 width=165 if mobile else 190,
                 padding=pad(h=12, v=10),
                 border_radius=12,
                 bgcolor=bg_c,
-                border=borda(1, f"{cor}40"),
+                border=borda(1, T.cor_com_opacidade(cor_norm, 0.25)),
                 content=ft.Column(
                     spacing=2,
                     tight=True,
@@ -684,14 +782,14 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
             )
 
         if cfg_extras.get("km_rodados"):
-            r_km_b = extras.get("r_por_km_bruto")
-            r_km_l = extras.get("r_por_km_liquido")
-            km_tot = extras.get("km_rodados_total", 0)
+            r_km_b = _opt_float(extras.get("r_por_km_bruto"))
+            r_km_l = _opt_float(extras.get("r_por_km_liquido"))
+            km_tot = _safe_float(extras.get("km_rodados_total", 0))
             chips_extras.append(
                 _chip_extra(
                     "R$ / KM Bruto",
                     formatar_moeda(r_km_b) if r_km_b is not None else "–",
-                    f"{float(km_tot or 0):.1f} km no período".replace(".", ","),
+                    f"{km_tot:.1f} km no período".replace(".", ","),
                     "#38BDF8",
                 )
             )
@@ -700,18 +798,18 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
                     "R$ / KM Líquido",
                     formatar_moeda(r_km_l) if r_km_l is not None else "–",
                     "Lucro real por KM",
-                    T.RECEITA if float(r_km_l or 0) >= 0 else T.DESPESA,
+                    T.RECEITA if (r_km_l is None or r_km_l >= 0) else T.DESPESA,
                 )
             )
         if cfg_extras.get("horas_trabalhadas"):
-            r_h = extras.get("r_por_hora")
-            r_m = extras.get("r_por_minuto")
-            h_tot = extras.get("horas_trabalhadas_total", 0)
+            r_h = _opt_float(extras.get("r_por_hora"))
+            r_m = _opt_float(extras.get("r_por_minuto"))
+            h_tot = _safe_float(extras.get("horas_trabalhadas_total", 0))
             chips_extras.append(
                 _chip_extra(
                     "R$ / Hora",
                     formatar_moeda(r_h) if r_h is not None else "–",
-                    f"{float(h_tot or 0):.1f}h trabalhadas".replace(".", ","),
+                    f"{h_tot:.1f}h trabalhadas".replace(".", ","),
                     "#A78BFA",
                 )
             )
@@ -724,18 +822,18 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
                 )
             )
         if cfg_extras.get("qtd_corridas"):
-            tk = extras.get("ticket_medio")
-            qc = extras.get("qtd_corridas_total", 0)
+            tk = _opt_float(extras.get("ticket_medio"))
+            qc = int(_safe_float(extras.get("qtd_corridas_total", 0)))
             chips_extras.append(
                 _chip_extra(
                     "Ticket Médio",
                     formatar_moeda(tk) if tk is not None else "–",
-                    f"{int(qc or 0)} corridas / serviços",
+                    f"{qc} corridas / serviços",
                     "#2DD4BF",
                 )
             )
         if cfg_extras.get("manutencao_km"):
-            res_m = extras.get("reserva_manutencao_km")
+            res_m = _opt_float(extras.get("reserva_manutencao_km"))
             chips_extras.append(
                 _chip_extra(
                     "Manutenção / KM",
@@ -745,11 +843,11 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
                 )
             )
         if cfg_extras.get("consumo_kml"):
-            kml = extras.get("consumo_kml")
+            kml = _opt_float(extras.get("consumo_kml"))
             chips_extras.append(
                 _chip_extra(
                     "Consumo Médio",
-                    f"{float(kml):.1f} km/L".replace(".", ",") if kml is not None else "–",
+                    f"{kml:.1f} km/L".replace(".", ",") if kml is not None else "–",
                     "Eficiência do veículo",
                     "#FB923C",
                 )
@@ -886,9 +984,10 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
             "Ganhos por App / Fonte",
             painel["por_fonte"],
             chave_nome="nome",
-            chave_val="receita_bruta",
+            chave_val="total",
             cor_padrao=T.RECEITA,
             vazio_msg="Nenhum ganho registrado neste período.",
+            expand=not mobile,
         )
         card_subs = _construir_barra_proporcional(
             "Despesas por Subcategoria",
@@ -897,13 +996,14 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
             chave_val="total",
             cor_padrao=T.DESPESA,
             vazio_msg="Nenhuma despesa operacional neste período.",
+            expand=not mobile,
         )
         if mobile:
             secoes.extend([card_fontes, card_subs])
         else:
             secoes.append(ft.Row(spacing=14, vertical_alignment=ft.CrossAxisAlignment.START, controls=[card_fontes, card_subs]))
 
-        return ft.Column(spacing=14, controls=secoes)
+        return ft.Column(spacing=14, tight=True, controls=secoes)
 
     def _renderizar() -> None:
         perfil = estado["perfil"]
@@ -930,89 +1030,106 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
             ]
             return
 
-        cor_t, emo_t, label_t = _cor_tipo(perfil.get("tipo"))
+        cor_t, _emo_t, label_t = _cor_tipo(perfil.get("tipo"))
         cor_perfil = TT.adaptar_cor(perfil.get("cor") or cor_t)
-        icone_perfil = str(perfil.get("icone") or emo_t).strip() or "💼"
+        titulo_perfil = formatar_titulo_perfil_trabalho(perfil.get("nome"), perfil.get("membro_nome"))
+        icone_perfil_ctrl = TT.criar_icone_perfil_trabalho(
+            icone_salvo=perfil.get("icone"),
+            tipo=perfil.get("tipo"),
+            nome=titulo_perfil,
+            cor=cor_perfil,
+            size=22,
+        )
         bg_badge, txt_badge = TT.estilo_badge_adaptativo(cor_perfil)
 
         # Header do Perfil + CTAs
+        bloco_identidade = ft.Row(
+            spacing=12,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Container(
+                    width=44,
+                    height=44,
+                    border_radius=12,
+                    bgcolor=bg_badge,
+                    alignment=ft.Alignment(0, 0),
+                    content=icone_perfil_ctrl,
+                ),
+                ft.Column(
+                    spacing=3,
+                    tight=True,
+                    controls=[
+                        ft.Row(
+                            spacing=8,
+                            tight=True,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            controls=[
+                                ft.Text(
+                                    titulo_perfil,
+                                    size=18 if not mobile else 16,
+                                    weight=ft.FontWeight.W_800,
+                                    color=T.TEXT_PRIMARY,
+                                ),
+                                ft.Container(
+                                    padding=pad(h=8, v=2),
+                                    border_radius=999,
+                                    bgcolor=bg_badge,
+                                    content=ft.Text(label_t, size=11, weight=ft.FontWeight.W_600, color=txt_badge),
+                                ),
+                            ],
+                        ),
+                        ft.Text(
+                            f"Período: {formatar_data_br(obter_estado_periodo_atual(page)['data_inicio'])} a {formatar_data_br(obter_estado_periodo_atual(page)['data_fim'])}",
+                            size=12,
+                            color=T.TEXT_MUTED,
+                        ),
+                    ],
+                ),
+            ],
+        )
+        acoes_header = [
+            botao_primario(
+                "+ Fechar Dia / Lançar",
+                icone=ft.Icons.ADD_TASK_ROUNDED,
+                on_click=lambda _: _abrir_fechamento(None),
+            ),
+            botao_outline(
+                "Campos Extras",
+                icone=ft.Icons.TUNE_ROUNDED,
+                on_click=_abrir_modal_campos_extras,
+            ),
+            botao_outline(
+                "Configurar Perfil",
+                icone=ft.Icons.SETTINGS_OUTLINED,
+                on_click=_abrir_config_perfil,
+            ),
+        ]
+        header_empilhado = mobile or (getattr(page, "width", None) or 1280) < 1050
         header_perfil = ft.Container(
             padding=pad(h=16, v=14),
             bgcolor=T.SURFACE,
             border_radius=16,
             border=borda(1, T.BORDER),
-            content=ft.Row(
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                wrap=True,
-                spacing=12,
-                run_spacing=10,
-                controls=[
-                    ft.Row(
-                        spacing=12,
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        controls=[
-                            ft.Container(
-                                width=44,
-                                height=44,
-                                border_radius=12,
-                                bgcolor=bg_badge,
-                                alignment=ft.Alignment(0, 0),
-                                content=ft.Text(icone_perfil, size=22),
-                            ),
-                            ft.Column(
-                                spacing=3,
-                                tight=True,
-                                controls=[
-                                    ft.Row(
-                                        spacing=8,
-                                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                        controls=[
-                                            ft.Text(
-                                                str(perfil.get("nome") or "Perfil de Trabalho"),
-                                                size=18 if not mobile else 16,
-                                                weight=ft.FontWeight.W_800,
-                                                color=T.TEXT_PRIMARY,
-                                            ),
-                                            ft.Container(
-                                                padding=pad(h=8, v=2),
-                                                border_radius=999,
-                                                bgcolor=bg_badge,
-                                                content=ft.Text(label_t, size=11, weight=ft.FontWeight.W_600, color=txt_badge),
-                                            ),
-                                        ],
-                                    ),
-                                    ft.Text(
-                                        f"Período: {formatar_data_br(obter_estado_periodo_atual(page)['data_inicio'])} a {formatar_data_br(obter_estado_periodo_atual(page)['data_fim'])}",
-                                        size=12,
-                                        color=T.TEXT_MUTED,
-                                    ),
-                                ],
-                            ),
-                        ],
-                    ),
-                    ft.Row(
-                        spacing=8,
-                        wrap=True,
-                        controls=[
-                            botao_primario(
-                                "+ Fechar Dia / Lançar",
-                                icone=ft.Icons.ADD_TASK_ROUNDED,
-                                on_click=lambda _: _abrir_fechamento(None),
-                            ),
-                            botao_outline(
-                                "Campos Extras",
-                                icone=ft.Icons.TUNE_ROUNDED,
-                                on_click=_abrir_modal_campos_extras,
-                            ),
-                            botao_outline(
-                                "Configurar Perfil",
-                                icone=ft.Icons.SETTINGS_OUTLINED,
-                                on_click=_abrir_config_perfil,
-                            ),
-                        ],
-                    ),
-                ],
+            content=(
+                ft.Column(
+                    spacing=12,
+                    tight=True,
+                    controls=[
+                        bloco_identidade,
+                        ft.Row(spacing=8, run_spacing=8, wrap=True, controls=acoes_header),
+                    ],
+                )
+                if header_empilhado
+                else ft.Row(
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=12,
+                    controls=[
+                        bloco_identidade,
+                        ft.Row(spacing=8, tight=True, controls=acoes_header),
+                    ],
+                )
             ),
         )
 
@@ -1046,76 +1163,41 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
             )
         barra_presets = ft.Row(controls=chips_presets, wrap=True, spacing=8, run_spacing=8)
 
-        # Seletor de Abas (Visão Geral | Calendário do Trabalhador)
-        def _btn_aba(aba_id: str, lbl: str, icone) -> ft.Control:
-            sel = estado["aba"] == aba_id
-            bg_a = TT.estilo_badge_adaptativo(cor_perfil)[0] if sel else T.SURFACE
-            return ft.Container(
-                padding=pad(h=14, v=9),
-                border_radius=12,
-                bgcolor=bg_a,
-                border=borda(1.6 if sel else 1, cor_perfil if sel else T.BORDER),
-                ink=True,
-                on_click=lambda _, a=aba_id: _mudar_aba(a),
-                content=ft.Row(
-                    spacing=6,
-                    tight=True,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    controls=[
-                        ft.Icon(icone, size=16, color=cor_perfil if sel else T.TEXT_MUTED),
-                        ft.Text(
-                            lbl,
-                            size=13,
-                            weight=ft.FontWeight.W_700 if sel else ft.FontWeight.W_500,
-                            color=cor_perfil if sel else T.TEXT_PRIMARY,
-                        ),
-                    ],
-                ),
-            )
-
-        barra_abas = ft.Row(
-            spacing=10,
-            controls=[
-                _btn_aba("visao_geral", "Visão Geral", ft.Icons.INSIGHTS_ROUNDED),
-                _btn_aba("calendario", "Calendário do Trabalhador", ft.Icons.CALENDAR_MONTH_ROUNDED),
-            ],
+        # Tela unificada: Visão Geral + Calendário do Trabalhador no mesmo fluxo vertical
+        painel_atual = estado["painel"] or _normalizar_painel(None, perfil)
+        painel_cal = estado["painel_calendario"] or painel_atual
+        bloco_visao_geral = _construir_visao_geral(painel_atual)
+        bloco_calendario = construir_calendario_trabalho(
+            page=page,
+            perfil_trabalho=perfil,
+            dias_dados=painel_cal.get("serie_diaria") or [],
+            ano=estado["cal_ano"],
+            mes=estado["cal_mes"],
+            on_mudar_mes=_mudar_mes_calendario,
+            on_fechar_dia=lambda dt_iso: _abrir_fechamento(dt_iso),
+            on_confirmar_repasse=_confirmar_repasse,
+            repasses_pendentes=painel_cal.get("repasses_pendentes") or painel_atual.get("repasses_pendentes") or [],
         )
-
-        # Corpo da aba ativa
-        if estado["aba"] == "calendario":
-            painel_cal = estado["painel_calendario"] or estado["painel"] or _normalizar_painel(None, perfil)
-            corpo_aba = construir_calendario_trabalho(
-                page=page,
-                perfil_trabalho=perfil,
-                dias_dados=painel_cal.get("serie_diaria") or [],
-                ano=estado["cal_ano"],
-                mes=estado["cal_mes"],
-                on_mudar_mes=_mudar_mes_calendario,
-                on_fechar_dia=lambda dt_iso: _abrir_fechamento(dt_iso),
-                on_confirmar_repasse=_confirmar_repasse,
-            )
-        else:
-            painel_atual = estado["painel"] or _normalizar_painel(None, perfil)
-            corpo_aba = _construir_visao_geral(painel_atual)
 
         conteudo_principal.controls = [
             header_perfil,
             barra_presets,
-            barra_abas,
-            corpo_aba,
+            bloco_visao_geral,
+            bloco_calendario,
         ]
 
-    def _mudar_aba(nova_aba: str) -> None:
-        estado["aba"] = nova_aba
-        if nova_aba == "calendario" and estado["painel_calendario"] is None:
-            estado["painel_calendario"] = _carregar_painel_mes_calendario(
-                estado["cal_ano"], estado["cal_mes"]
-            )
-        _renderizar()
-        try:
-            page.update()
-        except Exception:
-            pass
+    def _carregar_calendario_sincronizado() -> dict:
+        ep = obter_estado_periodo_atual(page)
+        ano_c = estado["cal_ano"]
+        mes_c = estado["cal_mes"]
+        ult_c = calendar.monthrange(ano_c, mes_c)[1]
+        if (
+            estado["painel"] is not None
+            and ep["data_inicio"] == date(ano_c, mes_c, 1)
+            and ep["data_fim"] == date(ano_c, mes_c, ult_c)
+        ):
+            return estado["painel"]
+        return _carregar_painel_mes_calendario(ano_c, mes_c)
 
     def _mudar_mes_calendario(novo_ano: int, novo_mes: int) -> None:
         estado["cal_ano"] = novo_ano
@@ -1130,12 +1212,7 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
     def _recarregar_tudo() -> None:
         estado["perfil"] = _carregar_dados_perfil()
         estado["painel"] = _carregar_painel_periodo()
-        if estado["aba"] == "calendario":
-            estado["painel_calendario"] = _carregar_painel_mes_calendario(
-                estado["cal_ano"], estado["cal_mes"]
-            )
-        else:
-            estado["painel_calendario"] = None
+        estado["painel_calendario"] = _carregar_calendario_sincronizado()
         _renderizar()
         try:
             page.update()
@@ -1151,9 +1228,13 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
     # Carregamento inicial
     estado["perfil"] = _carregar_dados_perfil()
     estado["painel"] = _carregar_painel_periodo()
+    estado["painel_calendario"] = _carregar_calendario_sincronizado()
     _renderizar()
 
-    titulo_view = str((estado["perfil"] or {}).get("nome") or "Painel do Trabalhador")
+    titulo_view = formatar_titulo_perfil_trabalho(
+        (estado["perfil"] or {}).get("nome"),
+        (estado["perfil"] or {}).get("membro_nome"),
+    ) if estado["perfil"] else "Painel do Trabalhador"
     view = criar_shell(
         page=page,
         rota_ativa=f"/trabalho/{perfil_trabalho_id}",
@@ -1161,9 +1242,8 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
         titulo=titulo_view,
         mostrar_voltar=True,
         conteudo=ft.Container(
-            padding=pad(h=14 if mobile else 24, v=14 if mobile else 20),
+            padding=pad(bottom=24 if mobile else 16),
             content=conteudo_principal,
-            expand=True,
         ),
         on_periodo_change=_ao_mudar_periodo_shell,
         on_lancamento_saved=lambda *_: _recarregar_tudo(),

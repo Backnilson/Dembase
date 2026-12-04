@@ -20,6 +20,14 @@ from typing import Any, Callable, Optional
 import flet as ft
 
 from core.constants import formatar_moeda, formatar_moeda_input
+from core.dembox_divida import (
+    MODO_AGENDAR_RECORRENTE,
+    MODO_AGENDAR_UNICA,
+    MODO_GUARDAR_AGORA,
+    eh_modalidade_divida,
+    gerar_cronograma_provisao_divida,
+    resumir_cronograma_divida,
+)
 from core.responsive import is_mobile
 import core.theme as T
 from core.theme import abrir_dialogo, borda, fechar_dialogo, mostrar_feedback, pad
@@ -119,13 +127,19 @@ def abrir_modal_abastecer_dembox(
 
     nome_cx = str(cx.get("nome") or "DemBox").strip()
     cx_id = str(cx.get("id") or "").strip()
+    eh_divida = eh_modalidade_divida(cx.get("modalidade"))
     saldo_disp = float(
         cx.get("saldo_disponivel")
         if cx.get("saldo_disponivel") is not None
         else (cx.get("saldo_atual") or 0.0)
     )
     valor_meta = float(cx.get("valor_meta") or 0.0)
-    falta_prov = float(cx.get("falta_provisionar") or 0.0)
+    total_guardado = float(cx.get("total_guardado", saldo_disp) or 0.0)
+    falta_prov = float(
+        cx.get("falta_guardar")
+        if (eh_divida and cx.get("falta_guardar") is not None)
+        else (cx.get("falta_provisionar") or 0.0)
+    )
 
     # Carrega contas e potes se não fornecidos
     lista_contas: list[dict] = list(contas) if contas is not None else []
@@ -162,9 +176,15 @@ def abrir_modal_abastecer_dembox(
     pote_cx = str(cx.get("pote_id")) if cx.get("pote_id") else None
     pote_init = pote_cx if (pote_cx in ids_potes) else (str(lista_potes[0]["id"]) if lista_potes else None)
 
+    modo_init = MODO_GUARDAR_AGORA
+    if eh_divida and status_init == "Pendente":
+        modo_init = MODO_AGENDAR_UNICA
+
     estado: dict[str, Any] = {
         "data": data_sel_init,
         "status": status_init,
+        "modo": modo_init,
+        "abater_ao_confirmar": False,
         "conta_id": conta_init,
         "pote_id": pote_init,
         "salvando": False,
@@ -173,9 +193,11 @@ def abrir_modal_abastecer_dembox(
     dlg_ref: dict[str, Optional[ft.Control]] = {"dlg": None}
 
     # 1. Campo de Valor pré-preenchido com sugestão inteligente
-    val_sug = _sugerir_valor_inicial(cx)
+    val_sug = _sugerir_valor_inicial(cx) if not eh_divida else (
+        round(falta_prov, 2) if (0 < falta_prov <= 500) else 0.0
+    )
     txt_valor = ft.TextField(
-        label="Valor a Guardar (R$) *",
+        label="Valor da Provisão / Aporte (R$) *" if eh_divida else "Valor a Guardar (R$) *",
         hint_text="0,00",
         value=formatar_moeda_input(val_sug) if val_sug > 0 else "",
         prefix=ft.Text("R$ ", size=18, weight=ft.FontWeight.BOLD, color=T.PRIMARY),
@@ -199,6 +221,32 @@ def abrir_modal_abastecer_dembox(
     row_data = ft.Row(spacing=8, wrap=True)
     row_contas = ft.Row(spacing=6, run_spacing=6, wrap=True)
     row_potes = ft.Row(spacing=6, run_spacing=6, wrap=True)
+    box_preview_rec = ft.Container(visible=False, border_radius=10, padding=pad(h=12, v=8))
+    chk_abater_auto = ft.Checkbox(
+        label="Já abater da dívida ao confirmar",
+        value=False,
+        active_color=T.PRIMARY,
+        label_style=ft.TextStyle(size=12.5, weight=ft.FontWeight.W_600, color=T.TEXT_PRIMARY),
+    )
+    box_abater_auto = ft.Container(
+        visible=eh_divida,
+        padding=pad(h=10, v=6),
+        bgcolor=T.SURFACE_ALT,
+        border=borda(1, T.BORDER),
+        border_radius=10,
+        content=ft.Column(
+            spacing=2,
+            tight=True,
+            controls=[
+                chk_abater_auto,
+                ft.Text(
+                    "Debita a conta e reduz o saldo devedor automaticamente ao confirmar, sem precisar clicar em Abater depois.",
+                    size=11,
+                    color=T.TEXT_MUTED,
+                ),
+            ],
+        ),
+    )
     box_info = ft.Container(border_radius=10, padding=pad(h=12, v=9))
     btn_confirmar = ft.FilledButton(
         height=44,
@@ -218,13 +266,118 @@ def abrir_modal_abastecer_dembox(
         estado["fechado"] = True
         fechar_dialogo(page, dlg_ref["dlg"])
 
-    # 2. Seletor de Status (Pago vs Pendente)
+    # 2. Seletor de Status / Modo (Dívida: Agora | Única | Recorrente · Mensal: Pago | Pendente)
     def _selecionar_status(novo_status: str):
         estado["status"] = novo_status
+        if eh_divida:
+            estado["modo"] = MODO_GUARDAR_AGORA if novo_status == "Pago" else MODO_AGENDAR_UNICA
         _renderizar_controles_dinamicos()
         _safe_update()
 
+    def _selecionar_modo_divida(novo_modo: str):
+        estado["modo"] = novo_modo
+        estado["status"] = "Pago" if novo_modo == MODO_GUARDAR_AGORA else "Pendente"
+        if novo_modo in (MODO_AGENDAR_UNICA, MODO_AGENDAR_RECORRENTE) and estado["data"] <= hoje:
+            estado["data"] = hoje + timedelta(days=1) if novo_modo == MODO_AGENDAR_UNICA else hoje
+        _renderizar_controles_dinamicos()
+        _safe_update()
+
+    def _ao_mudar_abater_auto(e):
+        estado["abater_ao_confirmar"] = bool(e.control.value)
+        _atualizar_box_e_botao()
+        _safe_update()
+
+    chk_abater_auto.on_change = _ao_mudar_abater_auto
+
+    def _atualizar_preview_recorrencia():
+        if not eh_divida or estado["modo"] != MODO_AGENDAR_RECORRENTE:
+            box_preview_rec.visible = False
+            return
+        val = _parse_valor_br(txt_valor.value or "")
+        bg_p, bd_p, fg_p = estilo_banner_adaptativo(T.INFO)
+        box_preview_rec.bgcolor = bg_p
+        box_preview_rec.border = borda(1, bd_p)
+        box_preview_rec.visible = True
+        if val <= 0:
+            msg_prev = "Informe o valor mensal para calcular automaticamente o teto até 100% da dívida."
+        elif valor_meta <= 0:
+            msg_prev = "Defina o Valor Total da Dívida para ativar o Teto Inteligente."
+        else:
+            try:
+                parcelas = gerar_cronograma_provisao_divida(
+                    valor_total_divida=valor_meta,
+                    total_ja_guardado=total_guardado,
+                    valor_parcela=val,
+                    data_inicio=estado["data"],
+                    caixinha_id=cx_id or "preview",
+                    conta_id=str(estado["conta_id"] or "preview"),
+                    pote_id=estado["pote_id"],
+                    abater_ao_confirmar=estado["abater_ao_confirmar"],
+                    dia_vencimento=estado["data"].day,
+                    recorrente=True,
+                )
+                msg_prev = f"Teto Inteligente: {resumir_cronograma_divida(parcelas)} · Auto-stop em 100%."
+            except Exception as ex_p:
+                msg_prev = str(ex_p)
+        box_preview_rec.content = ft.Row(
+            controls=[
+                ft.Icon(ft.Icons.AUTO_AWESOME_ROUNDED, size=15, color=fg_p),
+                ft.Text(msg_prev, size=11.5, color=fg_p, weight=ft.FontWeight.W_600, expand=True),
+            ],
+            spacing=7,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
+    def _ao_digitar_valor(_):
+        if eh_divida and estado["modo"] == MODO_AGENDAR_RECORRENTE:
+            _atualizar_preview_recorrencia()
+            _safe_update()
+
+    txt_valor.on_change = _ao_digitar_valor
+
     def _construir_chips_status():
+        if eh_divida:
+            def _chip_modo(chave: str, rotulo: str, icone_ativo, cor_c: str):
+                ativo = estado["modo"] == chave
+                bg_c, fg_c = estilo_badge_adaptativo(cor_c)
+                return ft.Container(
+                    content=ft.Row(
+                        controls=[
+                            ft.Icon(
+                                icone_ativo if ativo else ft.Icons.RADIO_BUTTON_UNCHECKED_ROUNDED,
+                                size=15,
+                                color=fg_c if ativo else T.TEXT_MUTED,
+                            ),
+                            ft.Text(
+                                rotulo,
+                                size=11.5,
+                                weight=ft.FontWeight.W_700 if ativo else ft.FontWeight.W_500,
+                                color=fg_c if ativo else T.TEXT_MUTED,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                            ),
+                        ],
+                        spacing=4,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    padding=pad(h=8, v=9),
+                    bgcolor=bg_c if ativo else T.SURFACE_ALT,
+                    border=borda(1.5 if ativo else 1, cor_c if ativo else T.BORDER),
+                    border_radius=10,
+                    ink=True,
+                    expand=True,
+                    alignment=T.centro(),
+                    on_click=lambda _, m=chave: _selecionar_modo_divida(m),
+                )
+
+            row_status.controls = [
+                _chip_modo(MODO_GUARDAR_AGORA, "Guardar agora", ft.Icons.CHECK_CIRCLE_ROUNDED, T.PRIMARY),
+                _chip_modo(MODO_AGENDAR_UNICA, "Agendar única", ft.Icons.SCHEDULE_ROUNDED, T.WARNING),
+                _chip_modo(MODO_AGENDAR_RECORRENTE, "Recorrente", ft.Icons.AUTORENEW_ROUNDED, T.INFO),
+            ]
+            return
+
         eh_pago = estado["status"] == "Pago"
         cor_pago = T.PRIMARY
         cor_pend = T.WARNING
@@ -293,11 +446,17 @@ def abrir_modal_abastecer_dembox(
     # 3. Seletor de Data (Ontem · Hoje · Escolher data com ft.DatePicker Flet 1.0.1)
     def _selecionar_data(nova_data: date):
         estado["data"] = nova_data
-        # Inteligência automática: data futura -> Pendente; Hoje/Ontem -> Pago (usuário pode trocar manualmente)
-        if nova_data > hoje:
+        # Em modo Recorrente de dívida, mantém o modo Recorrente ao trocar a data/dia de vencimento
+        if eh_divida and estado["modo"] == MODO_AGENDAR_RECORRENTE:
             estado["status"] = "Pendente"
+        elif nova_data > hoje:
+            estado["status"] = "Pendente"
+            if eh_divida:
+                estado["modo"] = MODO_AGENDAR_UNICA
         else:
             estado["status"] = "Pago"
+            if eh_divida:
+                estado["modo"] = MODO_GUARDAR_AGORA
         _renderizar_controles_dinamicos()
         _safe_update()
 
@@ -447,14 +606,35 @@ def abrir_modal_abastecer_dembox(
     # 6. Caixa informativa dinâmica + Botão principal dinâmico
     def _atualizar_box_e_botao():
         eh_pago = estado["status"] == "Pago"
+        eh_rec_div = eh_divida and estado["modo"] == MODO_AGENDAR_RECORRENTE
+        abater_auto = bool(estado["abater_ao_confirmar"])
         data_br = estado["data"].strftime("%d/%m/%Y")
         if eh_pago:
             bg_i, bd_i, fg_i = estilo_banner_adaptativo(T.PRIMARY)
-            msg = "O valor sai imediatamente da Conta Bancária escolhida e abastece o saldo disponível deste DemBox."
+            if eh_divida and abater_auto:
+                msg = (
+                    "O valor sai imediatamente da Conta Bancária e já abate o saldo devedor "
+                    "em 1 clique (contabilizado uma única vez no pote, sem dupla contagem)."
+                )
+                btn_texto = "Guardar e Já Abater"
+            else:
+                msg = "O valor sai imediatamente da Conta Bancária escolhida e abastece o saldo disponível deste DemBox."
+                btn_texto = "Confirmar e Guardar"
             icone_i = ft.Icons.CHECK_CIRCLE_OUTLINE_ROUNDED
-            btn_texto = "Confirmar e Guardar"
             btn_icone = ft.Icons.SAVINGS_ROUNDED
             btn_bg = T.PRIMARY
+            btn_fg = T.ON_PRIMARY
+        elif eh_rec_div:
+            bg_i, bd_i, fg_i = estilo_banner_adaptativo(T.INFO)
+            msg = (
+                f"Agenda provisões mensais todo dia {estado['data'].day} a partir de {data_br} "
+                "até completar 100% da dívida (última parcela ajustada automaticamente). "
+                "Não debita o banco até você confirmar cada mês."
+            )
+            icone_i = ft.Icons.AUTORENEW_ROUNDED
+            btn_texto = "Agendar Recorrência"
+            btn_icone = ft.Icons.EVENT_REPEAT_ROUNDED
+            btn_bg = T.INFO
             btn_fg = T.ON_PRIMARY
         else:
             bg_i, bd_i, fg_i = estilo_banner_adaptativo(T.WARNING)
@@ -512,6 +692,7 @@ def abrir_modal_abastecer_dembox(
         _construir_chips_data()
         _construir_chips_contas()
         _construir_chips_potes()
+        _atualizar_preview_recorrencia()
         _atualizar_box_e_botao()
 
     # 7. Ação de confirmação
@@ -531,27 +712,68 @@ def abrir_modal_abastecer_dembox(
         _safe_update()
 
         status_sel = estado["status"]
+        modo_sel = estado["modo"]
+        abater_auto_sel = bool(estado["abater_ao_confirmar"])
         data_sel = estado["data"]
         conta_sel = estado["conta_id"]
         pote_sel = estado["pote_id"]
 
         try:
-            db.injetar_saldo_caixinha(
-                caixinha_id=cx_id,
-                valor=valor,
-                conta_id=conta_sel,
-                pote_id=pote_sel,
-                data_aporte=data_sel.isoformat(),
-                status=status_sel,
-                status_despesa=status_sel,
-            )
+            if eh_divida and modo_sel in (MODO_AGENDAR_UNICA, MODO_AGENDAR_RECORRENTE):
+                eh_rec = modo_sel == MODO_AGENDAR_RECORRENTE
+                res_ag = db.agendar_provisao_divida(
+                    caixinha_id=cx_id,
+                    valor=valor,
+                    data_inicio=data_sel.isoformat(),
+                    conta_id=conta_sel,
+                    pote_id=pote_sel,
+                    recorrente=eh_rec,
+                    dia_vencimento=data_sel.day,
+                    abater_ao_confirmar=abater_auto_sel,
+                )
+                _fechar()
+                qtd_c = int((res_ag or {}).get("qtd_criadas", 1) or 0)
+                if qtd_c <= 0:
+                    mostrar_feedback(page, f"'{nome_cx}' já atingiu 100% do valor total!", "alerta")
+                elif eh_rec:
+                    mostrar_feedback(
+                        page,
+                        f"Recorrência de {qtd_c} provisões agendada para '{nome_cx}' (auto-stop em 100%)!",
+                        "sucesso",
+                    )
+                else:
+                    mostrar_feedback(
+                        page,
+                        f"Provisão de {formatar_moeda(valor)} agendada para {data_sel.strftime('%d/%m/%Y')}!",
+                        "sucesso",
+                    )
+                _disparar_on_sucesso(page, on_sucesso)
+                return
+
+            kwargs_inj: dict[str, Any] = {
+                "caixinha_id": cx_id,
+                "valor": valor,
+                "conta_id": conta_sel,
+                "pote_id": pote_sel,
+                "data_aporte": data_sel.isoformat(),
+                "status": status_sel,
+                "status_despesa": status_sel,
+            }
+            if eh_divida:
+                kwargs_inj["abater_ao_confirmar"] = abater_auto_sel
+            try:
+                db.injetar_saldo_caixinha(**kwargs_inj)
+            except TypeError:
+                kwargs_inj.pop("abater_ao_confirmar", None)
+                db.injetar_saldo_caixinha(**kwargs_inj)
             _fechar()
             if status_sel == "Pago":
-                mostrar_feedback(
-                    page,
-                    f"{formatar_moeda(valor)} guardado em '{nome_cx}'!",
-                    "sucesso",
+                msg_ok = (
+                    f"{formatar_moeda(valor)} guardado e abatido em '{nome_cx}'!"
+                    if (eh_divida and abater_auto_sel)
+                    else f"{formatar_moeda(valor)} guardado em '{nome_cx}'!"
                 )
+                mostrar_feedback(page, msg_ok, "sucesso")
             else:
                 mostrar_feedback(
                     page,
@@ -588,16 +810,17 @@ def abrir_modal_abastecer_dembox(
             ft.Container(content=txt_valor, padding=pad(top=8)),
             ft.Column(
                 controls=[
-                    ft.Text("Status do Abastecimento", size=11.5, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
+                    ft.Text("Modo de Provisão" if eh_divida else "Status do Abastecimento", size=11.5, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
                     row_status,
                 ],
                 spacing=5,
                 tight=True,
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
+            box_preview_rec,
             ft.Column(
                 controls=[
-                    ft.Text("Data do Abastecimento", size=11.5, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
+                    ft.Text("Data Prevista / 1º Vencimento" if eh_divida else "Data do Abastecimento", size=11.5, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
                     row_data,
                 ],
                 spacing=5,
@@ -622,6 +845,7 @@ def abrir_modal_abastecer_dembox(
                 tight=True,
                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
+            box_abater_auto,
             box_info,
         ],
         spacing=12,
@@ -637,7 +861,7 @@ def abrir_modal_abastecer_dembox(
                     ft.Container(
                         content=ft.Icon(ft.Icons.INVENTORY_2_ROUNDED, color=T.PRIMARY, size=18),
                         padding=pad(all_=7),
-                        bgcolor=f"{T.PRIMARY}1A",
+                        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.10),
                         border_radius=9,
                     ),
                     ft.Column(

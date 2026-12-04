@@ -267,7 +267,7 @@ def construir_card_ranking_categorias(
                             ft.ProgressBar(
                                 value=min(1.0, max(0.0, perc / 100.0)),
                                 color=cor,
-                                bgcolor=f"{T.BORDER}50",
+                                bgcolor=T.cor_com_opacidade(T.BORDER, 0.31),
                                 height=5,
                                 border_radius=3,
                             ),
@@ -406,13 +406,13 @@ def construir_card_evolucao_diaria(
                                             ft.Container(
                                                 width=7,
                                                 height=h_rec,
-                                                bgcolor=T.RECEITA if rec > 0 else f"{T.BORDER}40",
+                                                bgcolor=T.RECEITA if rec > 0 else T.cor_com_opacidade(T.BORDER, 0.25),
                                                 border_radius=3,
                                             ),
                                             ft.Container(
                                                 width=7,
                                                 height=h_desp,
-                                                bgcolor=T.DESPESA if desp > 0 else f"{T.BORDER}40",
+                                                bgcolor=T.DESPESA if desp > 0 else T.cor_com_opacidade(T.BORDER, 0.25),
                                                 border_radius=3,
                                             ),
                                         ],
@@ -523,7 +523,7 @@ def construir_card_ranking_potes(
                 controles_badge.append(
                     ft.Container(
                         padding=pad(h=6, v=2),
-                        bgcolor=f"{cor}30",
+                        bgcolor=T.cor_com_opacidade(cor, 0.19),
                         border_radius=6,
                         content=ft.Text("Filtrado ✕", size=10, color=cor, weight=ft.FontWeight.BOLD),
                     )
@@ -532,8 +532,8 @@ def construir_card_ranking_potes(
             linhas.append(
                 ft.Container(
                     padding=pad(h=12, v=9),
-                    bgcolor=f"{cor}18" if is_selecionado else T.SURFACE_ALT,
-                    border=borda(1.5, cor) if is_selecionado else borda(1, f"{T.BORDER}40"),
+                    bgcolor=T.cor_com_opacidade(cor, 0.09) if is_selecionado else T.SURFACE_ALT,
+                    border=borda(1.5, cor) if is_selecionado else borda(1, T.cor_com_opacidade(T.BORDER, 0.25)),
                     border_radius=10,
                     on_click=(lambda _, pt=p, pid=pote_id: _invocar_callback_pote(cb_pote, pt, pid)) if clicavel else None,
                     ink=clicavel,
@@ -569,7 +569,7 @@ def construir_card_ranking_potes(
                             ft.ProgressBar(
                                 value=min(1.0, max(0.0, perc / 100.0)),
                                 color=cor,
-                                bgcolor=f"{T.BORDER}50",
+                                bgcolor=T.cor_com_opacidade(T.BORDER, 0.31),
                                 height=5,
                                 border_radius=3,
                             ),

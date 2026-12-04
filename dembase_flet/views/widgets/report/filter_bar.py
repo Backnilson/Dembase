@@ -130,7 +130,7 @@ class FilterBar(ft.Column):
                             ft.IconButton(
                                 icon=ft.Icons.SEARCH_ROUNDED,
                                 icon_color=T.PRIMARY,
-                                bgcolor=f"{T.PRIMARY}18",
+                                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
                                 icon_size=18,
                                 tooltip="Aplicar busca",
                                 on_click=self._ao_submeter_busca,
@@ -447,9 +447,9 @@ class FilterBar(ft.Column):
             self.row_ativos.controls.append(
                 ft.Container(
                     padding=pad(h=10, v=4),
-                    bgcolor=f"{T.PRIMARY}18",
+                    bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
                     border_radius=12,
-                    border=borda(1, f"{T.PRIMARY}40"),
+                    border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.25)),
                     on_click=acao_remover,
                     ink=True,
                     tooltip="Clique para remover este filtro",

@@ -25290,7 +25290,13 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
                                 "p_data_fim": str(data_fim)[:10],
                             },
                         ).execute()
-                        rpc_rows = rpc_resp.data if rpc_resp and isinstance(rpc_resp.data, list) else []
+                        rpc_data = rpc_resp.data if rpc_resp else None
+                        if isinstance(rpc_data, dict):
+                            rpc_rows = rpc_data.get("demboxes") or rpc_data.get("caixinhas") or []
+                        elif isinstance(rpc_data, list):
+                            rpc_rows = rpc_data
+                        else:
+                            rpc_rows = []
                         for r_item in rpc_rows:
                             if isinstance(r_item, dict):
                                 r_cid = r_item.get("caixinha_id") or r_item.get("id")
@@ -25336,7 +25342,11 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
 
                 prov_query = (
                     supabase.table("lancamentos")
-                    .select("id, caixinha_id, valor, subtipo, status, data, data_vencimento, tipo, conta_id, destino_id, descricao")
+                    .select(
+                        "id, caixinha_id, valor, subtipo, status, data, data_vencimento, tipo, "
+                        "conta_id, destino_id, descricao, recorrente_id, serie_id, "
+                        "tipo_recorrencia, abater_ao_confirmar, parcela_atual, total_parcelas"
+                    )
                     .in_("caixinha_id", cids)
                     .eq("subtipo", "Provisionamento")
                     .order("criado_em", desc=True)
@@ -25500,12 +25510,25 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
                     )
 
                     if eh_divida:
-                        abatido_acum = max(ded_tot, valor_consumido)
-                        guardado_acum = max(0.0, max(inj_tot, saldo_disp + abatido_acum))
+                        # Dívida / Acumulativo: preserva progresso acumulativo em qualquer mês
+                        saldo_global_div = (
+                            round(float(rpc_item.get("saldo_disponivel_global", saldo_banco) or 0), 2)
+                            if rpc_item
+                            else round(saldo_banco, 2)
+                        )
+                        guardado_global_rpc = (
+                            round(float(rpc_item.get("total_guardado_global", 0) or 0), 2)
+                            if rpc_item
+                            else 0.0
+                        )
+                        abatido_acum = round(max(ded_tot, float(rpc_item.get("valor_consumido_global", 0) or 0) if rpc_item else 0.0), 2)
+                        guardado_acum = round(max(0.0, max(inj_tot, guardado_global_rpc, saldo_global_div + abatido_acum)), 2)
+                        saldo_disp = round(max(0.0, guardado_acum - abatido_acum), 2) if guardado_acum > 0 else saldo_global_div
+                        valor_consumido = abatido_acum
                         c["valor_provisionado_periodo"] = meta_val
                         c["total_guardado"] = guardado_acum
                         c["total_abatido"] = abatido_acum
-                        c["falta_guardar"] = max(0.0, meta_val - guardado_acum)
+                        c["falta_guardar"] = round(max(0.0, meta_val - guardado_acum), 2)
                         c["pct_conquista"] = min(1.0, max(0.0, guardado_acum / meta_val)) if meta_val > 0 else 0.0
                     else:
                         if data_inicio and data_fim:
@@ -25536,6 +25559,12 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
                                 "data_vencimento": str(p.get("data_vencimento") or p.get("data") or "")[:10],
                                 "conta_id": str(p.get("conta_id")) if p.get("conta_id") else None,
                                 "descricao": str(p.get("descricao") or ""),
+                                "recorrente_id": str(p.get("recorrente_id")) if p.get("recorrente_id") else None,
+                                "serie_id": str(p.get("serie_id")) if p.get("serie_id") else None,
+                                "tipo_recorrencia": str(p.get("tipo_recorrencia") or "unica"),
+                                "abater_ao_confirmar": bool(p.get("abater_ao_confirmar", False)),
+                                "parcela_atual": p.get("parcela_atual"),
+                                "total_parcelas": p.get("total_parcelas"),
                             }
                             for p in rpc_provs_pend
                             if isinstance(p, dict) and p.get("id")
@@ -25549,6 +25578,12 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
                                 "data_vencimento": str(p.get("data_vencimento") or p.get("data") or "")[:10],
                                 "conta_id": str(p.get("conta_id")) if p.get("conta_id") else None,
                                 "descricao": str(p.get("descricao") or ""),
+                                "recorrente_id": str(p.get("recorrente_id")) if p.get("recorrente_id") else None,
+                                "serie_id": str(p.get("serie_id")) if p.get("serie_id") else None,
+                                "tipo_recorrencia": str(p.get("tipo_recorrencia") or "unica"),
+                                "abater_ao_confirmar": bool(p.get("abater_ao_confirmar", False)),
+                                "parcela_atual": p.get("parcela_atual"),
+                                "total_parcelas": p.get("total_parcelas"),
                             }
                             for p in itens_prov
                             if str(p.get("caixinha_id")) == cid_c and str(p.get("status") or "").strip().lower() == "pendente"
@@ -26418,6 +26453,7 @@ def pagar_provisao_caixinha(
     valor: float | None = None,
     data_pagamento: str | None = None,
     lancamento_id: str | None = None,
+    abater_ao_confirmar: bool | None = None,
 ) -> dict:
     """
     Efetiva o pagamento (baixa Pendente -> Pago) de uma provisão agendada de DemBox.
@@ -26498,15 +26534,20 @@ def pagar_provisao_caixinha(
                 "status": "Pago",
                 "valor": val_final,
                 "data": dt_pag,
+                "data_pagamento": dt_pag,
             }
             if conta_id:
                 payload_upd["conta_id"] = str(conta_id)
             if pote_id:
                 payload_upd["pote_id"] = str(pote_id)
+            if abater_ao_confirmar is not None:
+                payload_upd["abater_ao_confirmar"] = bool(abater_ao_confirmar)
 
             atualizar_lancamento(lid, payload_upd)
             if cid_final:
                 recalcular_saldo_caixinha(cid_final)
+            for _k in ("caixinhas", "resumo_caixinhas", "lancamentos", "contas", "potes", "potes_resumo", "dashboard", "calendario"):
+                invalidar_cache(_k)
             return {"sucesso": True, "lancamento_id": lid, "caixinha_id": cid_final, "valor": val_final}
         else:
             # Fallback: se não houver lançamento pendente, injeta diretamente como Pago
@@ -26529,6 +26570,388 @@ def pagar_provisao_caixinha(
     except Exception as ex:
         msg_erro = _tratar_erro_caixinha(ex)
         raise RuntimeError(msg_erro) from ex
+
+
+def agendar_provisao_divida(
+    caixinha_id: str,
+    valor: float,
+    data_inicio: str,
+    conta_id: str,
+    pote_id: str | None = None,
+    recorrente: bool = False,
+    dia_vencimento: int | None = None,
+    abater_ao_confirmar: bool = False,
+    substituir_pendentes: bool = False,
+    descricao: str | None = None,
+) -> dict:
+    """
+    Agenda provisão única ou recorrente mensal em um DemBox de Dívida / Acumulativo:
+      - Trava anti-órfão: valida caixinha_id e conta_id antes de chamar o banco.
+      - Teto Inteligente & Auto-Stop: gera parcelas até 100% do saldo restante,
+        ajustando a última parcela automaticamente e sem exceder o valor da dívida.
+    """
+    from core.dembox_divida import validar_vinculo_provisao_divida
+
+    validar_vinculo_provisao_divida({"caixinha_id": caixinha_id, "conta_id": conta_id})
+    val = round(float(valor or 0.0), 2)
+    if val <= 0:
+        raise ValueError("Informe um valor maior que zero.")
+
+    params = {
+        "p_caixinha_id": str(caixinha_id),
+        "p_valor": val,
+        "p_data_inicio": str(data_inicio)[:10],
+        "p_conta_id": str(conta_id),
+        "p_pote_id": str(pote_id) if pote_id else None,
+        "p_recorrente": bool(recorrente),
+        "p_dia_vencimento": int(dia_vencimento) if dia_vencimento is not None else None,
+        "p_abater_ao_confirmar": bool(abater_ao_confirmar),
+        "p_substituir_pendentes": bool(substituir_pendentes),
+        "p_descricao": str(descricao).strip() if descricao else None,
+    }
+    try:
+        resp = supabase.rpc("agendar_provisao_divida", params).execute()
+        res = resp.data if isinstance(resp.data, dict) else {"sucesso": True, "dados": resp.data}
+    except Exception as ex:
+        raise RuntimeError(_tratar_erro_caixinha(ex)) from ex
+
+    for _k in ("caixinhas", "resumo_caixinhas", "lancamentos", "contas", "potes", "potes_resumo", "dashboard", "calendario"):
+        invalidar_cache(_k)
+    return res
+
+
+def recalcular_provisoes_divida(caixinha_id: str) -> dict:
+    """Recalcula o teto das provisões pendentes de um DemBox de Dívida via RPC."""
+    if not caixinha_id:
+        return {"sucesso": False, "motivo": "id_nulo"}
+    try:
+        resp = supabase.rpc("fn_recalcular_provisoes_divida", {"p_caixinha_id": str(caixinha_id)}).execute()
+        res = resp.data if isinstance(resp.data, dict) else {"sucesso": True}
+    except Exception as ex:
+        print(f"[SupabaseClient] Aviso ao recalcular provisões de dívida: {ex}")
+        return {"sucesso": False, "erro": str(ex)}
+    for _k in ("caixinhas", "resumo_caixinhas", "lancamentos", "potes_resumo", "dashboard", "calendario"):
+        invalidar_cache(_k)
+    return res
+
+
+def abater_divida_direto_conta(
+    caixinha_id: str,
+    valor: float,
+    conta_id: str,
+    descricao: str = "",
+    data_pagamento: str | None = None,
+    pote_id: str | None = None,
+) -> dict:
+    """
+    Abate uma dívida usando dinheiro direto de uma conta bancária (fora do saldo guardado):
+      - Debita a conta bancária exatamente uma vez.
+      - Contabiliza uma única vez no pote vinculado.
+      - Reduz imediatamente o saldo devedor restante (abater_ao_confirmar=True) e
+        recalcula provisões futuras pendentes.
+    """
+    if not conta_id:
+        raise ValueError("Selecione a conta bancária de origem para o pagamento direto.")
+    return injetar_saldo_caixinha(
+        caixinha_id=str(caixinha_id),
+        valor=round(float(valor or 0.0), 2),
+        descricao=str(descricao or "").strip(),
+        conta_id=str(conta_id),
+        pote_id=str(pote_id) if pote_id else None,
+        data_aporte=data_pagamento,
+        gerar_despesa=True,
+        status="Pago",
+        abater_ao_confirmar=True,
+    )
+
+
+def editar_provisao_divida(
+    lancamento_id: str,
+    dados: dict,
+    escopo: str = "individual",
+) -> dict:
+    """
+    Edita uma provisão de dívida respeitando escopo explícito:
+      - 'individual': aplica somente neste mês/lançamento.
+      - 'proximos': aplica neste e em todos os meses futuros pendentes da série
+        e atualiza o modelo em `transacoes_recorrentes` + recalcula teto.
+    """
+    lid = str(lancamento_id or "").strip()
+    if not lid:
+        raise ValueError("Lançamento de provisão não identificado.")
+
+    l_resp = (
+        supabase.table("lancamentos")
+        .select("id, caixinha_id, recorrente_id, serie_id, data, data_vencimento, valor, conta_id, status, abater_ao_confirmar")
+        .eq("id", lid)
+        .maybe_single()
+        .execute()
+    )
+    lanc = l_resp.data if l_resp else None
+    if not lanc:
+        raise ValueError("Provisão não encontrada.")
+
+    cid = str(lanc.get("caixinha_id") or "")
+    rec_id = lanc.get("recorrente_id") or lanc.get("serie_id")
+    dt_orig = str(lanc.get("data_vencimento") or lanc.get("data") or "")[:10]
+
+    upd_unico: dict = {}
+    if "valor" in dados and dados["valor"] is not None:
+        upd_unico["valor"] = round(float(dados["valor"]), 2)
+    if "data" in dados and dados["data"]:
+        dt_n = str(dados["data"])[:10]
+        upd_unico["data"] = dt_n
+        upd_unico["data_vencimento"] = dt_n
+    if "conta_id" in dados and dados["conta_id"]:
+        upd_unico["conta_id"] = str(dados["conta_id"])
+    if "abater_ao_confirmar" in dados and dados["abater_ao_confirmar"] is not None:
+        upd_unico["abater_ao_confirmar"] = bool(dados["abater_ao_confirmar"])
+    if "descricao" in dados and dados["descricao"]:
+        upd_unico["descricao"] = str(dados["descricao"]).strip()
+
+    if escopo == "proximos" and rec_id:
+        upd_serie = {k: v for k, v in upd_unico.items() if k not in ("data", "data_vencimento")}
+        # Atualiza o lançamento atual (incluindo eventual nova data)
+        if upd_unico:
+            atualizar_lancamento(lid, upd_unico)
+        # Atualiza os futuros pendentes da série
+        if upd_serie:
+            (
+                supabase.table("lancamentos")
+                .update(upd_serie)
+                .eq("recorrente_id", str(rec_id))
+                .eq("status", "Pendente")
+                .gt("data", dt_orig)
+                .execute()
+            )
+            upd_modelo = {k: v for k, v in upd_serie.items() if k in ("valor", "conta_id", "abater_ao_confirmar", "descricao")}
+            if upd_modelo:
+                supabase.table("transacoes_recorrentes").update(upd_modelo).eq("id", str(rec_id)).execute()
+    else:
+        if upd_unico:
+            atualizar_lancamento(lid, upd_unico)
+
+    if cid:
+        recalcular_provisoes_divida(cid)
+    for _k in ("caixinhas", "resumo_caixinhas", "lancamentos", "contas", "potes", "potes_resumo", "dashboard", "calendario"):
+        invalidar_cache(_k)
+    return {"sucesso": True, "lancamento_id": lid, "caixinha_id": cid, "escopo": escopo}
+
+
+def cancelar_provisao_divida(
+    lancamento_id: str,
+    escopo: str = "individual",
+) -> dict:
+    """
+    Cancela/exclui ou estorna uma provisão de dívida com escopo explícito:
+      - 'individual': remove apenas este mês (se já Paga, o trigger executa estorno atômico:
+        devolve saldo à conta bancária, remove injeção e eventual abatimento automático,
+        e recompõe saldo restante + provisões futuras).
+      - 'proximos': remove este mês e todos os meses futuros Pendentes da série,
+        desativando a recorrência em `transacoes_recorrentes`.
+    """
+    lid = str(lancamento_id or "").strip()
+    if not lid:
+        raise ValueError("Lançamento de provisão não identificado.")
+
+    l_resp = (
+        supabase.table("lancamentos")
+        .select("id, caixinha_id, recorrente_id, serie_id, data, data_vencimento, status")
+        .eq("id", lid)
+        .maybe_single()
+        .execute()
+    )
+    lanc = l_resp.data if l_resp else None
+    if not lanc:
+        raise ValueError("Provisão não encontrada.")
+
+    cid = str(lanc.get("caixinha_id") or "")
+    rec_id = lanc.get("recorrente_id") or lanc.get("serie_id")
+    dt_orig = str(lanc.get("data_vencimento") or lanc.get("data") or "")[:10]
+
+    if escopo == "proximos" and rec_id:
+        # Remove primeiro os futuros pendentes da série
+        (
+            supabase.table("lancamentos")
+            .delete()
+            .eq("recorrente_id", str(rec_id))
+            .eq("status", "Pendente")
+            .gt("data", dt_orig)
+            .execute()
+        )
+        # Desativa o modelo da série antes de excluir o atual (evita re-expansão ao estornar)
+        supabase.table("transacoes_recorrentes").update({"ativo": False}).eq("id", str(rec_id)).execute()
+
+    # Remove o lançamento atual (dispara estorno atômico no trigger se status == 'Pago')
+    supabase.table("lancamentos").delete().eq("id", lid).execute()
+
+    if cid:
+        recalcular_saldo_caixinha(cid)
+        if escopo != "proximos":
+            recalcular_provisoes_divida(cid)
+    for _k in ("caixinhas", "resumo_caixinhas", "lancamentos", "contas", "potes", "potes_resumo", "dashboard", "calendario"):
+        invalidar_cache(_k)
+    return {"sucesso": True, "lancamento_id": lid, "caixinha_id": cid, "escopo": escopo}
+
+
+def obter_cronograma_divida(caixinha_id: str) -> dict:
+    """
+    Carrega o cronograma completo de um DemBox de Dívida (Pagas + Pendentes + Meses Pulados)
+    com resumo dinâmico e previsão de quitação calculada via `core.dembox_divida`.
+    """
+    from core.dembox_divida import montar_visao_cronograma_divida
+
+    cid = str(caixinha_id or "").strip()
+    if not cid:
+        return {}
+
+    cx = obter_caixinha(cid)
+    if not cx:
+        return {}
+
+    prov_resp = (
+        supabase.table("lancamentos")
+        .select(
+            "id, valor, data, data_vencimento, data_pagamento, status, conta_id, pote_id, "
+            "recorrente_id, serie_id, abater_ao_confirmar, valor_personalizado, parcela_atual, total_parcelas"
+        )
+        .eq("caixinha_id", cid)
+        .eq("subtipo", "Provisionamento")
+        .order("data", desc=False)
+        .execute()
+    )
+    todos = list(prov_resp.data or [])
+    pagas = [l for l in todos if str(l.get("status") or "").strip().lower() == "pago"]
+    pendentes = [l for l in todos if str(l.get("status") or "").strip().lower() == "pendente"]
+
+    valor_base = 0.0
+    try:
+        rec_resp = (
+            supabase.table("transacoes_recorrentes")
+            .select("id, valor, ativo, data_inicio")
+            .eq("caixinha_id", cid)
+            .eq("subtipo", "Provisionamento")
+            .order("ativo", desc=True)
+            .order("criado_em", desc=True)
+            .limit(1)
+            .execute()
+        )
+        if rec_resp and rec_resp.data:
+            valor_base = round(float(rec_resp.data[0].get("valor") or 0.0), 2)
+    except Exception:
+        valor_base = 0.0
+
+    # Total guardado real = soma de injeções/ajustes ou provisões pagas
+    total_guardado = round(sum(float(l.get("valor") or 0.0) for l in pagas), 2)
+    try:
+        mov_resp = (
+            supabase.table("caixinhas_teto_movimentacoes")
+            .select("tipo, valor")
+            .eq("caixinha_id", cid)
+            .in_("tipo", ["injecao", "ajuste"])
+            .execute()
+        )
+        if mov_resp and mov_resp.data:
+            total_guardado = round(max(0.0, sum(float(m.get("valor") or 0.0) for m in mov_resp.data)), 2)
+    except Exception:
+        pass
+
+    meses_pulados = cx.get("meses_pulados") if isinstance(cx.get("meses_pulados"), list) else []
+    visao = montar_visao_cronograma_divida(
+        valor_total_divida=float(cx.get("valor_meta") or 0.0),
+        total_ja_guardado=total_guardado,
+        total_abatido=float(cx.get("valor_abatido") or 0.0),
+        parcelas_pagas=pagas,
+        parcelas_pendentes=pendentes,
+        meses_pulados=meses_pulados,
+    )
+    visao["caixinha"] = cx
+    visao["valor_base_mensal"] = valor_base
+    visao["meses_pulados"] = list(meses_pulados)
+    return visao
+
+
+def rebalancear_parcela_divida(
+    caixinha_id: str,
+    lancamento_id: str | None = None,
+    novo_valor: float = 0.0,
+    mes_referencia: str | None = None,
+) -> dict:
+    """
+    Ajusta o valor de uma parcela pendente (ou zera/pula o mês ou reativa mês pulado)
+    e rebalanceia automaticamente as demais parcelas pendentes mantendo 100% exato.
+    """
+    cid = str(caixinha_id or "").strip()
+    if not cid:
+        raise ValueError("DemBox de dívida não identificado.")
+
+    params = {
+        "p_caixinha_id": cid,
+        "p_lancamento_id": str(lancamento_id) if lancamento_id else None,
+        "p_novo_valor": round(max(0.0, float(novo_valor or 0.0)), 2),
+        "p_mes_referencia": str(mes_referencia)[:7] if mes_referencia else None,
+    }
+    try:
+        resp = supabase.rpc("rebalancear_parcela_divida", params).execute()
+        res = resp.data if isinstance(resp.data, dict) else {"sucesso": True}
+    except Exception as ex:
+        raise RuntimeError(_tratar_erro_caixinha(ex)) from ex
+
+    for _k in ("caixinhas", "resumo_caixinhas", "lancamentos", "contas", "potes", "potes_resumo", "dashboard", "calendario"):
+        invalidar_cache(_k)
+    return res
+
+
+def deslocar_parcela_divida_mes(
+    lancamento_id: str,
+    nova_data: str,
+    modo: str = "cascata",
+) -> dict:
+    """
+    Move uma parcela pendente de dívida para outro mês ('cascata' ou 'acumular')
+    ou apenas ajusta o dia dentro do mesmo mês, preservando vínculo e 100% da dívida.
+    """
+    lid = str(lancamento_id or "").strip()
+    if not lid:
+        raise ValueError("Parcela de dívida não identificada.")
+    modo_ok = "acumular" if str(modo or "").strip().lower() == "acumular" else "cascata"
+    params = {
+        "p_lancamento_id": lid,
+        "p_nova_data": str(nova_data)[:10],
+        "p_modo": modo_ok,
+    }
+    try:
+        resp = supabase.rpc("deslocar_parcela_divida_mes", params).execute()
+        res = resp.data if isinstance(resp.data, dict) else {"sucesso": True}
+    except Exception as ex:
+        raise RuntimeError(_tratar_erro_caixinha(ex)) from ex
+
+    for _k in ("caixinhas", "resumo_caixinhas", "lancamentos", "contas", "potes", "potes_resumo", "dashboard", "calendario"):
+        invalidar_cache(_k)
+    return res
+
+
+def redistribuir_parcelas_divida_padrao(
+    caixinha_id: str,
+    valor_base: float | None = None,
+) -> dict:
+    """Limpa personalizações e meses pulados, redistribuindo igualmente o saldo restante."""
+    cid = str(caixinha_id or "").strip()
+    if not cid:
+        raise ValueError("DemBox de dívida não identificado.")
+    params = {
+        "p_caixinha_id": cid,
+        "p_valor_base": round(float(valor_base), 2) if (valor_base is not None and float(valor_base) > 0) else None,
+    }
+    try:
+        resp = supabase.rpc("redistribuir_parcelas_divida_padrao", params).execute()
+        res = resp.data if isinstance(resp.data, dict) else {"sucesso": True}
+    except Exception as ex:
+        raise RuntimeError(_tratar_erro_caixinha(ex)) from ex
+
+    for _k in ("caixinhas", "resumo_caixinhas", "lancamentos", "contas", "potes", "potes_resumo", "dashboard", "calendario"):
+        invalidar_cache(_k)
+    return res
 
 
 def deletar_caixinha(caixinha_id: str) -> bool:
@@ -26567,6 +26990,7 @@ def injetar_saldo_caixinha(
     gerar_despesa: bool = True,
     status_despesa: str = "Pago",
     status: str | None = None,
+    abater_ao_confirmar: bool = False,
 ) -> dict:
     """
     Aumenta ou agenda o abastecimento de um DemBox (Etapa A - Provisão / Aporte).
@@ -26628,6 +27052,7 @@ def injetar_saldo_caixinha(
                 "pote_id": str(pote_id_alvo) if pote_id_alvo else None,
                 "categoria_id": cat_id_alvo or None,
                 "subcategoria_id": subcat_id_alvo or None,
+                "abater_ao_confirmar": bool(abater_ao_confirmar),
             }
             if user:
                 dados_despesa["user_id"] = user.id

@@ -32,8 +32,8 @@ def _badge(texto: str, cor: str, bg: str | None = None) -> ft.Container:
         content=ft.Text(texto, color=cor, size=10.5, weight=ft.FontWeight.W_600),
         padding=pad(h=9, v=3),
         border_radius=20,
-        bgcolor=bg or f"{cor}22",
-        border=borda(color=f"{cor}55"),
+        bgcolor=bg or T.cor_com_opacidade(cor, 0.13),
+        border=borda(color=T.cor_com_opacidade(cor, 0.33)),
     )
 
 
@@ -103,7 +103,7 @@ def card_pote(
             pct = 100.0
             cor_barra, cor_valor = COR_EXCEDIDO, COR_EXCEDIDO
             badge = _badge("Auto-Ajuste · Excedido" if auto_ajuste else "Excedido", COR_EXCEDIDO)
-            borda_card = borda(color=f"{COR_EXCEDIDO}85")
+            borda_card = borda(color=T.cor_com_opacidade(COR_EXCEDIDO, 0.52))
             txt_restante = ft.Text(
                 f"{formatar_moeda(abs(restante))} acima do limite",
                 color=COR_EXCEDIDO,
@@ -115,7 +115,7 @@ def card_pote(
             cor_barra, cor_valor = cor_pote, T.TEXT_PRIMARY
             bg_b, txt_b = TT.estilo_badge_adaptativo(cor_pote, solido=False)
             badge = _badge(f"{_pct_br(perc_pote)} · Sobra", txt_b, bg=bg_b)
-            borda_card = borda(color=f"{cor_pote}40")
+            borda_card = borda(color=T.cor_com_opacidade(cor_pote, 0.25))
             txt_restante = ft.Text(
                 f"+{formatar_moeda(max(0.0, restante))} disponível",
                 color=cor_pote,
@@ -152,7 +152,7 @@ def card_pote(
             txt_b,
             bg=bg_b,
         )
-        borda_card = borda(color=f"{cor_pote}40")
+        borda_card = borda(color=T.cor_com_opacidade(cor_pote, 0.25))
         if eh_fech_lib:
             txt_restante = ft.Text(
                 "Guardado no mês! 🎉" if gasto > 0.005 else "Sem aportes no mês",
@@ -175,7 +175,7 @@ def card_pote(
         if excedido:
             cor_barra, cor_valor = COR_EXCEDIDO, COR_EXCEDIDO
             badge = _badge("Excedido", COR_EXCEDIDO)
-            borda_card = borda(color=f"{COR_EXCEDIDO}80")
+            borda_card = borda(color=T.cor_com_opacidade(COR_EXCEDIDO, 0.50))
             txt_restante = ft.Text(f"{formatar_moeda(abs(restante))} acima do limite", color=COR_EXCEDIDO, size=11)
         else:
             cor_barra, cor_valor = cor_pote, T.TEXT_PRIMARY
@@ -207,7 +207,7 @@ def card_pote(
         pct = (gasto / previsto * 100) if previsto > 0 else 100.0
         cor_barra, cor_valor = COR_EXCEDIDO, COR_EXCEDIDO
         badge = _badge("Excedido", COR_EXCEDIDO)
-        borda_card = borda(color=f"{COR_EXCEDIDO}80")
+        borda_card = borda(color=T.cor_com_opacidade(COR_EXCEDIDO, 0.50))
         txt_restante = ft.Text(f"{formatar_moeda(abs(restante))} acima do limite", color=COR_EXCEDIDO, size=11)
     else:
         # Pote manual ou mês histórico fechado
@@ -271,7 +271,7 @@ def card_pote(
                     tooltip=f"Libera {formatar_moeda(restante)} para o Caixa Livre",
                     on_click=lambda _, pos=posicao: on_liberar(pos, True),
                     style=ft.ButtonStyle(
-                        bgcolor="#06B6D41A",
+                        bgcolor=T.cor_com_opacidade("#06B6D4", 0.10),
                         shape=ft.RoundedRectangleBorder(radius=9),
                         padding=pad(h=10, v=6),
                     ),
@@ -476,7 +476,7 @@ class SecaoPotesController:
                     padding=pad(h=16, v=12),
                     bgcolor=T.SURFACE,
                     border_radius=12,
-                    border=borda(color=f"{T.WARNING}66"),
+                    border=borda(color=T.cor_com_opacidade(T.WARNING, 0.40)),
                     content=ft.Row(
                         spacing=10,
                         controls=[

@@ -275,8 +275,8 @@ def estilo_badge_adaptativo(
             txt = "#FFFFFF"
         return cor, txt
 
-    alpha = "24" if escuro else "1A"  # ~14% no Dark, ~10% no Light (translúcido sutil WCAG AA)
-    return f"{cor}{alpha}", cor
+    alpha = 0.14 if escuro else 0.10  # ~14% no Dark, ~10% no Light (translúcido sutil WCAG AA)
+    return T.cor_com_opacidade(cor, alpha), cor
 
 
 def estilo_banner_adaptativo(
@@ -289,9 +289,13 @@ def estilo_banner_adaptativo(
     """
     escuro = T.IS_DARK if is_dark is None else bool(is_dark)
     cor = adaptar_cor(cor_hex, is_dark=escuro)
-    bg_alpha = "22" if escuro else "18"      # ~13% Dark | ~9% Light
-    border_alpha = "55" if escuro else "48"  # ~33% Dark | ~28% Light
-    return f"{cor}{bg_alpha}", f"{cor}{border_alpha}", cor
+    bg_alpha = 0.13 if escuro else 0.09      # ~13% Dark | ~9% Light
+    border_alpha = 0.33 if escuro else 0.28  # ~33% Dark | ~28% Light
+    return (
+        T.cor_com_opacidade(cor, bg_alpha),
+        T.cor_com_opacidade(cor, border_alpha),
+        cor,
+    )
 
 
 # =============================================================================
@@ -306,7 +310,7 @@ TOKENS_TRABALHO: dict[str, dict[str, str]] = {
     },
     "servicos": {
         "nome": "Renda Extra / Serviços",
-        "emoji": "🎧",
+        "emoji": "💼",
         "dark": "#C084FC",
         "light": "#7C3AED",
     },
@@ -323,18 +327,130 @@ for _trab_cfg in TOKENS_TRABALHO.values():
     _HEX_PARA_FAMILIA.setdefault(_trab_cfg["light"].lower(), _trab_cfg)
 
 
-def emoji_trabalho(tipo: str | None = None, icone_salvo: str | None = None) -> str:
+_MAPA_MATERIAL_PARA_EMOJI_TRABALHO: dict[str, str] = {
+    "two_wheeler": "🏍️",
+    "delivery_dining": "🛵",
+    "directions_car": "🚗",
+    "local_shipping": "🚚",
+    "content_cut": "✂️",
+    "spa": "💅",
+    "headphones": "🎧",
+    "work": "💼",
+    "build": "🔧",
+    "handyman": "🔧",
+    "storefront": "🏪",
+    "computer": "💻",
+    "camera_alt": "📸",
+}
+
+
+def emoji_trabalho(
+    tipo: str | None = None,
+    icone_salvo: str | None = None,
+    nome: str | None = None,
+) -> str:
     """Retorna emoji semântico para Perfil de Trabalho (veiculo_app ou servicos)."""
     if _eh_emoji_real(icone_salvo):
         return str(icone_salvo).strip()
+    ic_norm = _norm(icone_salvo).replace("-", "_").replace(" ", "_")
+    if ic_norm in _MAPA_MATERIAL_PARA_EMOJI_TRABALHO:
+        return _MAPA_MATERIAL_PARA_EMOJI_TRABALHO[ic_norm]
+    n_norm = _norm(nome)
+    if any(k in n_norm for k in ("cabeleir", "salao", "barbeir", "corte", "tesoura")):
+        return "✂️"
+    if any(k in n_norm for k in ("manicur", "estetic", "beleza", "sobrancelh")):
+        return "💅"
+    if any(k in n_norm for k in ("dj", "music", "som")):
+        return "🎧"
+    if any(k in n_norm for k in ("carro", "uber", "99", "motorista", "taxi")):
+        return "🚗"
+    if any(k in n_norm for k in ("moto", "entreg", "ifood")):
+        return "🏍️"
     chave = _norm(tipo)
     if chave in TOKENS_TRABALHO:
         return TOKENS_TRABALHO[chave]["emoji"]
     if any(k in chave for k in ("moto", "veic", "uber", "99", "entreg", "app", "carro")):
         return TOKENS_TRABALHO["veiculo_app"]["emoji"]
-    if any(k in chave for k in ("serv", "dj", "freela", "vend", "extra")):
+    if any(k in chave for k in ("serv", "freela", "vend", "extra")):
         return TOKENS_TRABALHO["servicos"]["emoji"]
     return "💼"
+
+
+def resolver_icone_material_trabalho(
+    icone_salvo: str | None = None,
+    tipo: str | None = None,
+    nome: str | None = None,
+):
+    """
+    Resolve o ícone Material (ft.Icons.*) adequado para um Perfil de Trabalho.
+    Suporta nomes salvos no banco (ex: 'two_wheeler', 'content_cut', 'work',
+    'directions_car') e fallback semântico por nome/tipo.
+    """
+    import flet as ft
+
+    mapa_explicito = {
+        "two_wheeler": ft.Icons.TWO_WHEELER_ROUNDED,
+        "delivery_dining": ft.Icons.DELIVERY_DINING_ROUNDED,
+        "directions_car": ft.Icons.DIRECTIONS_CAR_ROUNDED,
+        "local_shipping": ft.Icons.LOCAL_SHIPPING_ROUNDED,
+        "content_cut": ft.Icons.CONTENT_CUT_ROUNDED,
+        "spa": ft.Icons.SPA_ROUNDED,
+        "headphones": ft.Icons.HEADPHONES_ROUNDED,
+        "work": ft.Icons.WORK_ROUNDED,
+        "build": ft.Icons.BUILD_ROUNDED,
+        "storefront": ft.Icons.STOREFRONT_ROUNDED,
+    }
+
+    ic_raw = str(icone_salvo or "").strip()
+    if ic_raw and not _eh_emoji_real(ic_raw):
+        chave_ic = _norm(ic_raw).replace("-", "_").replace(" ", "_")
+        if chave_ic in mapa_explicito:
+            return mapa_explicito[chave_ic]
+        upper = chave_ic.upper()
+        for candidato in (f"{upper}_ROUNDED", upper):
+            if hasattr(ft.Icons, candidato):
+                return getattr(ft.Icons, candidato)
+
+    n_norm = _norm(nome)
+    if any(k in n_norm for k in ("cabeleir", "salao", "barbeir", "corte", "tesoura")):
+        return ft.Icons.CONTENT_CUT_ROUNDED
+    if any(k in n_norm for k in ("manicur", "estetic", "beleza", "sobrancelh")):
+        return ft.Icons.SPA_ROUNDED
+    if any(k in n_norm for k in ("dj", "music", "som")):
+        return ft.Icons.HEADPHONES_ROUNDED
+    if any(k in n_norm for k in ("carro", "uber", "99", "motorista", "taxi")):
+        return ft.Icons.DIRECTIONS_CAR_ROUNDED
+    if any(k in n_norm for k in ("moto", "entreg", "ifood")):
+        return ft.Icons.TWO_WHEELER_ROUNDED
+
+    t_norm = _norm(tipo)
+    if t_norm == "veiculo_app" or any(k in t_norm for k in ("moto", "veic", "entreg", "app")):
+        return ft.Icons.TWO_WHEELER_ROUNDED
+    return ft.Icons.WORK_ROUNDED
+
+
+def criar_icone_perfil_trabalho(
+    icone_salvo: str | None = None,
+    tipo: str | None = None,
+    nome: str | None = None,
+    cor: str | None = None,
+    size: int = 18,
+):
+    """
+    Renderizador único de ícone de Perfil de Trabalho para todo o app
+    (Dashboard, chips, seletor superior, modal Seletor de Perfis e Painel de Trabalho).
+    - Se `icone_salvo` for um emoji real -> renderiza `ft.Text(emoji, size=size)`.
+    - Se `icone_salvo` for nome de Material Icon (ex: 'two_wheeler', 'content_cut')
+      ou vazio -> renderiza `ft.Icon(...)` (NUNCA `ft.Text` com string técnica).
+    """
+    import flet as ft
+
+    if _eh_emoji_real(icone_salvo):
+        return ft.Text(str(icone_salvo).strip(), size=size)
+
+    ic_mat = resolver_icone_material_trabalho(icone_salvo=icone_salvo, tipo=tipo, nome=nome)
+    cor_efetiva = adaptar_cor(cor) if cor else cor_trabalho_adaptativa(tipo=tipo)
+    return ft.Icon(ic_mat, color=cor_efetiva, size=size)
 
 
 def cor_trabalho_adaptativa(

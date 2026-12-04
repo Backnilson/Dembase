@@ -186,7 +186,9 @@ def definir_visao_trabalho_atual(
         except Exception:
             pass
 
-    rotulo = f"{dono_nome} · {t_nome}" if dono_nome else t_nome
+    from core.trabalho import formatar_titulo_perfil_trabalho
+
+    rotulo = formatar_titulo_perfil_trabalho(t_nome, dono_nome)
 
     if page is not None:
         session_set(page, "visao_membro_modo", "trabalho")

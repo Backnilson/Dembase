@@ -23,10 +23,10 @@ def criar_auth_toggle(on_change: Callable[[bool], None], login_inicial: bool = T
         height=38,
         bgcolor=T.SURFACE if T.IS_DARK else "#FFFFFF",
         border_radius=10,
-        border=borda(width=1, color=f"{T.BORDER}55"),
+        border=borda(width=1, color=T.cor_com_opacidade(T.BORDER, 0.33)),
         shadow=ft.BoxShadow(
             blur_radius=8,
-            color="#00000030" if T.IS_DARK else "#00000012",
+            color=T.cor_com_opacidade("#000000", 0.19) if T.IS_DARK else T.cor_com_opacidade("#000000", 0.07),
             offset=ft.Offset(0, 2),
         ),
         animate_offset=ft.Animation(260, ft.AnimationCurve.EASE_IN_OUT),

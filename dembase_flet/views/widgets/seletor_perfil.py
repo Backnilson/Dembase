@@ -54,10 +54,10 @@ def criar_seletor_perfil(
     def _resolver_icone_e_cor(vis: dict) -> tuple:
         if vis.get("eh_trabalho"):
             cor_t = TT.cor_trabalho_adaptativa(vis.get("trabalho_tipo"), vis.get("cor"))
-            ic_t = (
-                ft.Icons.TWO_WHEELER_ROUNDED
-                if str(vis.get("trabalho_tipo") or "") == "veiculo_app"
-                else ft.Icons.WORK_ROUNDED
+            ic_t = TT.resolver_icone_material_trabalho(
+                icone_salvo=vis.get("trabalho_icone"),
+                tipo=vis.get("trabalho_tipo"),
+                nome=vis.get("trabalho_nome") or vis.get("nome"),
             )
             return ic_t, cor_t
         if vis.get("eh_casa"):
@@ -313,15 +313,17 @@ def criar_seletor_perfil(
             on_click_fn,
             badge_txt: Optional[str] = None,
             emoji_txt: Optional[str] = None,
+            avatar_custom: Optional[ft.Control] = None,
             acao_extra: Optional[ft.Control] = None,
         ) -> ft.Container:
             cor_ad = TT.adaptar_cor(cor)
             bg_b, fg_b = TT.estilo_badge_adaptativo(cor_ad, solido=False)
-            avatar_ctrl = (
-                ft.Text(emoji_txt, size=17)
-                if emoji_txt
-                else ft.Icon(icone or ft.Icons.PERSON_ROUNDED, color=cor_ad, size=18)
-            )
+            if avatar_custom is not None:
+                avatar_ctrl = avatar_custom
+            elif emoji_txt:
+                avatar_ctrl = ft.Text(emoji_txt, size=17)
+            else:
+                avatar_ctrl = ft.Icon(icone or ft.Icons.PERSON_ROUNDED, color=cor_ad, size=18)
             controles_dir: list[ft.Control] = []
             if acao_extra is not None:
                 controles_dir.append(acao_extra)
@@ -335,7 +337,7 @@ def criar_seletor_perfil(
             return ft.Container(
                 padding=pad(h=14, v=10),
                 border_radius=10,
-                bgcolor=f"{cor_ad}16" if selecionado else T.SURFACE_ALT,
+                bgcolor=T.cor_com_opacidade(cor_ad, 0.09) if selecionado else T.SURFACE_ALT,
                 border=borda(1.5 if selecionado else 1, cor_ad if selecionado else T.BORDER),
                 on_click=on_click_fn,
                 ink=True,
@@ -352,7 +354,7 @@ def criar_seletor_perfil(
                                     width=34,
                                     height=34,
                                     border_radius=17,
-                                    bgcolor=f"{cor_ad}24",
+                                    bgcolor=T.cor_com_opacidade(cor_ad, 0.14),
                                     alignment=ft.Alignment(0, 0),
                                     content=avatar_ctrl,
                                 ),
@@ -472,18 +474,26 @@ def criar_seletor_perfil(
         )
 
         if perfis_trabalho:
+            from core.trabalho import formatar_titulo_perfil_trabalho
+
             for pt in perfis_trabalho:
                 pt_id = str(pt.get("id") or "")
                 pt_nome = str(pt.get("nome") or "Trabalho")
                 pt_tipo = str(pt.get("tipo") or "veiculo_app")
                 pt_membro_id = str(pt.get("membro_id") or "")
                 dono_nome = mapa_membros_nome.get(pt_membro_id, str(pt.get("membro_nome") or "")).strip()
-                titulo_pt = f"{dono_nome} · {pt_nome}" if dono_nome else pt_nome
+                titulo_pt = formatar_titulo_perfil_trabalho(pt_nome, dono_nome)
                 tipo_label = "Veículo / App" if pt_tipo == "veiculo_app" else "Renda Extra / Serviços"
                 cat_anc = str(pt.get("categoria_ancora_nome") or "").strip()
                 sub_pt = f"{tipo_label} · Âncora: {cat_anc}" if cat_anc else tipo_label
                 cor_pt = TT.cor_trabalho_adaptativa(pt_tipo, pt.get("cor"))
-                emoji_pt = TT.emoji_trabalho(pt_tipo, pt.get("icone"))
+                icone_pt_ctrl = TT.criar_icone_perfil_trabalho(
+                    icone_salvo=pt.get("icone"),
+                    tipo=pt_tipo,
+                    nome=titulo_pt,
+                    cor=cor_pt,
+                    size=18,
+                )
                 sel_pt = bool(vis_atual.get("eh_trabalho") and vis_atual.get("trabalho_id") == pt_id)
 
                 btn_editar_pt = ft.IconButton(
@@ -499,7 +509,7 @@ def criar_seletor_perfil(
                         titulo=titulo_pt,
                         subtitulo=sub_pt,
                         icone=None,
-                        emoji_txt=emoji_pt,
+                        avatar_custom=icone_pt_ctrl,
                         cor=cor_pt,
                         selecionado=sel_pt,
                         on_click_fn=lambda _, p=pt, dn=dono_nome: _selecionar_trabalho(p, dn),
@@ -594,7 +604,7 @@ def criar_seletor_perfil(
             padding=pad(h=8, v=5),
             bgcolor=T.SURFACE_ALT,
             border_radius=18,
-            border=borda(1, f"{estado_vis['cor']}50"),
+            border=borda(1, T.cor_com_opacidade(estado_vis['cor'], 0.31)),
             on_click=_abrir_modal_perfis,
             ink=True,
             tooltip="Alternar perfil familiar",
@@ -615,7 +625,7 @@ def criar_seletor_perfil(
         padding=pad(h=12, v=6),
         bgcolor=T.SURFACE_ALT,
         border_radius=20,
-        border=borda(1, f"{estado_vis['cor']}40"),
+        border=borda(1, T.cor_com_opacidade(estado_vis['cor'], 0.25)),
         on_click=_abrir_modal_perfis,
         ink=True,
         tooltip="Alternar entre Eu, Ela ou Casa (Consolidado)",

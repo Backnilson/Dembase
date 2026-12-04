@@ -102,7 +102,7 @@ def criar_view_hub_relatorios(
                     controls=[
                         ft.Container(
                             content=ft.Icon(item["icone"], color=cor_item, size=22),
-                            bgcolor=f"{cor_item}1F",
+                            bgcolor=T.cor_com_opacidade(cor_item, 0.12),
                             border_radius=12,
                             padding=pad(all_=10),
                         ),
@@ -276,7 +276,7 @@ def criar_view_hub_relatorios(
                                     ),
                                 ],
                             ),
-                            ft.ProgressBar(value=progresso, color=cor_cat, bgcolor=f"{T.BORDER}50", height=5, border_radius=3),
+                            ft.ProgressBar(value=progresso, color=cor_cat, bgcolor=T.cor_com_opacidade(T.BORDER, 0.31), height=5, border_radius=3),
                         ],
                     ),
                 )
@@ -332,7 +332,7 @@ def criar_view_hub_relatorios(
                                         ),
                                     ],
                                 ),
-                                ft.ProgressBar(value=progresso, color=cor, bgcolor=f"{T.BORDER}50", height=5, border_radius=3),
+                                ft.ProgressBar(value=progresso, color=cor, bgcolor=T.cor_com_opacidade(T.BORDER, 0.31), height=5, border_radius=3),
                                 ft.Row(
                                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                     controls=[
@@ -415,7 +415,7 @@ def criar_view_hub_relatorios(
                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                     controls=[
                                         ft.Text("Receitas", size=11, color=T.TEXT_MUTED, width=62),
-                                        ft.ProgressBar(value=prop_rec, color=T.RECEITA, bgcolor=f"{T.BORDER}50", height=5, expand=True),
+                                        ft.ProgressBar(value=prop_rec, color=T.RECEITA, bgcolor=T.cor_com_opacidade(T.BORDER, 0.31), height=5, expand=True),
                                         ft.Text(formatar_moeda(r), size=11, color=T.RECEITA, width=90, text_align=ft.TextAlign.RIGHT),
                                     ],
                                 ),
@@ -424,7 +424,7 @@ def criar_view_hub_relatorios(
                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                     controls=[
                                         ft.Text("Despesas", size=11, color=T.TEXT_MUTED, width=62),
-                                        ft.ProgressBar(value=prop_desp, color=T.DESPESA, bgcolor=f"{T.BORDER}50", height=5, expand=True),
+                                        ft.ProgressBar(value=prop_desp, color=T.DESPESA, bgcolor=T.cor_com_opacidade(T.BORDER, 0.31), height=5, expand=True),
                                         ft.Text(formatar_moeda(d), size=11, color=T.DESPESA, width=90, text_align=ft.TextAlign.RIGHT),
                                     ],
                                 ),

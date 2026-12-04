@@ -31,7 +31,7 @@ from core.responsive import is_mobile
 import services.supabase_client as db
 
 
-_EMOJIS_TRABALHO = ["🏍️", "🚗", "🎧", "💼", "🛠️", "📦", "💻", "📸", "🎸", "🚚", "💈", "🍳"]
+_EMOJIS_TRABALHO = ["🏍️", "🚗", "✂️", "💼", "🎧", "🛠️", "📦", "💻", "📸", "🎸", "🚚", "💈", "🍳"]
 
 _CORES_TRABALHO = [
     "#38BDF8",
@@ -138,7 +138,7 @@ def abrir_modal_perfil_trabalho(
     )
     icone_inicial = str(
         (perfil_existente or {}).get("icone")
-        or ("🎧" if tipo_inicial == "servicos" else "🏍️")
+        or ("💼" if tipo_inicial == "servicos" else "🏍️")
     )
 
     membro_sel = str(
@@ -208,7 +208,7 @@ def abrir_modal_perfil_trabalho(
         options=[
             ft.dropdown.Option(
                 key=str(m.get("id")),
-                text=f"{m.get('icone') or '👤'} {m.get('nome') or 'Membro'}",
+                text=f"{m.get('icone') if TT._eh_emoji_real(m.get('icone')) else '👤'} {m.get('nome') or 'Membro'}",
             )
             for m in membros
         ],
@@ -506,7 +506,7 @@ def abrir_modal_perfil_trabalho(
     def _renderizar_emojis() -> None:
         ctrls: list[ft.Control] = []
         for em in _EMOJIS_TRABALHO:
-            sel = estado["icone"] == em
+            sel = estado["icone"] == em or TT.emoji_trabalho(estado["tipo"], estado["icone"]) == em
             ctrls.append(
                 ft.Container(
                     width=36,

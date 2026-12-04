@@ -117,7 +117,7 @@ def criar_report_header(
             btn_voltar,
             ft.Container(
                 content=ft.Icon(icone, color=cor_ic, size=20 if not mobile else 18),
-                bgcolor=f"{cor_ic}1F",
+                bgcolor=T.cor_com_opacidade(cor_ic, 0.12),
                 border_radius=10,
                 padding=pad(all_=9 if not mobile else 7),
             ),

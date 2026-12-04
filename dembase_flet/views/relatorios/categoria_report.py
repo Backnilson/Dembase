@@ -115,8 +115,8 @@ def criar_view_relatorio_categoria(
             chips.append(
                 ft.Container(
                     padding=pad(h=12, v=6),
-                    bgcolor=f"{ccor}22" if selecionada else T.SURFACE_ALT,
-                    border=borda(1.5, ccor) if selecionada else borda(1, f"{T.BORDER}40"),
+                    bgcolor=T.cor_com_opacidade(ccor, 0.13) if selecionada else T.SURFACE_ALT,
+                    border=borda(1.5, ccor) if selecionada else borda(1, T.cor_com_opacidade(T.BORDER, 0.25)),
                     border_radius=20,
                     ink=True,
                     on_click=(

@@ -194,8 +194,8 @@ def montar_aba_potes(
     box_badge_escopo = ft.Container(
         padding=pad(h=10, v=4),
         border_radius=20,
-        bgcolor=f"{T.RECEITA}18",
-        border=borda(color=f"{T.RECEITA}55"),
+        bgcolor=T.cor_com_opacidade(T.RECEITA, 0.09),
+        border=borda(color=T.cor_com_opacidade(T.RECEITA, 0.33)),
         content=ft.Row(
             spacing=5,
             tight=True,
@@ -234,8 +234,8 @@ def montar_aba_potes(
         else:
             txt_badge_escopo.value = f"Motor Dinâmico · {rot}"
             txt_badge_escopo.color = T.RECEITA
-            box_badge_escopo.bgcolor = f"{T.RECEITA}18"
-            box_badge_escopo.border = borda(color=f"{T.RECEITA}55")
+            box_badge_escopo.bgcolor = T.cor_com_opacidade(T.RECEITA, 0.09)
+            box_badge_escopo.border = borda(color=T.cor_com_opacidade(T.RECEITA, 0.33))
         btn_salvar.content = f"Salvar Metas de {rot}"
 
     # ── Receita Base ──────────────────────────────────────────────────────────
@@ -398,7 +398,7 @@ def montar_aba_potes(
         divisions=20,
         value=est_din["pct_investimento"],
         active_color=COR_INVESTIMENTO,
-        inactive_color=f"{COR_PRAZERES}45",
+        inactive_color=T.cor_com_opacidade(COR_PRAZERES, 0.27),
         thumb_color=COR_INVESTIMENTO,
         label="{value}% Guardar",
     )
@@ -830,7 +830,7 @@ def montar_aba_potes(
         padding=pad(h=16, v=12),
         bgcolor=T.SURFACE,
         border_radius=14,
-        border=borda(color=f"{T.PRIMARY}50"),
+        border=borda(color=T.cor_com_opacidade(T.PRIMARY, 0.31)),
         content=ft.ResponsiveRow(
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             spacing=10,
@@ -945,7 +945,7 @@ def montar_aba_potes(
             padding=pad(h=12, v=10),
             bgcolor=T.BG,
             border_radius=10,
-            border=borda(color=f"{l['pote'].cor}55"),
+            border=borda(color=T.cor_com_opacidade(l['pote'].cor, 0.33)),
             content=ft.Column(
                 spacing=6,
                 controls=[
@@ -963,7 +963,7 @@ def montar_aba_potes(
                                     ft.Container(
                                         padding=pad(h=7, v=2),
                                         border_radius=8,
-                                        bgcolor=f"{T.RECEITA}18",
+                                        bgcolor=T.cor_com_opacidade(T.RECEITA, 0.09),
                                         content=ft.Text("Colchão", size=10, color=T.RECEITA, weight=ft.FontWeight.BOLD),
                                     ),
                                 ],
@@ -995,7 +995,7 @@ def montar_aba_potes(
         padding=pad(h=12, v=11),
         bgcolor=T.BG,
         border_radius=10,
-        border=borda(color=f"{COR_INVESTIMENTO}50"),
+        border=borda(color=T.cor_com_opacidade(COR_INVESTIMENTO, 0.31)),
         content=ft.Column(
             spacing=6,
             controls=[
@@ -1070,7 +1070,7 @@ def montar_aba_potes(
     )
 
     card_reflexo = ft.Container(
-        padding=pad(all_=16), bgcolor=T.SURFACE, border_radius=14, border=borda(color=f"{T.PRIMARY}40"),
+        padding=pad(all_=16), bgcolor=T.SURFACE, border_radius=14, border=borda(color=T.cor_com_opacidade(T.PRIMARY, 0.25)),
         content=ft.Column(spacing=8, controls=[
             ft.Row(spacing=8, controls=[
                 ft.Icon(ft.Icons.SYNC_ALT_ROUNDED, size=17, color=T.PRIMARY),

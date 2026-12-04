@@ -576,6 +576,21 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
         )
         abrir_dialogo(page, modal_conf)
 
+    def abrir_modal_cronograma(caixinha: dict, ao_concluir=None):
+        from views.widgets.dembox_cronograma_modal import abrir_modal_cronograma_divida
+
+        def _apos_cronograma():
+            carregar_dados(inicial=False, forcar=True)
+            if callable(ao_concluir):
+                ao_concluir()
+
+        abrir_modal_cronograma_divida(
+            page=page,
+            db=db,
+            cx=caixinha,
+            on_sucesso=_apos_cronograma,
+        )
+
     # ── Modal de Guardar Dinheiro / Aporte Adicional (Etapa A - 1 Clique) ──────
     def abrir_modal_provisionar(caixinha: dict, ao_concluir=None):
         from views.widgets.dembox_abastecer_modal import abrir_modal_abastecer_dembox
@@ -991,7 +1006,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
 
         def _render_modos():
             eh_rec = (modo_ajuste[0] == "reconciliar")
-            card_op_reconciliar.bgcolor = f"{T.PRIMARY}1A" if eh_rec else T.SURFACE_ALT
+            card_op_reconciliar.bgcolor = T.cor_com_opacidade(T.PRIMARY, 0.10) if eh_rec else T.SURFACE_ALT
             card_op_reconciliar.border = borda(1.5 if eh_rec else 1, T.PRIMARY if eh_rec else T.BORDER)
             card_op_reconciliar.content = ft.Row(
                 spacing=8,
@@ -1014,7 +1029,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
             )
 
             eh_bco = not eh_rec
-            card_op_banco.bgcolor = f"{T.WARNING}1A" if eh_bco else T.SURFACE_ALT
+            card_op_banco.bgcolor = T.cor_com_opacidade(T.WARNING, 0.10) if eh_bco else T.SURFACE_ALT
             card_op_banco.border = borda(1.5 if eh_bco else 1, T.WARNING if eh_bco else T.BORDER)
             card_op_banco.content = ft.Row(
                 spacing=8,
@@ -1342,13 +1357,98 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
         nome = caixinha.get("nome", "DemBox")
         eh_divida = _eh_modo_divida(caixinha)
         saldo_atual = float(caixinha.get("saldo_atual", 0) or 0)
+        falta_div = float(caixinha.get("falta_guardar", 0) or 0)
 
+        origem_abate = ["caixinha" if (not eh_divida or saldo_atual > 0) else "conta"]
+        try:
+            contas_ab = db.listar_contas() or [] if eh_divida else []
+        except Exception:
+            contas_ab = []
+        conta_padrao_ab = str(caixinha.get("conta_id") or (contas_ab[0]["id"] if contas_ab else ""))
+        conta_sel_ab, row_contas_ab = _criar_seletor_pilulas_contas(contas_ab, conta_padrao_ab) if eh_divida else ([""], ft.Row())
+        box_conta_ab = ft.Column(
+            visible=(eh_divida and origem_abate[0] == "conta"),
+            spacing=5,
+            tight=True,
+            controls=[
+                ft.Text("Conta Bancária de Origem *", size=11.5, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
+                row_contas_ab,
+            ],
+        )
+        txt_info_ab = ft.Text(
+            "Utiliza o dinheiro que você já havia guardado neste DemBox para pagar o credor (sem debitar sua conta bancária uma segunda vez)."
+            if eh_divida
+            else "Reduz o saldo disponível deste DemBox sem novo débito bancário (pois o valor já foi provisionado na entrada).",
+            size=11,
+            color=T.TEXT_MUTED,
+            expand=True,
+        )
+        row_origem_ab = ft.Row(spacing=8, visible=eh_divida)
+
+        def _render_origem_ab():
+            if not eh_divida:
+                return
+            usa_cx = origem_abate[0] == "caixinha"
+            bg_cx, fg_cx = estilo_badge_adaptativo(T.INFO)
+            bg_ct, fg_ct = estilo_badge_adaptativo(T.PRIMARY)
+            row_origem_ab.controls = [
+                ft.Container(
+                    expand=True,
+                    padding=pad(h=10, v=8),
+                    bgcolor=bg_cx if usa_cx else T.SURFACE_ALT,
+                    border=borda(1.5 if usa_cx else 1, T.INFO if usa_cx else T.BORDER),
+                    border_radius=9,
+                    ink=True,
+                    alignment=T.centro(),
+                    on_click=lambda _: _set_origem_ab("caixinha"),
+                    content=ft.Text(
+                        "Saldo guardado",
+                        size=11.5,
+                        weight=ft.FontWeight.W_700 if usa_cx else ft.FontWeight.W_500,
+                        color=fg_cx if usa_cx else T.TEXT_MUTED,
+                    ),
+                ),
+                ft.Container(
+                    expand=True,
+                    padding=pad(h=10, v=8),
+                    bgcolor=bg_ct if not usa_cx else T.SURFACE_ALT,
+                    border=borda(1.5 if not usa_cx else 1, T.PRIMARY if not usa_cx else T.BORDER),
+                    border_radius=9,
+                    ink=True,
+                    alignment=T.centro(),
+                    on_click=lambda _: _set_origem_ab("conta"),
+                    content=ft.Text(
+                        "Direto da conta",
+                        size=11.5,
+                        weight=ft.FontWeight.W_700 if not usa_cx else ft.FontWeight.W_500,
+                        color=fg_ct if not usa_cx else T.TEXT_MUTED,
+                    ),
+                ),
+            ]
+            box_conta_ab.visible = not usa_cx
+            txt_info_ab.value = (
+                "Utiliza o dinheiro que você já havia guardado neste DemBox para pagar o credor (sem debitar sua conta bancária nem o pote uma segunda vez)."
+                if usa_cx
+                else "Debita a conta bancária selecionada uma única vez, contabiliza uma única vez no pote e reduz o saldo devedor + provisões futuras."
+            )
+
+        def _set_origem_ab(nova_orig: str):
+            origem_abate[0] = nova_orig
+            _render_origem_ab()
+            try:
+                page.update()
+            except Exception:
+                pass
+
+        _render_origem_ab()
+
+        val_init_ab = saldo_atual if (eh_divida and saldo_atual > 0) else (falta_div if (eh_divida and 0 < falta_div <= 500) else 0.0)
         txt_valor = ft.TextField(
             label="Valor Entregue ao Credor / Abatido (R$) *" if eh_divida else "Valor Gasto (R$) *",
             hint_text="Ex: 150,00",
             keyboard_type=ft.KeyboardType.NUMBER,
             prefix="R$ ",
-            value=f"{saldo_atual:.2f}".replace(".", ",") if (eh_divida and saldo_atual > 0) else "",
+            value=f"{val_init_ab:.2f}".replace(".", ",") if val_init_ab > 0 else "",
             autofocus=True,
             **T.campo_estilo(),
         )
@@ -1389,12 +1489,26 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                 return
 
             try:
-                db.deduzir_saldo_caixinha(
-                    caixinha_id=cid,
-                    valor=val,
-                    descricao=desc_informada,
-                    data_gasto=data_gasto_sel[0].isoformat(),
-                )
+                if eh_divida and origem_abate[0] == "conta":
+                    cta_ab = conta_sel_ab[0] if conta_sel_ab else ""
+                    if not cta_ab:
+                        mostrar_feedback(page, "Selecione a conta bancária de origem.", "alerta")
+                        return
+                    db.abater_divida_direto_conta(
+                        caixinha_id=cid,
+                        valor=val,
+                        conta_id=cta_ab,
+                        descricao=desc_informada,
+                        data_pagamento=data_gasto_sel[0].isoformat(),
+                        pote_id=caixinha.get("pote_id"),
+                    )
+                else:
+                    db.deduzir_saldo_caixinha(
+                        caixinha_id=cid,
+                        valor=val,
+                        descricao=desc_informada,
+                        data_gasto=data_gasto_sel[0].isoformat(),
+                    )
                 fechar_dialogo(page, modal)
                 msg = (
                     f"{formatar_moeda(val)} registrados como pagos/abatidos na dívida '{nome}'!"
@@ -1415,7 +1529,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                 ft.Text(f"{'Pagar / Abater Dívida' if eh_divida else 'Deduzir Gasto'} · {nome}", size=16, weight=ft.FontWeight.BOLD),
             ], spacing=8),
             content=ft.Container(
-                width=420,
+                width=430,
                 content=ft.Column(
                     spacing=12,
                     tight=True,
@@ -1431,6 +1545,8 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                                 size=12,
                             ),
                         ),
+                        row_origem_ab,
+                        box_conta_ab,
                         txt_valor,
                         txt_desc,
                         card_data_gasto,
@@ -1440,14 +1556,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                             border_radius=8,
                             content=ft.Row([
                                 ft.Icon(ft.Icons.LOCK_CLOCK_ROUNDED, color=T.TEXT_MUTED, size=15),
-                                ft.Text(
-                                    "Utiliza o dinheiro que você já havia guardado neste DemBox para pagar o credor (sem debitar sua conta bancária uma segunda vez)."
-                                    if eh_divida
-                                    else "Reduz o saldo disponível deste DemBox sem novo débito bancário (pois o valor já foi provisionado na entrada).",
-                                    size=11,
-                                    color=T.TEXT_MUTED,
-                                    expand=True,
-                                ),
+                                txt_info_ab,
                             ], spacing=6),
                         ),
                     ],
@@ -1825,34 +1934,88 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
         def _confirmar_excluir_item_rx(item_h: dict):
             desc_del = item_h.get("descricao") or "este registro"
             val_del = formatar_moeda(float(item_h.get("valor", 0) or 0))
+            lanc_ref = item_h.get("lancamento") or {}
+            lid_del = item_h.get("lancamento_id")
+            eh_prov_rec = bool(
+                eh_div_inicial
+                and lid_del
+                and (lanc_ref.get("recorrente_id") or lanc_ref.get("serie_id"))
+                and str(lanc_ref.get("subtipo") or "").strip().lower() == "provisionamento"
+            )
+            eh_pago_estorno = bool(
+                eh_div_inicial
+                and str(item_h.get("status") or lanc_ref.get("status") or "").strip().lower() == "pago"
+                and str(lanc_ref.get("subtipo") or "").strip().lower() == "provisionamento"
+            )
             dlg_del = None
 
-            def _exec_del(_):
+            def _exec_del(escopo: str = "individual"):
                 fechar_dialogo(page, dlg_del)
                 try:
-                    db.excluir_movimentacao_caixinha(
-                        caixinha_id=cid,
-                        mov_id=item_h.get("mov_id"),
-                        lancamento_id=item_h.get("lancamento_id"),
+                    if eh_prov_rec and hasattr(db, "cancelar_provisao_divida"):
+                        db.cancelar_provisao_divida(str(lid_del), escopo=escopo)
+                    else:
+                        db.excluir_movimentacao_caixinha(
+                            caixinha_id=cid,
+                            mov_id=item_h.get("mov_id"),
+                            lancamento_id=lid_del,
+                        )
+                    msg_ok = (
+                        f"Estorno atômico de '{desc_del}' ({val_del}) concluído! Banco e dívida recalculados."
+                        if eh_pago_estorno
+                        else f"'{desc_del}' ({val_del}) excluído e saldo recalculado!"
                     )
-                    mostrar_feedback(page, f"'{desc_del}' ({val_del}) excluído e saldo recalculado!", "sucesso")
+                    mostrar_feedback(page, msg_ok, "sucesso")
                     _apos_alterar_rx()
                 except Exception as ex:
                     mostrar_feedback(page, f"Erro ao excluir registro: {ex}", "erro")
 
-            dlg_del = ft.AlertDialog(
-                modal=False,
-                title=ft.Text("Excluir Lançamento do DemBox", size=15, weight=ft.FontWeight.BOLD),
-                content=ft.Text(f"Deseja excluir '{desc_del}' ({val_del})? O saldo do DemBox e dos relatórios será recalculado automaticamente."),
-                actions=[
-                    ft.TextButton("Cancelar", on_click=lambda _: fechar_dialogo(page, dlg_del)),
-                    ft.FilledButton(
-                        "Excluir",
-                        on_click=_exec_del,
-                        style=ft.ButtonStyle(bgcolor=T.DESPESA, shape=ft.RoundedRectangleBorder(radius=8)),
+            if eh_prov_rec:
+                aviso_est = (
+                    " Esta provisão já está Paga: o estorno devolverá o valor à conta bancária de origem e atualizará a dívida."
+                    if eh_pago_estorno
+                    else ""
+                )
+                dlg_del = ft.AlertDialog(
+                    modal=False,
+                    title=ft.Text("Cancelar Provisão Recorrente", size=15, weight=ft.FontWeight.BOLD),
+                    content=ft.Text(
+                        f"Escolha o escopo para cancelar '{desc_del}' ({val_del}):{aviso_est}",
+                        size=13,
+                        color=T.TEXT_PRIMARY,
                     ),
-                ],
-            )
+                    actions=[
+                        ft.TextButton("Voltar", on_click=lambda _: fechar_dialogo(page, dlg_del)),
+                        ft.OutlinedButton(
+                            "Aplicar somente neste mês",
+                            on_click=lambda _: _exec_del("individual"),
+                            style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8)),
+                        ),
+                        ft.FilledButton(
+                            "Aplicar neste e em todos os meses futuros",
+                            on_click=lambda _: _exec_del("proximos"),
+                            style=ft.ButtonStyle(bgcolor=T.DESPESA, shape=ft.RoundedRectangleBorder(radius=8)),
+                        ),
+                    ],
+                )
+            else:
+                dlg_del = ft.AlertDialog(
+                    modal=False,
+                    title=ft.Text("Estornar / Excluir Lançamento" if eh_pago_estorno else "Excluir Lançamento do DemBox", size=15, weight=ft.FontWeight.BOLD),
+                    content=ft.Text(
+                        f"Deseja estornar '{desc_del}' ({val_del})? O valor retornará à conta bancária de origem e o saldo da dívida + provisões futuras serão recalculados."
+                        if eh_pago_estorno
+                        else f"Deseja excluir '{desc_del}' ({val_del})? O saldo do DemBox e dos relatórios será recalculado automaticamente."
+                    ),
+                    actions=[
+                        ft.TextButton("Cancelar", on_click=lambda _: fechar_dialogo(page, dlg_del)),
+                        ft.FilledButton(
+                            "Confirmar Estorno" if eh_pago_estorno else "Excluir",
+                            on_click=lambda _: _exec_del("individual"),
+                            style=ft.ButtonStyle(bgcolor=T.DESPESA, shape=ft.RoundedRectangleBorder(radius=8)),
+                        ),
+                    ],
+                )
             abrir_dialogo(page, dlg_del)
 
         def _editar_item_rx(item_h: dict):
@@ -2097,13 +2260,21 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                         [
                             ft.OutlinedButton(
                                 content=ft.Row([
+                                    ft.Icon(ft.Icons.VIEW_TIMELINE_ROUNDED, size=15, color=T.INFO),
+                                    ft.Text("Plano de Parcelas", size=12, weight=ft.FontWeight.BOLD, color=T.INFO),
+                                ], spacing=4, tight=True),
+                                on_click=lambda _: (fechar_dialogo(page, modal_rx), abrir_modal_cronograma(cx)),
+                                style=ft.ButtonStyle(side=ft.BorderSide(1, T.INFO), shape=ft.RoundedRectangleBorder(radius=8), padding=pad(h=10, v=8)),
+                            ),
+                            ft.OutlinedButton(
+                                content=ft.Row([
                                     ft.Icon(ft.Icons.OUTPUT_ROUNDED, size=15, color=T.WARNING),
                                     ft.Text("Retirar", size=12, weight=ft.FontWeight.BOLD, color=T.WARNING),
                                 ], spacing=4, tight=True),
                                 on_click=_acao_retirar_rx,
                                 disabled=(saldo <= 0),
                                 style=ft.ButtonStyle(side=ft.BorderSide(1, T.WARNING), shape=ft.RoundedRectangleBorder(radius=8), padding=pad(h=10, v=8)),
-                            )
+                            ),
                         ]
                         if eh_divida
                         else []
@@ -3238,7 +3409,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                         padding=pad(h=6, v=2),
                         bgcolor=pote_bg_ad,
                         border_radius=6,
-                        border=borda(1, f"{pote_txt_ad}50"),
+                        border=borda(1, T.cor_com_opacidade(pote_txt_ad, 0.31)),
                     )
                 )
 
@@ -3256,7 +3427,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                     )
                 )
 
-            # Badge clicável de Raio-X
+            # Badge clicável de Raio-X (+ Plano de Parcelas para Dívidas)
             row_badges_vinculo.controls.append(
                 ft.Container(
                     content=ft.Row([
@@ -3270,11 +3441,42 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                     tooltip="Ver extrato completo e evolução na ponta do lápis",
                 )
             )
+            if eh_divida:
+                bg_pl_b, fg_pl_b = estilo_badge_adaptativo(T.PRIMARY)
+                row_badges_vinculo.controls.append(
+                    ft.Container(
+                        content=ft.Row([
+                            ft.Icon(ft.Icons.VIEW_TIMELINE_ROUNDED, size=11, color=fg_pl_b),
+                            ft.Text("Plano de Parcelas", size=10, weight=ft.FontWeight.BOLD, color=fg_pl_b),
+                        ], spacing=3, tight=True),
+                        padding=pad(h=7, v=2),
+                        bgcolor=bg_pl_b,
+                        border_radius=6,
+                        border=borda(1, T.PRIMARY),
+                        ink=True,
+                        on_click=lambda _, it=c: abrir_modal_cronograma(it),
+                        tooltip="Abrir cronograma interativo para ajustar ou pular parcelas",
+                    )
+                )
 
             # ── MODO A: QUITAÇÃO DE DÍVIDAS / ACUMULAÇÃO CONTÍNUA ─────────────
+            badge_pendente_header_extra = []
             if eh_divida:
                 pct_conquista = min(1.0, max(0.0, total_guardado / meta)) if meta > 0 else 0.0
                 cor_barra = T.PRIMARY if pct_conquista >= 1.0 else cor
+
+                provisoes_pend_div = c.get("provisoes_pendentes") or []
+                prov_agendada_div = float(c.get("provisao_agendada", 0) or 0)
+                if not prov_agendada_div and provisoes_pend_div:
+                    prov_agendada_div = sum(float(p.get("valor", 0) or 0) for p in provisoes_pend_div)
+                prim_p_div = provisoes_pend_div[0] if provisoes_pend_div else None
+                dt_p_div_raw = str((prim_p_div or {}).get("data_vencimento") or (prim_p_div or {}).get("data") or "")[:10]
+                dt_p_div_curta = ""
+                if len(dt_p_div_raw) == 10:
+                    try:
+                        dt_p_div_curta = datetime.strptime(dt_p_div_raw, "%Y-%m-%d").strftime("%d/%m")
+                    except Exception:
+                        dt_p_div_curta = ""
 
                 if falta_guardar <= 0 and saldo <= 0 and total_abatido >= meta:
                     status_texto = "✅ 100% Quitado"
@@ -3288,6 +3490,140 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                     status_texto = f"{pct_conquista * 100:.0f}% conquistado"
                     cor_badge_txt = cor if total_guardado > 0 else T.TEXT_MUTED
                     cor_badge_borda = cor if total_guardado > 0 else T.BORDER
+
+                if prim_p_div and prov_agendada_div > 0.005:
+                    bg_pend_d, fg_pend_d = estilo_badge_adaptativo(T.WARNING)
+                    lbl_pend_top = f"Pendente ({dt_p_div_curta})" if dt_p_div_curta else "Pendente"
+                    badge_pendente_header_extra.append(
+                        ft.Container(
+                            content=ft.Text(lbl_pend_top, size=10, weight=ft.FontWeight.BOLD, color=fg_pend_d),
+                            bgcolor=bg_pend_d,
+                            border=borda(1, T.WARNING),
+                            padding=pad(h=7, v=3),
+                            border_radius=8,
+                        )
+                    )
+
+                def _confirmar_prov_divida_modal(prov_item: dict, cx_ref: dict):
+                    pid_d = str(prov_item.get("id") or "")
+                    val_d = float(prov_item.get("valor", 0) or 0)
+                    dt_d_str = str(prov_item.get("data_vencimento") or prov_item.get("data") or "")[:10]
+                    try:
+                        dt_d_br = datetime.strptime(dt_d_str, "%Y-%m-%d").strftime("%d/%m/%Y")
+                    except Exception:
+                        dt_d_br = dt_d_str
+                    txt_val_conf = ft.TextField(
+                        label="Valor efetivamente guardado (R$) *",
+                        value=f"{val_d:.2f}".replace(".", ","),
+                        prefix=ft.Text("R$ ", weight=ft.FontWeight.BOLD, color=T.PRIMARY),
+                        keyboard_type=ft.KeyboardType.NUMBER,
+                        border_radius=10,
+                        border_color=T.BORDER,
+                        focused_border_color=T.PRIMARY,
+                        helper="Se informar um valor diferente do previsto, as próximas parcelas pendentes serão rebalanceadas automaticamente.",
+                    )
+                    chk_ab_conf = ft.Checkbox(
+                        label="Já abater da dívida ao confirmar",
+                        value=bool(prov_item.get("abater_ao_confirmar", False)),
+                        active_color=T.PRIMARY,
+                        label_style=ft.TextStyle(size=12.5, weight=ft.FontWeight.W_600, color=T.TEXT_PRIMARY),
+                    )
+                    dlg_conf_d = None
+
+                    def _exec_conf_d(_):
+                        val_ef = parse_moeda_br(txt_val_conf.value)
+                        if val_ef <= 0:
+                            mostrar_feedback(page, "Informe um valor maior que zero para confirmar.", "alerta")
+                            return
+                        fechar_dialogo(page, dlg_conf_d)
+                        try:
+                            db.pagar_provisao_caixinha(
+                                caixinha_id=str(cx_ref.get("id") or ""),
+                                lancamento_id=pid_d,
+                                valor=val_ef,
+                                abater_ao_confirmar=bool(chk_ab_conf.value),
+                            )
+                            dif_msg = " Próximas parcelas rebalanceadas!" if abs(val_ef - val_d) >= 0.01 else ""
+                            msg_c = (
+                                f"Provisão de {formatar_moeda(val_ef)} confirmada e abatida da dívida '{cx_ref.get('nome', 'Dívida')}'!{dif_msg}"
+                                if chk_ab_conf.value
+                                else f"Provisão de {formatar_moeda(val_ef)} confirmada em '{cx_ref.get('nome', 'Dívida')}'!{dif_msg}"
+                            )
+                            mostrar_feedback(page, msg_c, "sucesso")
+                            carregar_dados(inicial=False, forcar=True)
+                        except Exception as ex_cd:
+                            mostrar_feedback(page, f"Erro ao confirmar provisão: {ex_cd}", "erro")
+
+                    dlg_conf_d = ft.AlertDialog(
+                        modal=False,
+                        bgcolor=T.SURFACE,
+                        title=ft.Row([
+                            ft.Icon(ft.Icons.CHECK_CIRCLE_ROUNDED, color=T.PRIMARY, size=20),
+                            ft.Text(f"Confirmar Provisão · {cx_ref.get('nome', 'Dívida')}", size=15, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY),
+                        ], spacing=8),
+                        content=ft.Container(
+                            width=410,
+                            content=ft.Column(
+                                spacing=10,
+                                tight=True,
+                                controls=[
+                                    ft.Text(
+                                        f"Prevista para {dt_d_br} · Valor planejado: {formatar_moeda(val_d)}",
+                                        size=12.5,
+                                        weight=ft.FontWeight.W_600,
+                                        color=T.TEXT_MUTED,
+                                    ),
+                                    txt_val_conf,
+                                    ft.Container(
+                                        padding=pad(h=10, v=6),
+                                        bgcolor=T.SURFACE_ALT,
+                                        border=borda(1, T.BORDER),
+                                        border_radius=9,
+                                        content=ft.Column(
+                                            spacing=2,
+                                            tight=True,
+                                            controls=[
+                                                chk_ab_conf,
+                                                ft.Text(
+                                                    "Debita sua conta bancária uma única vez. Desmarcado: acumula em 'Quanto Já Guardei'. Marcado: reduz o saldo devedor imediatamente.",
+                                                    size=11,
+                                                    color=T.TEXT_MUTED,
+                                                ),
+                                            ],
+                                        ),
+                                    ),
+                                ],
+                            ),
+                        ),
+                        actions=[
+                            ft.TextButton("Cancelar", on_click=lambda _: fechar_dialogo(page, dlg_conf_d)),
+                            ft.FilledButton(
+                                "Confirmar Provisão",
+                                on_click=_exec_conf_d,
+                                style=ft.ButtonStyle(bgcolor=T.PRIMARY, color=T.ON_PRIMARY, shape=ft.RoundedRectangleBorder(radius=8)),
+                            ),
+                        ],
+                    )
+                    abrir_dialogo(page, dlg_conf_d)
+
+                badge_prov_div_ctrl = []
+                if prov_agendada_div > 0.005 and prim_p_div:
+                    bg_ag_d, fg_ag_d = estilo_badge_adaptativo(T.WARNING)
+                    dt_ag_suf = f" em {dt_p_div_curta}" if dt_p_div_curta else ""
+                    badge_prov_div_ctrl.append(
+                        ft.Container(
+                            padding=pad(h=8, v=5),
+                            bgcolor=bg_ag_d,
+                            border_radius=8,
+                            border=borda(1, T.WARNING),
+                            content=ft.Text(
+                                f"⏳ Agendado: {formatar_moeda(prov_agendada_div)}{dt_ag_suf}",
+                                size=10.5,
+                                color=fg_ag_d,
+                                weight=ft.FontWeight.W_700,
+                            ),
+                        )
+                    )
 
                 sub_detalhe_guardado = (
                     f"Em caixa p/ pagar: {formatar_moeda(saldo)} · Já entregue ao credor: {formatar_moeda(total_abatido)}"
@@ -3331,10 +3667,19 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                             ],
                         ),
                         ft.Text(sub_detalhe_guardado, size=11, color=T.TEXT_MUTED),
+                        *badge_prov_div_ctrl,
                     ],
                 )
 
-                if falta_guardar > 0:
+                if prim_p_div and prov_agendada_div > 0.005:
+                    icone_faixa = ft.Icons.SCHEDULE_ROUNDED
+                    cor_faixa = T.WARNING
+                    texto_faixa = (
+                        f"Provisão agendada · Aguardando confirmação · Falta {formatar_moeda(falta_guardar)}"
+                        if falta_guardar > 0
+                        else "Provisão agendada · Aguardando confirmação"
+                    )
+                elif falta_guardar > 0:
                     icone_faixa = ft.Icons.FLAG_ROUNDED
                     cor_faixa = "#F59E0B"
                     texto_faixa = f"Falta guardar {formatar_moeda(falta_guardar)} para atingir 100% e quitar"
@@ -3368,7 +3713,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                     ),
                 )
 
-                botoes_acao_card = ft.Row(
+                linha_sec_div = ft.Row(
                     spacing=6,
                     controls=[
                         ft.Container(
@@ -3377,54 +3722,83 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                             border=borda(1, T.PRIMARY),
                             content=ft.FilledButton(
                                 content=ft.Row([
-                                    ft.Icon(ft.Icons.ADD_ROUNDED, size=14, color=T.ON_NEON),
-                                    ft.Text("Guardar", size=11, weight=ft.FontWeight.BOLD, color=T.ON_NEON),
+                                    ft.Icon(ft.Icons.ADD_ROUNDED, size=14, color=T.PRIMARY if (prim_p_div and prov_agendada_div > 0.005) else T.ON_NEON),
+                                    ft.Text(
+                                        "Guardar / Agendar",
+                                        size=10.5,
+                                        weight=ft.FontWeight.BOLD,
+                                        color=T.PRIMARY if (prim_p_div and prov_agendada_div > 0.005) else T.ON_NEON,
+                                        max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS,
+                                    ),
                                 ], spacing=3, alignment=ft.MainAxisAlignment.CENTER),
                                 on_click=lambda _, it=c: abrir_modal_provisionar(it),
                                 style=ft.ButtonStyle(
-                                    bgcolor=T.PRIMARY,
+                                    bgcolor=T.SURFACE_ALT if (prim_p_div and prov_agendada_div > 0.005) else T.PRIMARY,
                                     shape=ft.RoundedRectangleBorder(radius=8),
                                     padding=pad(h=6, v=8),
                                 ),
                             ),
                         ),
                         ft.Container(
-                            expand=True,
                             border_radius=8,
                             border=borda(1, T.WARNING if saldo > 0 else T.BORDER),
                             content=ft.FilledButton(
                                 content=ft.Row([
                                     ft.Icon(ft.Icons.OUTPUT_ROUNDED, size=14, color=T.WARNING if saldo > 0 else T.TEXT_MUTED),
-                                    ft.Text("Retirar", size=11, weight=ft.FontWeight.W_600, color=T.WARNING if saldo > 0 else T.TEXT_MUTED),
+                                    ft.Text("Retirar", size=10.5, weight=ft.FontWeight.W_600, color=T.WARNING if saldo > 0 else T.TEXT_MUTED),
                                 ], spacing=3, alignment=ft.MainAxisAlignment.CENTER),
                                 on_click=lambda _, it=c: abrir_modal_retirar(it),
                                 disabled=(saldo <= 0),
                                 style=ft.ButtonStyle(
                                     bgcolor=T.SURFACE_ALT,
                                     shape=ft.RoundedRectangleBorder(radius=8),
-                                    padding=pad(h=6, v=8),
+                                    padding=pad(h=8, v=8),
                                 ),
                             ),
                         ),
                         ft.Container(
-                            expand=True,
                             border_radius=8,
                             border=borda(1, T.INFO),
                             content=ft.FilledButton(
                                 content=ft.Row([
                                     ft.Icon(ft.Icons.CHECK_ROUNDED, size=14, color=T.INFO),
-                                    ft.Text("Abater", size=11, weight=ft.FontWeight.W_600, color=T.INFO),
+                                    ft.Text("Abater", size=10.5, weight=ft.FontWeight.W_600, color=T.INFO),
                                 ], spacing=3, alignment=ft.MainAxisAlignment.CENTER),
                                 on_click=lambda _, it=c: abrir_modal_deduzir(it),
                                 style=ft.ButtonStyle(
                                     bgcolor=T.SURFACE_ALT,
                                     shape=ft.RoundedRectangleBorder(radius=8),
-                                    padding=pad(h=6, v=8),
+                                    padding=pad(h=8, v=8),
                                 ),
                             ),
                         ),
                     ],
                 )
+
+                if prim_p_div and prov_agendada_div > 0.005 and prim_p_div.get("id"):
+                    botoes_acao_card = ft.Column(
+                        spacing=6,
+                        tight=True,
+                        horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                        controls=[
+                            ft.FilledButton(
+                                content=ft.Row([
+                                    ft.Icon(ft.Icons.CHECK_CIRCLE_ROUNDED, size=15, color=T.ON_NEON),
+                                    ft.Text("Confirmar Provisão", size=12, weight=ft.FontWeight.BOLD, color=T.ON_NEON),
+                                ], spacing=5, alignment=ft.MainAxisAlignment.CENTER),
+                                on_click=lambda _, pr=prim_p_div, it=c: _confirmar_prov_divida_modal(pr, it),
+                                style=ft.ButtonStyle(
+                                    bgcolor=T.PRIMARY,
+                                    shape=ft.RoundedRectangleBorder(radius=8),
+                                    padding=pad(v=9),
+                                ),
+                            ),
+                            linha_sec_div,
+                        ],
+                    )
+                else:
+                    botoes_acao_card = linha_sec_div
                 pct_barra = pct_conquista
 
             # ── MODO B: PROVISÃO DE CONSUMO DO MÊS (MOTO, ALUGUEL, ETC.) ──────
@@ -3762,6 +4136,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                                     spacing=4,
                                     tight=True,
                                     controls=[
+                                        *badge_pendente_header_extra,
                                         ft.Container(
                                             content=ft.Text(status_texto, size=10.5, weight=ft.FontWeight.BOLD, color=cor_badge_txt),
                                             bgcolor=T.SURFACE_ALT,

@@ -228,9 +228,9 @@ class TransactionList(ft.Column):
         badges_fat: list[ft.Control] = [
             ft.Container(
                 padding=pad(h=7, v=2),
-                bgcolor=f"{cartao_cor}1F",
+                bgcolor=T.cor_com_opacidade(cartao_cor, 0.12),
                 border_radius=6,
-                border=borda(1, f"{cartao_cor}4D"),
+                border=borda(1, T.cor_com_opacidade(cartao_cor, 0.30)),
                 content=ft.Text(lbl_qtd, size=10.5, color=cartao_cor, weight=ft.FontWeight.BOLD),
             ),
         ]
@@ -246,9 +246,9 @@ class TransactionList(ft.Column):
         badges_fat.append(
             ft.Container(
                 padding=pad(h=7, v=2),
-                bgcolor=f"{cor_st}1A",
+                bgcolor=T.cor_com_opacidade(cor_st, 0.10),
                 border_radius=6,
-                border=borda(1, f"{cor_st}45"),
+                border=borda(1, T.cor_com_opacidade(cor_st, 0.27)),
                 content=ft.Row(
                     spacing=3,
                     tight=True,
@@ -281,7 +281,7 @@ class TransactionList(ft.Column):
                         controls=[
                             ft.Container(
                                 content=ft.Icon(ft.Icons.CREDIT_CARD_ROUNDED, color=cartao_cor, size=18),
-                                bgcolor=f"{cartao_cor}1F",
+                                bgcolor=T.cor_com_opacidade(cartao_cor, 0.12),
                                 border_radius=10,
                                 padding=pad(all_=9),
                             ),
@@ -335,7 +335,7 @@ class TransactionList(ft.Column):
             controles_card.append(
                 ft.Container(
                     padding=pad(h=10 if not is_mob else 8, v=8),
-                    bgcolor=f"{T.SURFACE_ALT}80",
+                    bgcolor=T.cor_com_opacidade(T.SURFACE_ALT, 0.50),
                     content=ft.Column(
                         spacing=6,
                         controls=[self._criar_card_lancamento(sub_it) for sub_it in itens_ordenados],
@@ -622,7 +622,7 @@ class TransactionList(ft.Column):
             linhas_potes.append(
                 ft.Container(
                     padding=pad(h=12, v=10),
-                    bgcolor=f"{pcor}1A" if selecionado else T.SURFACE_ALT,
+                    bgcolor=T.cor_com_opacidade(pcor, 0.10) if selecionado else T.SURFACE_ALT,
                     border=borda(1.5, pcor) if selecionado else borda(1, T.BORDER),
                     border_radius=12,
                     ink=True,
@@ -817,9 +817,9 @@ class TransactionList(ft.Column):
             cor_mb = membro_cor or "#6366F1"
             badge_membro = ft.Container(
                 padding=pad(h=6, v=2),
-                bgcolor=f"{cor_mb}1A",
+                bgcolor=T.cor_com_opacidade(cor_mb, 0.10),
                 border_radius=6,
-                border=borda(1, f"{cor_mb}4D"),
+                border=borda(1, T.cor_com_opacidade(cor_mb, 0.30)),
                 content=ft.Row(
                     spacing=3,
                     tight=True,
@@ -859,7 +859,7 @@ class TransactionList(ft.Column):
             badges.append(
                 ft.Container(
                     padding=pad(h=6, v=2),
-                    bgcolor=f"{T.INFO}18",
+                    bgcolor=T.cor_com_opacidade(T.INFO, 0.09),
                     border_radius=6,
                     content=ft.Text(f"{conta_nome} → {destino_nome}", size=10.5, color=T.INFO, weight=ft.FontWeight.W_600),
                 )
@@ -875,7 +875,7 @@ class TransactionList(ft.Column):
                     badges.append(
                         ft.Container(
                             padding=pad(h=6, v=2),
-                            bgcolor=f"{T.WARNING}18",
+                            bgcolor=T.cor_com_opacidade(T.WARNING, 0.09),
                             border_radius=6,
                             content=ft.Text(f"Cartão {cartao_nome}", size=10.5, color=T.WARNING, weight=ft.FontWeight.W_600),
                         )
@@ -886,9 +886,9 @@ class TransactionList(ft.Column):
                     badges.append(
                         ft.Container(
                             padding=pad(h=7, v=2),
-                            bgcolor="#8B5CF622",
+                            bgcolor=T.cor_com_opacidade("#8B5CF6", 0.13),
                             border_radius=6,
-                            border=borda(1, "#8B5CF660"),
+                            border=borda(1, T.cor_com_opacidade("#8B5CF6", 0.38)),
                             content=ft.Row(
                                 spacing=4,
                                 tight=True,
@@ -903,9 +903,9 @@ class TransactionList(ft.Column):
                     badges.append(
                         ft.Container(
                             padding=pad(h=7, v=2),
-                            bgcolor=f"{T.PRIMARY}22",
+                            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.13),
                             border_radius=6,
-                            border=borda(1, f"{T.PRIMARY}55"),
+                            border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.33)),
                             content=ft.Row(
                                 spacing=4,
                                 tight=True,
@@ -932,9 +932,9 @@ class TransactionList(ft.Column):
                 badges.append(
                     ft.Container(
                         padding=pad(h=7, v=2),
-                        bgcolor=f"{T.PRIMARY}1A",
+                        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.10),
                         border_radius=6,
-                        border=borda(1, f"{T.PRIMARY}4D"),
+                        border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.30)),
                         tooltip="Pago via DemBox (já contabilizado na provisão — não desconta da conta/pote)",
                         content=ft.Row(
                             spacing=4,
@@ -950,9 +950,9 @@ class TransactionList(ft.Column):
                 badges.append(
                     ft.Container(
                         padding=pad(h=7, v=2),
-                        bgcolor=f"{T.ERROR}1A",
+                        bgcolor=T.cor_com_opacidade(T.ERROR, 0.10),
                         border_radius=6,
-                        border=borda(1, f"{T.ERROR}66"),
+                        border=borda(1, T.cor_com_opacidade(T.ERROR, 0.40)),
                         tooltip="Caixinha sem DemBox vinculado. Clique para editar e vincular ou desvincular.",
                         content=ft.Row(
                             spacing=4,
@@ -1019,9 +1019,9 @@ class TransactionList(ft.Column):
                 badges.append(
                     ft.Container(
                         padding=pad(h=7, v=2),
-                        bgcolor=f"{cor_comp}1F",
+                        bgcolor=T.cor_com_opacidade(cor_comp, 0.12),
                         border_radius=6,
-                        border=borda(1, f"{cor_comp}4D"),
+                        border=borda(1, T.cor_com_opacidade(cor_comp, 0.30)),
                         content=ft.Text(
                             lbl_comp_badge,
                             size=10.5,
@@ -1039,9 +1039,9 @@ class TransactionList(ft.Column):
             badges.append(
                 ft.Container(
                     padding=pad(h=7, v=2),
-                    bgcolor=f"{cor_rast}18",
+                    bgcolor=T.cor_com_opacidade(cor_rast, 0.09),
                     border_radius=6,
-                    border=borda(1, f"{cor_rast}40"),
+                    border=borda(1, T.cor_com_opacidade(cor_rast, 0.25)),
                     content=ft.Row(
                         spacing=4,
                         tight=True,
@@ -1065,9 +1065,9 @@ class TransactionList(ft.Column):
             badges.append(
                 ft.Container(
                     padding=pad(h=7, v=3),
-                    bgcolor=f"{pote_cor}20",
+                    bgcolor=T.cor_com_opacidade(pote_cor, 0.13),
                     border_radius=8,
-                    border=borda(1, f"{pote_cor}45"),
+                    border=borda(1, T.cor_com_opacidade(pote_cor, 0.27)),
                     on_click=lambda _, it=item: self._abrir_seletor_pote(it),
                     ink=True,
                     tooltip=f"Pote: {pote_nome}. Clique para reclassificar rapidamente",
@@ -1087,9 +1087,9 @@ class TransactionList(ft.Column):
             badges.append(
                 ft.Container(
                     padding=pad(h=7, v=3),
-                    bgcolor=f"{T.WARNING}1A",
+                    bgcolor=T.cor_com_opacidade(T.WARNING, 0.10),
                     border_radius=8,
-                    border=borda(1, f"{T.WARNING}50"),
+                    border=borda(1, T.cor_com_opacidade(T.WARNING, 0.31)),
                     on_click=lambda _, it=item: self._abrir_seletor_pote(it),
                     ink=True,
                     tooltip="Despesa sem Pote Financeiro! Clique para classificar",
@@ -1110,7 +1110,7 @@ class TransactionList(ft.Column):
             badges.append(
                 ft.Container(
                     padding=pad(h=6, v=2),
-                    bgcolor=f"{cor_r}18",
+                    bgcolor=T.cor_com_opacidade(cor_r, 0.09),
                     border_radius=6,
                     content=ft.Text(regra, size=10, color=cor_r, weight=ft.FontWeight.BOLD),
                 )
@@ -1118,9 +1118,9 @@ class TransactionList(ft.Column):
 
         badge_status = ft.Container(
             padding=pad(h=8, v=4),
-            bgcolor=f"{T.RECEITA}18" if eh_pago else f"{T.WARNING}18",
+            bgcolor=T.cor_com_opacidade(T.RECEITA, 0.09) if eh_pago else T.cor_com_opacidade(T.WARNING, 0.09),
             border_radius=10,
-            border=borda(1, f"{T.RECEITA}35" if eh_pago else f"{T.WARNING}35"),
+            border=borda(1, T.cor_com_opacidade(T.RECEITA, 0.21) if eh_pago else T.cor_com_opacidade(T.WARNING, 0.21)),
             tooltip="Toque para alternar Pago / Pendente",
             on_click=lambda _, it=item: self._alternar_status(it),
             ink=True,
@@ -1158,7 +1158,7 @@ class TransactionList(ft.Column):
                     controls=[
                         ft.Container(
                             content=ft.Icon(icone_tipo, color=cor_valor, size=18),
-                            bgcolor=f"{cor_valor}1A",
+                            bgcolor=T.cor_com_opacidade(cor_valor, 0.10),
                             border_radius=10,
                             padding=pad(all_=9),
                         ),
@@ -1265,7 +1265,7 @@ class TransactionList(ft.Column):
                 controls=[
                     ft.Container(
                         content=ft.Icon(icone_tipo, color=cor_valor, size=16),
-                        bgcolor=f"{cor_valor}1A",
+                        bgcolor=T.cor_com_opacidade(cor_valor, 0.10),
                         border_radius=8,
                         padding=pad(all_=8),
                     ),
@@ -1290,7 +1290,7 @@ class TransactionList(ft.Column):
             badges_mobile.append(
                 ft.Container(
                     padding=pad(h=6, v=2),
-                    bgcolor=f"{T.INFO}18",
+                    bgcolor=T.cor_com_opacidade(T.INFO, 0.09),
                     border_radius=6,
                     content=ft.Text(f"{conta_nome} → {destino_nome}", size=10, color=T.INFO, weight=ft.FontWeight.W_600),
                 )
@@ -1306,7 +1306,7 @@ class TransactionList(ft.Column):
                 badges_mobile.append(
                     ft.Container(
                         padding=pad(h=6, v=2),
-                        bgcolor=f"{T.WARNING}18",
+                        bgcolor=T.cor_com_opacidade(T.WARNING, 0.09),
                         border_radius=6,
                         content=ft.Text(cartao_lbl, size=10, color=T.WARNING, weight=ft.FontWeight.W_600),
                     )
@@ -1316,7 +1316,7 @@ class TransactionList(ft.Column):
                     badges_mobile.append(
                         ft.Container(
                             padding=pad(h=6, v=2),
-                            bgcolor="#8B5CF622",
+                            bgcolor=T.cor_com_opacidade("#8B5CF6", 0.13),
                             border_radius=6,
                             content=ft.Text(f"{p_num}/{tot_parc}", size=10, color="#8B5CF6", weight=ft.FontWeight.BOLD),
                         )
@@ -1325,7 +1325,7 @@ class TransactionList(ft.Column):
                     badges_mobile.append(
                         ft.Container(
                             padding=pad(h=6, v=2),
-                            bgcolor=f"{T.PRIMARY}22",
+                            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.13),
                             border_radius=6,
                             content=ft.Text("Recorrência", size=10, color=T.PRIMARY, weight=ft.FontWeight.BOLD),
                         )
@@ -1337,9 +1337,9 @@ class TransactionList(ft.Column):
                 badges_mobile.append(
                     ft.Container(
                         padding=pad(h=6, v=2),
-                        bgcolor=f"{T.PRIMARY}18",
+                        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
                         border_radius=6,
-                        border=borda(1, f"{T.PRIMARY}35"),
+                        border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.21)),
                         tooltip="Pago via DemBox (já contabilizado na provisão — não desconta da conta/pote)",
                         content=ft.Row(
                             spacing=3,
@@ -1356,9 +1356,9 @@ class TransactionList(ft.Column):
                 badges_mobile.append(
                     ft.Container(
                         padding=pad(h=6, v=2),
-                        bgcolor=f"{T.ERROR}18",
+                        bgcolor=T.cor_com_opacidade(T.ERROR, 0.09),
                         border_radius=6,
-                        border=borda(1, f"{T.ERROR}55"),
+                        border=borda(1, T.cor_com_opacidade(T.ERROR, 0.33)),
                         tooltip="Caixinha sem DemBox vinculado. Clique para editar e vincular ou desvincular.",
                         content=ft.Row(
                             spacing=3,
@@ -1395,9 +1395,9 @@ class TransactionList(ft.Column):
             badges_mobile.append(
                 ft.Container(
                     padding=pad(h=6, v=2),
-                    bgcolor=f"{cor_rast_m}18",
+                    bgcolor=T.cor_com_opacidade(cor_rast_m, 0.09),
                     border_radius=6,
-                    border=borda(1, f"{cor_rast_m}40"),
+                    border=borda(1, T.cor_com_opacidade(cor_rast_m, 0.25)),
                     content=ft.Text(rastreio_datas_txt, size=10, color=cor_rast_m, weight=ft.FontWeight.BOLD),
                 )
             )
@@ -1406,9 +1406,9 @@ class TransactionList(ft.Column):
             badges_mobile.append(
                 ft.Container(
                     padding=pad(h=6, v=2),
-                    bgcolor=f"{pote_cor}20",
+                    bgcolor=T.cor_com_opacidade(pote_cor, 0.13),
                     border_radius=6,
-                    border=borda(1, f"{pote_cor}45"),
+                    border=borda(1, T.cor_com_opacidade(pote_cor, 0.27)),
                     on_click=lambda _, it=item: self._abrir_seletor_pote(it),
                     ink=True,
                     tooltip=f"Pote: {pote_nome}. Clique para alterar",
@@ -1426,9 +1426,9 @@ class TransactionList(ft.Column):
             badges_mobile.append(
                 ft.Container(
                     padding=pad(h=6, v=2),
-                    bgcolor=f"{T.WARNING}1A",
+                    bgcolor=T.cor_com_opacidade(T.WARNING, 0.10),
                     border_radius=6,
-                    border=borda(1, f"{T.WARNING}50"),
+                    border=borda(1, T.cor_com_opacidade(T.WARNING, 0.31)),
                     on_click=lambda _, it=item: self._abrir_seletor_pote(it),
                     ink=True,
                     tooltip="Definir Pote",
@@ -1448,7 +1448,7 @@ class TransactionList(ft.Column):
             badges_mobile.append(
                 ft.Container(
                     padding=pad(h=6, v=2),
-                    bgcolor=f"{cor_r}18",
+                    bgcolor=T.cor_com_opacidade(cor_r, 0.09),
                     border_radius=6,
                     content=ft.Text(regra, size=10, color=cor_r, weight=ft.FontWeight.BOLD),
                 )
@@ -1456,9 +1456,9 @@ class TransactionList(ft.Column):
 
         badge_status_mobile = ft.Container(
             padding=pad(h=7, v=3),
-            bgcolor=f"{T.RECEITA}18" if eh_pago else f"{T.WARNING}18",
+            bgcolor=T.cor_com_opacidade(T.RECEITA, 0.09) if eh_pago else T.cor_com_opacidade(T.WARNING, 0.09),
             border_radius=8,
-            border=borda(1, f"{T.RECEITA}35" if eh_pago else f"{T.WARNING}35"),
+            border=borda(1, T.cor_com_opacidade(T.RECEITA, 0.21) if eh_pago else T.cor_com_opacidade(T.WARNING, 0.21)),
             tooltip="Toque para alternar Pago / Pendente",
             on_click=lambda _, it=item: self._alternar_status(it),
             ink=True,

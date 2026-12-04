@@ -53,6 +53,10 @@ from core.nav import ir_voz, voltar
 from core import storage
 
 from views.widgets.custom_date_picker import abrir_modal_periodo_mobills
+from views.widgets.demo_mode_bar import (
+    criar_badge_modo_demo_desktop,
+    criar_barra_modo_demo_mobile,
+)
 
 from views.widgets.seletor_perfil import criar_seletor_perfil
 from core.membro_state import obter_visao_membro_atual, definir_visao_membro_atual
@@ -742,6 +746,39 @@ def criar_shell(
     page._shell_atualizar_inbox_badge = _atualizar_inbox_badge
     _atualizar_inbox_badge()
 
+    def _ao_atualizar_demo(acao: str) -> None:
+        _atualizar_label_periodo_externo()
+        _atualizar_inbox_badge()
+        # Se estava em tela com ID dinâmico (ex: /trabalho/:id, /contas/:id, /cartoes/:id)
+        # e houve reset total, redireciona para o Dashboard para evitar ID antigo inexistente.
+        if acao == "reset" and any(
+            str(rota_ativa or "").startswith(pref)
+            for pref in ("/trabalho/", "/contas/", "/cartoes/", "/relatorios/categoria/")
+        ):
+            navegar(page, ROTA_DASHBOARD)
+            return
+        est_novo = obter_estado_periodo_atual(page)
+        if callable(on_periodo_change):
+            try:
+                on_periodo_change(
+                    est_novo["data_inicio"].isoformat(),
+                    est_novo["data_fim"].isoformat(),
+                    est_novo,
+                )
+                return
+            except Exception as ex_demo:
+                print(f"[ShellView] Aviso ao recarregar período após {acao} demo: {ex_demo}")
+        if callable(on_lancamento_saved):
+            try:
+                on_lancamento_saved()
+                return
+            except Exception:
+                pass
+        navegar(page, rota_efetiva or ROTA_DASHBOARD)
+
+    badge_demo_desktop = criar_badge_modo_demo_desktop(page, on_demo_updated=_ao_atualizar_demo)
+    barra_demo_mobile = criar_barra_modo_demo_mobile(page, on_demo_updated=_ao_atualizar_demo)
+
 
 
     # -------------------------------------------------------------------------
@@ -1022,7 +1059,13 @@ def criar_shell(
 
             floating_action_button_location=ft.FloatingActionButtonLocation.CENTER_DOCKED,
 
-            controls=[area_conteudo],
+            controls=[
+                ft.Column(
+                    expand=True,
+                    spacing=0,
+                    controls=[barra_demo_mobile, area_conteudo],
+                )
+            ] if barra_demo_mobile is not None else [area_conteudo],
 
         )
 
@@ -1050,7 +1093,7 @@ def criar_shell(
 
             cor_icone = T.PRIMARY if ativo else T.TEXT_MUTED
 
-            cor_bg    = f"{T.PRIMARY}18" if ativo else "transparent"
+            cor_bg    = T.cor_com_opacidade(T.PRIMARY, 0.09) if ativo else "transparent"
 
             cor_texto = T.TEXT_PRIMARY if ativo else T.TEXT_MUTED
 
@@ -1364,6 +1407,8 @@ def criar_shell(
 
                     ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
 
+                        *([badge_demo_desktop] if badge_demo_desktop is not None else []),
+
                         seletor_perfil,
 
                         seletor_mes,
@@ -1482,7 +1527,7 @@ def placeholder_view(titulo: str, descricao: str, icone) -> ft.Column:
 
             ft.Container(height=80),
 
-            ft.Icon(icone, color=f"{T.PRIMARY}60", size=72),
+            ft.Icon(icone, color=T.cor_com_opacidade(T.PRIMARY, 0.38), size=72),
 
             ft.Container(height=20),
 
@@ -1498,13 +1543,13 @@ def placeholder_view(titulo: str, descricao: str, icone) -> ft.Column:
 
                 content=ft.Text("Em construção", color=T.WARNING, size=12, weight=ft.FontWeight.W_600),
 
-                bgcolor=f"{T.WARNING}20",
+                bgcolor=T.cor_com_opacidade(T.WARNING, 0.13),
 
                 border_radius=20,
 
                 padding=pad(h=16, v=6),
 
-                border=borda(1, f"{T.WARNING}40"),
+                border=borda(1, T.cor_com_opacidade(T.WARNING, 0.25)),
 
             ),
 

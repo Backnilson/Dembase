@@ -68,7 +68,7 @@ def criar_view_relatorio_conta(
     txt_saldo_global = ft.Text("R$ 0,00", color=T.PRIMARY, size=20 if mobile else 24, weight=ft.FontWeight.BOLD)
     icone_hero_box = ft.Container(
         content=ft.Icon(ft.Icons.ACCOUNT_BALANCE_ROUNDED, color=T.PRIMARY, size=22),
-        bgcolor=f"{T.PRIMARY}1F",
+        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.12),
         border_radius=12,
         padding=pad(all_=12),
     )
@@ -204,7 +204,7 @@ def criar_view_relatorio_conta(
             txt_sub_conta.value = sub_c
             txt_saldo_global.value = formatar_moeda(saldo_atual_global)
             txt_saldo_global.color = T.PRIMARY if saldo_atual_global >= 0 else T.DESPESA
-            icone_hero_box.bgcolor = f"{cor_c}22"
+            icone_hero_box.bgcolor = T.cor_com_opacidade(cor_c, 0.13)
             icone_hero_box.content = ft.Icon(ft.Icons.ACCOUNT_BALANCE_ROUNDED, color=cor_c, size=22)
 
             saldo_ini_per = float(kpis.get("saldo_inicial_periodo", 0) or 0)

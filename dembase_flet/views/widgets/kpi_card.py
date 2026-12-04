@@ -25,7 +25,7 @@ def kpi_card(titulo: str, valor: float, icone: str, cor: str, subtitulo: str = "
                         ft.Text(titulo, color=T.TEXT_MUTED, size=13, weight=ft.FontWeight.W_500),
                         ft.Container(
                             content=ft.Icon(icone, color=cor, size=20),
-                            bgcolor=f"{cor}1F",
+                            bgcolor=T.cor_com_opacidade(cor, 0.12),
                             border_radius=8,
                             padding=pad(all_=8),
                         ),

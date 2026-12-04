@@ -817,7 +817,7 @@ def salvar_modo_faturas_relatorio_sync(page: ft.Page, modo: str) -> None:
 # =============================================================================
 # ORDEM PERSONALIZÁVEL DAS SEÇÕES E KPIS DO DASHBOARD
 # =============================================================================
-SECOES_DASHBOARD_PADRAO = ["kpis", "potes", "calendario", "graficos", "acoes"]
+SECOES_DASHBOARD_PADRAO = ["kpis", "potes", "calendario", "trabalho", "graficos", "acoes"]
 KPIS_DASHBOARD_PADRAO = ["caixa_livre", "receitas", "despesas", "faturas"]
 
 
@@ -840,6 +840,13 @@ def obter_ordem_secoes_dashboard(page: ft.Page, padrao: list[str] | None = None)
             local["ordem_secoes_dashboard"] = validos
             local["calendario_migrado_dashboard"] = True
             _salvar_local_json(local)
+        # Migração automática única: posiciona 'trabalho' imediatamente abaixo de 'calendario'
+        if "trabalho" not in validos and not local.get("trabalho_migrado_dashboard"):
+            idx = validos.index("calendario") + 1 if "calendario" in validos else len(validos)
+            validos.insert(idx, "trabalho")
+            local["ordem_secoes_dashboard"] = validos
+            local["trabalho_migrado_dashboard"] = True
+            _salvar_local_json(local)
         if validos:
             session_set(page, "ordem_secoes_dashboard", validos)
             return validos
@@ -855,6 +862,7 @@ def salvar_ordem_secoes_dashboard_sync(page: ft.Page, secoes: list[str]) -> None
     dados = _ler_local_json()
     dados["ordem_secoes_dashboard"] = validos
     dados["calendario_migrado_dashboard"] = True
+    dados["trabalho_migrado_dashboard"] = True
     _salvar_local_json(dados)
 
 

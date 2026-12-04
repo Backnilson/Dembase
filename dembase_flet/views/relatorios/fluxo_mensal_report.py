@@ -114,7 +114,7 @@ def criar_view_fluxo_mensal(
                 ft.Container(
                     col={"xs": 12, "sm": 6, "md": 4},
                     padding=pad(all_=14),
-                    bgcolor=f"{T.PRIMARY}14" if selecionado else T.SURFACE_ALT,
+                    bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08) if selecionado else T.SURFACE_ALT,
                     border=borda(1.6 if selecionado else 1, T.PRIMARY if selecionado else T.BORDER),
                     border_radius=12,
                     on_click=lambda _, m_i=mm, a_i=aa: _selecionar_mes_historico(m_i, a_i),
@@ -138,7 +138,7 @@ def criar_view_fluxo_mensal(
                                     ),
                                     ft.Container(
                                         padding=pad(h=8, v=2),
-                                        bgcolor=f"{cor_s}1F",
+                                        bgcolor=T.cor_com_opacidade(cor_s, 0.12),
                                         border_radius=8,
                                         content=ft.Text(
                                             formatar_moeda(saldo),
@@ -159,14 +159,14 @@ def criar_view_fluxo_mensal(
                             ft.ProgressBar(
                                 value=min(1.0, max(0.0, rec / max_val)),
                                 color=T.RECEITA,
-                                bgcolor=f"{T.BORDER}45",
+                                bgcolor=T.cor_com_opacidade(T.BORDER, 0.27),
                                 height=4,
                                 border_radius=2,
                             ),
                             ft.ProgressBar(
                                 value=min(1.0, max(0.0, desp / max_val)),
                                 color=T.DESPESA,
-                                bgcolor=f"{T.BORDER}45",
+                                bgcolor=T.cor_com_opacidade(T.BORDER, 0.27),
                                 height=4,
                                 border_radius=2,
                             ),

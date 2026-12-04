@@ -128,6 +128,20 @@ CATALOGO_SECOES_DASHBOARD = [
 
     {
 
+        "id": "trabalho",
+
+        "titulo": "Perfis de Trabalho",
+
+        "subtitulo": "Resumo das atividades autônomas e atalho para o Painel do Trabalhador",
+
+        "icone": ft.Icons.WORK_ROUNDED,
+
+        "cor": "#38BDF8",
+
+    },
+
+    {
+
         "id": "graficos",
 
         "titulo": "Análise Visual (Gráficos)",
@@ -461,7 +475,7 @@ def criar_view_dashboard(
 
             card_kpi_caixa_livre_ref[0].bgcolor = (
 
-                f"{T.PRIMARY}10" if expandido else T.SURFACE
+                T.cor_com_opacidade(T.PRIMARY, 0.06) if expandido else T.SURFACE
 
             )
 
@@ -1692,7 +1706,7 @@ def criar_view_dashboard(
 
                             border_radius=10,
 
-                            border=borda(1, f"{info['cor']}40" if visivel else T.BORDER),
+                            border=borda(1, T.cor_com_opacidade(info['cor'], 0.25) if visivel else T.BORDER),
 
                             content=ft.Row(
 
@@ -1714,7 +1728,7 @@ def criar_view_dashboard(
 
                                                 border_radius=6,
 
-                                                bgcolor=f"{info['cor']}20",
+                                                bgcolor=T.cor_com_opacidade(info['cor'], 0.13),
 
                                                 content=ft.Text(f"{idx + 1}º", size=11, weight=ft.FontWeight.BOLD, color=info["cor"]),
 
@@ -1864,7 +1878,7 @@ def criar_view_dashboard(
 
                                                 border_radius=6,
 
-                                                bgcolor=f"{info['cor']}20",
+                                                bgcolor=T.cor_com_opacidade(info['cor'], 0.13),
 
                                                 content=ft.Text(f"{idx + 1}º", size=11, weight=ft.FontWeight.BOLD, color=info["cor"]),
 
@@ -2294,9 +2308,9 @@ def criar_view_dashboard(
 
                 border_radius=10,
 
-                bgcolor=f"{T.PRIMARY}18",
+                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
 
-                border=borda(1, f"{T.PRIMARY}40"),
+                border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.25)),
 
                 ink=True,
 
@@ -2590,6 +2604,8 @@ def criar_view_dashboard(
 
         "calendario": area_calendario,
 
+        "trabalho": area_trabalho_resumo,
+
         "graficos": bloco_graficos,
 
         "acoes": acoes_desktop,
@@ -2633,8 +2649,6 @@ def criar_view_dashboard(
             boas_vindas,
 
             ft.Container(height=14 if mobile else 18),
-
-            area_trabalho_resumo,
 
             corpo_secoes_dinamicas,
 

@@ -383,10 +383,15 @@ def gerar_alertas_demboxes(
 
                 urgencia, prio, cor = _classificar_urgencia_por_dias(dias)
                 data_iso = dt_prov.isoformat()
+                eh_divida_cx = str(cx.get("modalidade") or "provisao_mensal").strip().lower() in ("divida", "quitacao")
+                abater_auto = bool(prov.get("abater_ao_confirmar", False))
                 prazo_txt = _texto_prazo(dias, dt_prov, verbo_passado="Provisão atrasada", verbo_futuro="Abastecer")
                 if dias < 0:
                     atraso = abs(dias)
                     prazo_txt = f"Provisão atrasada há {atraso} {'dia' if atraso == 1 else 'dias'} ({_fmt_data_br(dt_prov)})"
+
+                titulo_alerta = f"Provisão Dívida · {cx_nome}" if eh_divida_cx else f"Abastecer DemBox {cx_nome}"
+                sufixo_abater = " · Abate ao confirmar" if (eh_divida_cx and abater_auto) else ""
 
                 alertas.append(
                     AlertaFinanceiro(
@@ -394,8 +399,8 @@ def gerar_alertas_demboxes(
                         tipo="dembox_provisao",
                         urgencia=urgencia,
                         prioridade_ord=prio,
-                        titulo=f"Abastecer DemBox {cx_nome}",
-                        subtitulo=f"{prazo_txt} · {_fmt_brl(valor_prov)}",
+                        titulo=titulo_alerta,
+                        subtitulo=f"{prazo_txt} · {_fmt_brl(valor_prov)}{sufixo_abater}",
                         valor=valor_prov,
                         data_ref=data_iso,
                         dias_restantes=dias,
@@ -405,6 +410,8 @@ def gerar_alertas_demboxes(
                             "lancamento_id": prov_id,
                             "caixinha_id": cx_id,
                             "caixinha_nome": cx_nome,
+                            "modalidade": "divida" if eh_divida_cx else "provisao_mensal",
+                            "abater_ao_confirmar": abater_auto,
                             "conta_id": prov.get("conta_id") or cx.get("conta_id"),
                             "pote_id": cx.get("pote_id"),
                             "valor": valor_prov,

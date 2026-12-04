@@ -172,7 +172,7 @@ class CompetenciaPote6Selector(ft.Container):
                         ft.Container(
                             padding=pad(h=6, v=2),
                             border_radius=6,
-                            bgcolor=f"{cor_inv}20",
+                            bgcolor=T.cor_com_opacidade(cor_inv, 0.13),
                             content=ft.Text(
                                 "Competência do Orçamento",
                                 size=9.5,
@@ -192,8 +192,8 @@ class CompetenciaPote6Selector(ft.Container):
             visible=visible,
             padding=pad(h=11, v=9),
             border_radius=12,
-            bgcolor=f"{cor_inv}12",
-            border=borda(1, f"{cor_inv}45"),
+            bgcolor=T.cor_com_opacidade(cor_inv, 0.07),
+            border=borda(1, T.cor_com_opacidade(cor_inv, 0.27)),
             content=conteudo,
         )
 

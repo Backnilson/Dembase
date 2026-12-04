@@ -95,12 +95,12 @@ def calcular_cor_heatmap_saida(valor_saida: float, maior_saida: float) -> tuple[
         return (T.SURFACE_ALT, T.BORDER)
     ratio = max(0.12, min(1.0, float(valor_saida) / float(maior_saida)))
     if ratio >= 0.75:
-        return (f"{T.DESPESA}48", f"{T.DESPESA}99")
+        return (T.cor_com_opacidade(T.DESPESA, 0.28), T.cor_com_opacidade(T.DESPESA, 0.60))
     if ratio >= 0.45:
-        return (f"{T.DESPESA}30", f"{T.DESPESA}70")
+        return (T.cor_com_opacidade(T.DESPESA, 0.19), T.cor_com_opacidade(T.DESPESA, 0.44))
     if ratio >= 0.20:
-        return (f"{T.DESPESA}20", f"{T.DESPESA}50")
-    return (f"{T.DESPESA}14", f"{T.DESPESA}38")
+        return (T.cor_com_opacidade(T.DESPESA, 0.13), T.cor_com_opacidade(T.DESPESA, 0.31))
+    return (T.cor_com_opacidade(T.DESPESA, 0.08), T.cor_com_opacidade(T.DESPESA, 0.22))
 
 
 def calcular_cor_heatmap_entrada(valor_entrada: float, maior_entrada: float) -> tuple[str, str]:
@@ -108,10 +108,10 @@ def calcular_cor_heatmap_entrada(valor_entrada: float, maior_entrada: float) -> 
         return (T.SURFACE_ALT, T.BORDER)
     ratio = max(0.15, min(1.0, float(valor_entrada) / float(maior_entrada)))
     if ratio >= 0.65:
-        return (f"{T.RECEITA}42", f"{T.RECEITA}90")
+        return (T.cor_com_opacidade(T.RECEITA, 0.26), T.cor_com_opacidade(T.RECEITA, 0.56))
     if ratio >= 0.30:
-        return (f"{T.RECEITA}28", f"{T.RECEITA}65")
-    return (f"{T.RECEITA}16", f"{T.RECEITA}40")
+        return (T.cor_com_opacidade(T.RECEITA, 0.16), T.cor_com_opacidade(T.RECEITA, 0.40))
+    return (T.cor_com_opacidade(T.RECEITA, 0.09), T.cor_com_opacidade(T.RECEITA, 0.25))
 
 
 def construir_grafico_rosca(
@@ -140,7 +140,7 @@ def construir_grafico_rosca(
             sweep_angle=2 * math.pi,
             use_center=False,
             paint=ft.Paint(
-                color=f"{cor_vazia}40",
+                color=T.cor_com_opacidade(cor_vazia, 0.25),
                 style=ft.PaintingStyle.STROKE,
                 stroke_width=espessura,
             ),
@@ -272,7 +272,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
         padding=pad(h=14, v=10),
         bgcolor=T.SURFACE_ALT,
         border_radius=12,
-        border=borda(1, f"{T.PRIMARY}35"),
+        border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.21)),
         content=ft.Row(
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -361,13 +361,13 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             ft.Container(
                 padding=pad(h=8, v=3),
                 border_radius=6,
-                bgcolor=f"{T.RECEITA}18",
+                bgcolor=T.cor_com_opacidade(T.RECEITA, 0.09),
                 content=ft.Text(f"Rec. Acum: {formatar_moeda(rec_ac)}", size=11, weight=ft.FontWeight.BOLD, color=T.RECEITA),
             ),
             ft.Container(
                 padding=pad(h=8, v=3),
                 border_radius=6,
-                bgcolor=f"{T.DESPESA}18",
+                bgcolor=T.cor_com_opacidade(T.DESPESA, 0.09),
                 content=ft.Text(f"Desp. Acum: {formatar_moeda(desp_tot_ac)}", size=11, weight=ft.FontWeight.BOLD, color=T.DESPESA),
             ),
             *(
@@ -375,7 +375,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                     ft.Container(
                         padding=pad(h=8, v=3),
                         border_radius=6,
-                        bgcolor=f"{cor_inv_hv}22",
+                        bgcolor=T.cor_com_opacidade(cor_inv_hv, 0.13),
                         content=ft.Text(
                             f"🚀 Invest. Acum: {formatar_moeda(inv_ac)}",
                             size=11,
@@ -390,13 +390,13 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             ft.Container(
                 padding=pad(h=8, v=3),
                 border_radius=6,
-                bgcolor=f"{T.WARNING}18",
+                bgcolor=T.cor_com_opacidade(T.WARNING, 0.09),
                 content=ft.Text(f"Faturas Acum: {formatar_moeda(desp_crt_ac)}", size=11, weight=ft.FontWeight.BOLD, color=T.WARNING),
             ),
             ft.Container(
                 padding=pad(h=9, v=3),
                 border_radius=6,
-                bgcolor=f"{T.RECEITA}22" if saldo_ac >= 0 else (f"{cor_inv_hv}22" if eh_neg_aporte else f"{T.DESPESA}22"),
+                bgcolor=T.cor_com_opacidade(T.RECEITA, 0.13) if saldo_ac >= 0 else (T.cor_com_opacidade(cor_inv_hv, 0.13) if eh_neg_aporte else T.cor_com_opacidade(T.DESPESA, 0.13)),
                 border=borda(1.2, T.RECEITA if saldo_ac >= 0 else (cor_inv_hv if eh_neg_aporte else T.DESPESA)),
                 content=ft.Text(
                     f"Saldo Acumulado: {formatar_moeda(saldo_ac)}",
@@ -408,7 +408,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             ft.Container(
                 padding=pad(h=9, v=3),
                 border_radius=6,
-                bgcolor="#06B6D422" if menor_apos >= 0 else f"{T.DESPESA}22",
+                bgcolor=T.cor_com_opacidade("#06B6D4", 0.13) if menor_apos >= 0 else T.cor_com_opacidade(T.DESPESA, 0.13),
                 border=borda(1.2, "#06B6D4" if menor_apos >= 0 else T.DESPESA),
                 content=ft.Text(
                     f"🛡️ Teto Seguro: {formatar_moeda(teto_apos)}"
@@ -435,7 +435,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 ft.Container(
                     padding=pad(h=8, v=3),
                     border_radius=6,
-                    bgcolor=f"{cor_chip_vf}22",
+                    bgcolor=T.cor_com_opacidade(cor_chip_vf, 0.13),
                     content=ft.Text(
                         txt_chip_vf,
                         size=11,
@@ -453,7 +453,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                     ft.Container(
                         padding=pad(h=8, v=3),
                         border_radius=6,
-                        bgcolor=f"{T.INFO}22",
+                        bgcolor=T.cor_com_opacidade(T.INFO, 0.13),
                         content=ft.Text(
                             f"📦 {cx_n}: {formatar_moeda(cx_v)} ({cx_st})",
                             size=11,
@@ -567,11 +567,11 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
         if modo == "saidas":
             bg_celula, cor_borda_base = calcular_cor_heatmap_saida(desp_cons_d if ativo_visual else 0.0, maior_saida)
             if not ativo_visual:
-                bg_celula = f"{T.SURFACE_ALT}50"
+                bg_celula = T.cor_com_opacidade(T.SURFACE_ALT, 0.31)
         elif modo == "entradas":
             bg_celula, cor_borda_base = calcular_cor_heatmap_entrada(rec_d if ativo_visual else 0.0, maior_entrada)
             if not ativo_visual:
-                bg_celula = f"{T.SURFACE_ALT}50"
+                bg_celula = T.cor_com_opacidade(T.SURFACE_ALT, 0.31)
         else:
             # Modo Completo (estilo Imagem 1 + sutil heatmap)
             if desp_cons_d > 0 and rec_d == 0 and ativo_visual:
@@ -579,10 +579,10 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             elif rec_d > 0 and desp_cons_d == 0 and ativo_visual:
                 bg_celula, cor_borda_base = calcular_cor_heatmap_entrada(rec_d * 0.45, max(1.0, maior_entrada))
             elif inv_d > 0 and desp_cons_d == 0 and rec_d == 0 and ativo_visual:
-                bg_celula, cor_borda_base = (f"{cor_inv_suave}14", f"{cor_inv_suave}45")
+                bg_celula, cor_borda_base = (T.cor_com_opacidade(cor_inv_suave, 0.08), T.cor_com_opacidade(cor_inv_suave, 0.27))
             else:
-                bg_celula = T.SURFACE if ativo_visual else f"{T.SURFACE_ALT}45"
-                cor_borda_base = f"{T.PRIMARY}55" if (eh_parcial and ativo_visual) else T.BORDER
+                bg_celula = T.SURFACE if ativo_visual else T.cor_com_opacidade(T.SURFACE_ALT, 0.27)
+                cor_borda_base = T.cor_com_opacidade(T.PRIMARY, 0.33) if (eh_parcial and ativo_visual) else T.BORDER
 
         if eh_hoje:
             cor_borda_base = T.WARNING
@@ -693,7 +693,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 ft.Container(
                     padding=pad(h=3, v=1),
                     border_radius=5,
-                    bgcolor=f"{cor_ic_fat}25",
+                    bgcolor=T.cor_com_opacidade(cor_ic_fat, 0.15),
                     content=ft.Icon(
                         ft.Icons.CREDIT_CARD_ROUNDED,
                         size=10 if mobile else 12,
@@ -718,7 +718,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 ft.Container(
                     padding=pad(h=3, v=1),
                     border_radius=5,
-                    bgcolor=f"{cor_ic_cx}20",
+                    bgcolor=T.cor_com_opacidade(cor_ic_cx, 0.13),
                     tooltip="Provisão DemBox agendada",
                     content=ft.Icon(
                         ft.Icons.SAVINGS_ROUNDED,
@@ -745,7 +745,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                     padding=pad(h=4, v=1),
                     border_radius=5,
                     bgcolor=bg_rep,
-                    border=borda(0.8, f"{cor_rep}65"),
+                    border=borda(0.8, T.cor_com_opacidade(cor_rep, 0.40)),
                     tooltip="Repasse pendente de Perfil de Trabalho previsto nesta data",
                     content=ft.Text(
                         "⏳" if mobile else "⏳ Repasse",
@@ -770,7 +770,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 ft.Container(
                     padding=pad(h=4, v=1),
                     border_radius=5,
-                    bgcolor=f"{cor_garg}28",
+                    bgcolor=T.cor_com_opacidade(cor_garg, 0.16),
                     content=ft.Row(
                         spacing=2,
                         tight=True,
@@ -796,7 +796,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 ft.Container(
                     padding=pad(h=4, v=1),
                     border_radius=5,
-                    bgcolor=f"{cor_inv_suave}22",
+                    bgcolor=T.cor_com_opacidade(cor_inv_suave, 0.13),
                     tooltip="Aporte/Investimento antes da entrada do mês (não é estouro de despesa)",
                     content=ft.Row(
                         spacing=2,
@@ -835,7 +835,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
         cor_num_dia = (
             T.WARNING
             if eh_hoje
-            else (T.TEXT_PRIMARY if ativo_visual else f"{T.TEXT_MUTED}75")
+            else (T.TEXT_PRIMARY if ativo_visual else T.cor_com_opacidade(T.TEXT_MUTED, 0.46))
         )
 
         eh_multi_m = bool(pacote_calendario.get("eh_multi_mes", False))
@@ -1015,9 +1015,9 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 linhas_semanas.append(
                     ft.Container(
                         padding=pad(h=10, v=4),
-                        bgcolor=f"{T.PRIMARY}14",
+                        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08),
                         border_radius=8,
-                        border=borda(1, f"{T.PRIMARY}35"),
+                        border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.21)),
                         content=ft.Row(
                             spacing=6,
                             controls=[
@@ -1063,7 +1063,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             return ft.Container(
                 padding=pad(h=10, v=6),
                 border_radius=10,
-                bgcolor=f"{cor_m}22" if ativo else T.SURFACE_ALT,
+                bgcolor=T.cor_com_opacidade(cor_m, 0.13) if ativo else T.SURFACE_ALT,
                 border=borda(1, cor_m if ativo else T.BORDER),
                 ink=True,
                 on_click=lambda _, md=id_modo: (modo_heatmap.__setitem__(0, md), _construir_visao_calendario(), page.update()),
@@ -1099,7 +1099,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                             ft.Container(
                                 padding=pad(h=8, v=2),
                                 border_radius=8,
-                                bgcolor=f"{cor_inv_hdr}1F",
+                                bgcolor=T.cor_com_opacidade(cor_inv_hdr, 0.12),
                                 content=ft.Text(
                                     f"🚀 Investido: {formatar_moeda(inv_mes)}",
                                     size=11,
@@ -1192,7 +1192,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                                     ft.Container(
                                         padding=pad(h=8, v=5),
                                         border_radius=8,
-                                        bgcolor=f"{T.PRIMARY}18",
+                                        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
                                         ink=True,
                                         tooltip="Voltar para o mês atual",
                                         on_click=lambda _: (
@@ -1395,7 +1395,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                                     content=ft.ProgressBar(
                                         value=max(0.0, min(1.0, pct_c / 100.0)),
                                         color=cor_c,
-                                        bgcolor=f"{T.BORDER}55",
+                                        bgcolor=T.cor_com_opacidade(T.BORDER, 0.33),
                                         height=6,
                                         border_radius=4,
                                     ),
@@ -1504,7 +1504,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                                             ft.Container(
                                                 padding=pad(all_=7),
                                                 border_radius=8,
-                                                bgcolor=f"{cf.get('cartao_cor') or T.PRIMARY}20",
+                                                bgcolor=T.cor_com_opacidade(cf.get('cartao_cor') or T.PRIMARY, 0.13),
                                                 content=ft.Icon(
                                                     ft.Icons.CREDIT_CARD_ROUNDED,
                                                     color=cf.get("cartao_cor") or T.PRIMARY,
@@ -1532,7 +1532,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                             ft.ProgressBar(
                                 value=max(0.0, min(1.0, usado_pct / 100.0)),
                                 color=T.RECEITA if usado_pct < 70 else T.WARNING,
-                                bgcolor=f"{T.BORDER}55",
+                                bgcolor=T.cor_com_opacidade(T.BORDER, 0.33),
                                 height=6,
                                 border_radius=4,
                             ),
@@ -1649,9 +1649,9 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             chips_janelas.append(
                 ft.Container(
                     padding=pad(h=10, v=7),
-                    bgcolor=f"{cor_j}14" if eh_garg_m else T.BG,
+                    bgcolor=T.cor_com_opacidade(cor_j, 0.08) if eh_garg_m else T.BG,
                     border_radius=10,
-                    border=borda(1.4 if eh_garg_m else 1, f"{cor_j}75" if eh_garg_m else f"{cor_j}38"),
+                    border=borda(1.4 if eh_garg_m else 1, T.cor_com_opacidade(cor_j, 0.46) if eh_garg_m else T.cor_com_opacidade(cor_j, 0.22)),
                     content=ft.Column(
                         spacing=2,
                         tight=True,
@@ -1697,7 +1697,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             padding=pad(h=16, v=14),
             bgcolor=T.SURFACE,
             border_radius=16,
-            border=borda(1.2, f"{cor_status_prot}55"),
+            border=borda(1.2, T.cor_com_opacidade(cor_status_prot, 0.33)),
             content=ft.Column(
                 spacing=10,
                 controls=[
@@ -1714,7 +1714,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                                     ft.Container(
                                         padding=pad(all_=7),
                                         border_radius=9,
-                                        bgcolor=f"{cor_status_prot}1F",
+                                        bgcolor=T.cor_com_opacidade(cor_status_prot, 0.12),
                                         content=ft.Icon(ft.Icons.SHIELD_ROUNDED, color=cor_status_prot, size=18),
                                     ),
                                     ft.Column(
@@ -1738,8 +1738,8 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                             ft.Container(
                                 padding=pad(h=10, v=4),
                                 border_radius=16,
-                                bgcolor=f"{cor_status_prot}18",
-                                border=borda(1, f"{cor_status_prot}55"),
+                                bgcolor=T.cor_com_opacidade(cor_status_prot, 0.09),
+                                border=borda(1, T.cor_com_opacidade(cor_status_prot, 0.33)),
                                 content=ft.Text(
                                     txt_status_prot,
                                     size=11,
@@ -1773,7 +1773,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                                 padding=pad(h=12, v=8),
                                 bgcolor=T.BG,
                                 border_radius=10,
-                                border=borda(1, "#06B6D455"),
+                                border=borda(1, T.cor_com_opacidade("#06B6D4", 0.33)),
                                 content=ft.Column(
                                     spacing=2,
                                     controls=[
@@ -1792,7 +1792,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                                 padding=pad(h=12, v=8),
                                 bgcolor=T.BG,
                                 border_radius=10,
-                                border=borda(1, "#F59E0B55" if sobra_falsa_cal > 0 else T.BORDER),
+                                border=borda(1, T.cor_com_opacidade("#F59E0B", 0.33) if sobra_falsa_cal > 0 else T.BORDER),
                                 content=ft.Column(
                                     spacing=2,
                                     controls=[
@@ -2005,7 +2005,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
         cor_valor = T.RECEITA if eh_receita else T.DESPESA
 
         icone_tipo = ft.Icons.ARROW_UPWARD_ROUNDED if eh_receita else ft.Icons.ARROW_DOWNWARD_ROUNDED
-        cor_badge_tipo = f"{cor_valor}1A"
+        cor_badge_tipo = T.cor_com_opacidade(cor_valor, 0.10)
 
         categoria_info = item.get("categorias") or {}
         categoria_nome = item.get("categoria_nome") or categoria_info.get("nome", "Sem Categoria")
@@ -2032,8 +2032,8 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                         ft.Text(conta_nome, size=10, color=T.PRIMARY, weight=ft.FontWeight.BOLD),
                     ],
                 ),
-                bgcolor=f"{T.PRIMARY}1A",
-                border=borda(1, f"{T.PRIMARY}40"),
+                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.10),
+                border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.25)),
                 padding=pad(h=6, v=2),
                 border_radius=6,
                 tooltip="Pago via DemBox (não desconta novamente da conta bancária)",
@@ -2051,7 +2051,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             badge_origem,
             ft.Container(
                 content=ft.Text(categoria_nome, size=10, color=T.PRIMARY_SOFT, weight=ft.FontWeight.W_500),
-                bgcolor=f"{T.PRIMARY}18",
+                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
                 padding=pad(h=6, v=2),
                 border_radius=6,
             ),
@@ -2063,7 +2063,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             sub_badges.append(
                 ft.Container(
                     content=ft.Text(regra, size=10, color=cor_regra, weight=ft.FontWeight.W_600),
-                    bgcolor=f"{cor_regra}18",
+                    bgcolor=T.cor_com_opacidade(cor_regra, 0.09),
                     padding=pad(h=6, v=2),
                     border_radius=6,
                 )
@@ -2077,7 +2077,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             sub_badges.append(
                 ft.Container(
                     content=ft.Text(texto_parc, size=10, color=T.WARNING, weight=ft.FontWeight.W_500),
-                    bgcolor=f"{T.WARNING}15",
+                    bgcolor=T.cor_com_opacidade(T.WARNING, 0.08),
                     padding=pad(h=6, v=2),
                     border_radius=6,
                 )
@@ -2101,10 +2101,10 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                     ),
                 ],
             ),
-            bgcolor=f"{T.RECEITA}18" if eh_pago else f"{T.WARNING}18",
+            bgcolor=T.cor_com_opacidade(T.RECEITA, 0.09) if eh_pago else T.cor_com_opacidade(T.WARNING, 0.09),
             border_radius=12,
             padding=pad(h=8, v=4),
-            border=borda(1, f"{T.RECEITA}30" if eh_pago else f"{T.WARNING}30"),
+            border=borda(1, T.cor_com_opacidade(T.RECEITA, 0.19) if eh_pago else T.cor_com_opacidade(T.WARNING, 0.19)),
             tooltip="Clique para alterar status",
             on_click=lambda _, it=item: alternar_status_lancamento(it),
         )
@@ -2115,10 +2115,10 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
             sub_badges.append(
                 ft.Container(
                     content=ft.Text(rastreio_txt, size=10, color=cor_rast, weight=ft.FontWeight.BOLD),
-                    bgcolor=f"{cor_rast}18",
+                    bgcolor=T.cor_com_opacidade(cor_rast, 0.09),
                     padding=pad(h=6, v=2),
                     border_radius=6,
-                    border=borda(1, f"{cor_rast}40"),
+                    border=borda(1, T.cor_com_opacidade(cor_rast, 0.25)),
                 )
             )
 
@@ -2274,10 +2274,10 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                     ),
                 ],
             ),
-            bgcolor=f"{T.RECEITA}18" if eh_pago else f"{T.WARNING}18",
+            bgcolor=T.cor_com_opacidade(T.RECEITA, 0.09) if eh_pago else T.cor_com_opacidade(T.WARNING, 0.09),
             border_radius=8,
             padding=pad(h=7, v=3),
-            border=borda(1, f"{T.RECEITA}30" if eh_pago else f"{T.WARNING}30"),
+            border=borda(1, T.cor_com_opacidade(T.RECEITA, 0.19) if eh_pago else T.cor_com_opacidade(T.WARNING, 0.19)),
             tooltip="Clique para alterar status",
             on_click=lambda _, it=item: alternar_status_lancamento(it),
             ink=True,
@@ -2345,7 +2345,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                     ],
                 ),
                 padding=pad(h=16, v=10),
-                bgcolor=f"{T.PRIMARY}18" if ativo else "transparent",
+                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09) if ativo else "transparent",
                 border_radius=10,
                 ink=True,
                 on_click=lambda _, i=idx: _trocar_aba(i),
@@ -2531,7 +2531,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 ],
             ),
             padding=pad(h=12, v=7),
-            bgcolor=f"{T.PRIMARY}20" if eh_isolado else T.SURFACE_ALT,
+            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.13) if eh_isolado else T.SURFACE_ALT,
             border_radius=8,
             border=borda(1.2 if eh_isolado else 1, T.PRIMARY if eh_isolado else T.BORDER),
             ink=True,
@@ -2559,7 +2559,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 ],
             ),
             padding=pad(h=12, v=7),
-            bgcolor=f"{T.RECEITA}20" if not eh_isolado else T.SURFACE_ALT,
+            bgcolor=T.cor_com_opacidade(T.RECEITA, 0.13) if not eh_isolado else T.SURFACE_ALT,
             border_radius=8,
             border=borda(1.2 if not eh_isolado else 1, T.RECEITA if not eh_isolado else T.BORDER),
             ink=True,
@@ -2656,7 +2656,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 color=T.PRIMARY if ativo else T.TEXT_MUTED,
             ),
             padding=pad(h=12, v=6),
-            bgcolor=f"{T.PRIMARY}1A" if ativo else T.SURFACE_ALT,
+            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.10) if ativo else T.SURFACE_ALT,
             border_radius=16,
             border=borda(1, T.PRIMARY if ativo else T.BORDER),
             ink=True,

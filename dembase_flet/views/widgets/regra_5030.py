@@ -39,7 +39,7 @@ def _barra(label: str, gasto: float, orcamento: float, percentual: float, meta: 
                         ft.Text(f"de {formatar_moeda(orcamento)}", color=T.TEXT_MUTED, size=12),
                         ft.Container(
                             content=ft.Text(f"{percentual:.1f}%", color=cor, size=11, weight=ft.FontWeight.W_600),
-                            bgcolor=f"{cor}22", border_radius=20,
+                            bgcolor=T.cor_com_opacidade(cor, 0.13), border_radius=20,
                             padding=pad(h=8, v=3),
                         ),
                     ]),

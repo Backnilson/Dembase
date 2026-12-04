@@ -103,7 +103,7 @@ def _card_base_grafico(
             controls=[
                 ft.Container(
                     content=ft.Icon(icone, color=cor_icone, size=18),
-                    bgcolor=f"{cor_icone}1F",
+                    bgcolor=T.cor_com_opacidade(cor_icone, 0.12),
                     border_radius=10,
                     padding=pad(all_=8),
                 ),
@@ -163,7 +163,7 @@ def _estado_vazio(mensagem: str, icone=ft.Icons.INSERT_CHART_OUTLINED_ROUNDED) -
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
             spacing=8,
             controls=[
-                ft.Icon(icone, color=f"{T.TEXT_MUTED}70", size=34),
+                ft.Icon(icone, color=T.cor_com_opacidade(T.TEXT_MUTED, 0.44), size=34),
                 ft.Text(
                     mensagem,
                     color=T.TEXT_MUTED,
@@ -210,7 +210,7 @@ def _chip_acao_header(label: str, cor: str, on_click) -> ft.Container:
     """Pílula clicável no canto superior direito do card de gráfico."""
     return ft.Container(
         padding=pad(h=10, v=4),
-        bgcolor=f"{cor}18",
+        bgcolor=T.cor_com_opacidade(cor, 0.09),
         border_radius=12,
         on_click=on_click,
         ink=True,
@@ -403,9 +403,9 @@ def _abrir_modal_abastecer_rapido(page: ft.Page, caixinha: dict, pacote: dict):
                     dd_pote,
                     ft.Container(
                         padding=pad(h=10, v=8),
-                        bgcolor=f"{T.PRIMARY}12",
+                        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.07),
                         border_radius=8,
-                        border=borda(1, f"{T.PRIMARY}30"),
+                        border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.19)),
                         content=ft.Row([
                             ft.Icon(ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED, color=T.PRIMARY, size=16),
                             ft.Text(
@@ -675,6 +675,7 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
                 status_lbl = f"Falta {formatar_moeda(falta_c)} ({pct_conq * 100:.0f}%)"
                 cor_status = T.INFO if guardado_c > 0 else T.TEXT_MUTED
             val_barra = pct_conq
+            # Evita duplicação da mensagem 'Agendado' (exibida uma única vez no badge dedicado abaixo)
             txt_rodape_esq = f"Guardado: {formatar_moeda(guardado_c)} · {status_lbl}"
         else:
             if previsto_c > 0:
@@ -783,10 +784,10 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
                 content=ft.Row(
                     spacing=3,
                     tight=True,
-                    controls=[
-                        ft.Icon(ft.Icons.ADD_ROUNDED, color=T.PRIMARY, size=13),
-                        ft.Text("Abastecer / Agendar", color=T.PRIMARY, size=10.5, weight=ft.FontWeight.BOLD),
-                    ],
+                        controls=[
+                            ft.Icon(ft.Icons.ADD_ROUNDED, color=T.PRIMARY, size=13),
+                            ft.Text("Guardar / Agendar" if eh_divida else "Abastecer / Agendar", color=T.PRIMARY, size=10.5, weight=ft.FontWeight.BOLD),
+                        ],
                 ),
             )
         )
@@ -811,12 +812,15 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
                 )
             )
 
+        valor_topo_principal = guardado_c if eh_divida else saldo_c
+        valor_topo_base = (meta_c if meta_c > 0 else provisionado_c) if eh_divida else provisionado_c
+
         itens_ui.append(
             ft.Container(
                 padding=pad(h=10, v=9),
                 bgcolor=T.SURFACE_ALT,
                 border_radius=11,
-                border=borda(1, f"{cor_c}30" if saldo_c > 0 else T.BORDER),
+                border=borda(1, T.cor_com_opacidade(cor_c, 0.19) if valor_topo_principal > 0 else T.BORDER),
                 on_click=lambda _: navegar(page, ROTA_CAIXINHAS),
                 ink=True,
                 content=ft.Column(
@@ -832,7 +836,7 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
                                     controls=[
                                         ft.Container(
                                             padding=pad(all_=6),
-                                            bgcolor=f"{cor_c}1F",
+                                            bgcolor=T.cor_com_opacidade(cor_c, 0.12),
                                             border_radius=8,
                                             content=ft.Icon(icone_c, color=cor_c, size=15),
                                         ),
@@ -857,7 +861,7 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
                                                             padding=pad(h=6, v=1.5),
                                                             bgcolor=pote_bg_adapt,
                                                             border_radius=6,
-                                                            border=borda(1, f"{pote_txt_adapt}50"),
+                                                            border=borda(1, T.cor_com_opacidade(pote_txt_adapt, 0.31)),
                                                             content=ft.Row(
                                                                 spacing=3,
                                                                 tight=True,
@@ -883,13 +887,13 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
                                             horizontal_alignment=ft.CrossAxisAlignment.END,
                                             controls=[
                                                 ft.Text(
-                                                    formatar_moeda(saldo_c),
-                                                    color=T.DESPESA if saldo_c < -0.005 else (T.PRIMARY if saldo_c > 0 else T.TEXT_MUTED),
+                                                    formatar_moeda(valor_topo_principal),
+                                                    color=T.DESPESA if valor_topo_principal < -0.005 else (T.PRIMARY if valor_topo_principal > 0 else T.TEXT_MUTED),
                                                     size=13,
                                                     weight=ft.FontWeight.BOLD,
                                                 ),
                                                 ft.Text(
-                                                    f"de {formatar_moeda(provisionado_c)}",
+                                                    f"de {formatar_moeda(valor_topo_base)}",
                                                     color=T.TEXT_MUTED,
                                                     size=10,
                                                 ),
@@ -906,18 +910,23 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
                             height=5,
                             border_radius=3,
                         ),
-                        ft.Row(
-                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                            controls=[
-                                ft.Text(
-                                    txt_rodape_esq,
-                                    color=cor_status,
-                                    size=10.5,
-                                    weight=ft.FontWeight.W_500,
-                                ),
-                                ft.Row(spacing=5, tight=True, controls=acoes_rapidas_item),
-                            ],
+                        ft.Text(
+                            txt_rodape_esq,
+                            color=cor_status,
+                            size=10.5,
+                            weight=ft.FontWeight.W_500,
+                        ),
+                        *(
+                            [
+                                ft.Row(
+                                    spacing=6,
+                                    run_spacing=6,
+                                    wrap=True,
+                                    controls=acoes_rapidas_item,
+                                )
+                            ]
+                            if acoes_rapidas_item
+                            else []
                         ),
                         *(
                             [
@@ -1088,7 +1097,7 @@ def _render_despesas_categoria(page: ft.Page, pacote: dict, meta: dict) -> ft.Co
                         ft.ProgressBar(
                             value=min(1.0, max(0.0, perc / 100.0)),
                             color=cor,
-                            bgcolor=f"{T.BORDER}50",
+                            bgcolor=T.cor_com_opacidade(T.BORDER, 0.31),
                             height=5,
                             border_radius=3,
                         ),
@@ -1210,14 +1219,14 @@ def _render_fluxo_diario(page: ft.Page, pacote: dict, meta: dict) -> ft.Containe
                                     ft.Container(
                                         width=7,
                                         height=h_rec,
-                                        bgcolor=T.RECEITA if rec > 0 else f"{T.BORDER}40",
+                                        bgcolor=T.RECEITA if rec > 0 else T.cor_com_opacidade(T.BORDER, 0.25),
                                         border_radius=3,
                                         animate=ft.Animation(300, ft.AnimationCurve.DECELERATE),
                                     ),
                                     ft.Container(
                                         width=7,
                                         height=h_desp,
-                                        bgcolor=T.DESPESA if desp > 0 else f"{T.BORDER}40",
+                                        bgcolor=T.DESPESA if desp > 0 else T.cor_com_opacidade(T.BORDER, 0.25),
                                         border_radius=3,
                                         animate=ft.Animation(300, ft.AnimationCurve.DECELERATE),
                                     ),
@@ -1385,7 +1394,7 @@ def _render_balanco_semestral(page: ft.Page, pacote: dict, meta: dict) -> ft.Con
                                         ft.Text(f"-{formatar_moeda(desp)}", color=T.DESPESA, size=11),
                                         ft.Container(
                                             padding=pad(h=6, v=2),
-                                            bgcolor=f"{cor_saldo}1A",
+                                            bgcolor=T.cor_com_opacidade(cor_saldo, 0.10),
                                             border_radius=6,
                                             content=ft.Text(
                                                 formatar_moeda(saldo),
@@ -1401,14 +1410,14 @@ def _render_balanco_semestral(page: ft.Page, pacote: dict, meta: dict) -> ft.Con
                         ft.ProgressBar(
                             value=min(1.0, max(0.0, rec / max_v)),
                             color=T.RECEITA,
-                            bgcolor=f"{T.BORDER}40",
+                            bgcolor=T.cor_com_opacidade(T.BORDER, 0.25),
                             height=4,
                             border_radius=2,
                         ),
                         ft.ProgressBar(
                             value=min(1.0, max(0.0, desp / max_v)),
                             color=T.DESPESA,
-                            bgcolor=f"{T.BORDER}40",
+                            bgcolor=T.cor_com_opacidade(T.BORDER, 0.25),
                             height=4,
                             border_radius=2,
                         ),
@@ -1501,7 +1510,7 @@ def _render_receitas_categoria(page: ft.Page, pacote: dict, meta: dict) -> ft.Co
                         ft.ProgressBar(
                             value=min(1.0, max(0.0, perc / 100.0)),
                             color=cor,
-                            bgcolor=f"{T.BORDER}50",
+                            bgcolor=T.cor_com_opacidade(T.BORDER, 0.31),
                             height=5,
                             border_radius=3,
                         ),
@@ -1586,7 +1595,7 @@ def _render_formas_e_cartoes(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
                 ft.ProgressBar(
                     value=min(1.0, max(0.0, pct_cartao)),
                     color=T.DESPESA if pct_cartao > 0.8 else T.WARNING,
-                    bgcolor=f"{T.BORDER}50",
+                    bgcolor=T.cor_com_opacidade(T.BORDER, 0.31),
                     height=6,
                     border_radius=4,
                 ),

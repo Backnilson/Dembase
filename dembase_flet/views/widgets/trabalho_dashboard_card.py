@@ -10,7 +10,8 @@ Card Resumo Discreto de Perfis de Trabalho para o Dashboard Principal.
 """
 from __future__ import annotations
 
-from typing import Callable, Optional
+import math
+from typing import Any, Callable, Optional
 
 import flet as ft
 
@@ -19,6 +20,17 @@ from core.theme import pad, borda
 from core import theme_tokens as TT
 from core.constants import formatar_moeda
 from core.responsive import is_mobile
+from core.trabalho import formatar_titulo_perfil_trabalho
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    if val is None:
+        return default
+    try:
+        f = float(val)
+    except (TypeError, ValueError):
+        return default
+    return f if math.isfinite(f) else default
 
 
 def _cor_tipo_trabalho(tipo: str | None) -> tuple[str, str]:
@@ -26,7 +38,7 @@ def _cor_tipo_trabalho(tipo: str | None) -> tuple[str, str]:
     t = str(tipo or "").strip().lower()
     if t == "servicos":
         cor = "#C084FC" if T.IS_DARK else "#7C3AED"
-        return cor, "🎧"
+        return cor, "💼"
     cor = "#38BDF8" if T.IS_DARK else "#0284C7"
     return cor, "🏍️"
 
@@ -83,7 +95,7 @@ def criar_card_resumo_trabalho(
     mobile = is_mobile(page)
 
     # Totais consolidados (com fallback para soma dos perfis)
-    bruto = float(
+    bruto = _safe_float(
         resumo.get("total_receita")
         if resumo.get("total_receita") is not None
         else resumo.get("faturamento_bruto")
@@ -91,11 +103,11 @@ def criar_card_resumo_trabalho(
         else resumo.get("total_receitas")
         if resumo.get("total_receitas") is not None
         else sum(
-            float(p.get("receita_bruta", p.get("faturamento_bruto", p.get("total_receitas", p.get("receitas", 0)))) or 0)
+            _safe_float(p.get("receita_bruta", p.get("faturamento_bruto", p.get("total_receitas", p.get("receitas", 0)))))
             for p in perfis
         )
     )
-    despesas = float(
+    despesas = _safe_float(
         resumo.get("total_despesa")
         if resumo.get("total_despesa") is not None
         else resumo.get("despesas_operacionais")
@@ -103,11 +115,11 @@ def criar_card_resumo_trabalho(
         else resumo.get("total_despesas")
         if resumo.get("total_despesas") is not None
         else sum(
-            float(p.get("despesas_operacionais", p.get("total_despesas", p.get("despesas", 0))) or 0)
+            _safe_float(p.get("despesas_operacionais", p.get("total_despesas", p.get("despesas", 0))))
             for p in perfis
         )
     )
-    lucro = float(
+    lucro = _safe_float(
         resumo.get("total_lucro")
         if resumo.get("total_lucro") is not None
         else resumo.get("lucro_liquido")
@@ -116,13 +128,13 @@ def criar_card_resumo_trabalho(
         if resumo.get("lucro") is not None
         else (bruto - despesas)
     )
-    a_receber = float(
+    a_receber = _safe_float(
         resumo.get("total_pendente")
         if resumo.get("total_pendente") is not None
         else resumo.get("a_receber_pendente")
         if resumo.get("a_receber_pendente") is not None
         else sum(
-            float(p.get("receita_pendente", p.get("a_receber_pendente", p.get("total_pendente", 0))) or 0)
+            _safe_float(p.get("receita_pendente", p.get("a_receber_pendente", p.get("total_pendente", 0))))
             for p in perfis
         )
     )
@@ -132,12 +144,23 @@ def criar_card_resumo_trabalho(
 
     primeiro = perfis[0]
     primeiro_id = str(primeiro.get("id") or primeiro.get("perfil_trabalho_id") or "")
-    cor_tipo, emoji_padrao = _cor_tipo_trabalho(primeiro.get("tipo"))
+    cor_tipo, _ = _cor_tipo_trabalho(primeiro.get("tipo"))
     cor_destaque = TT.adaptar_cor(primeiro.get("cor") or cor_tipo)
-    emoji_header = str(primeiro.get("icone") or emoji_padrao).strip() or "💼"
+    primeiro_titulo = formatar_titulo_perfil_trabalho(primeiro.get("nome"), primeiro.get("membro_nome"))
+    icone_header_ctrl = (
+        TT.criar_icone_perfil_trabalho(
+            icone_salvo=primeiro.get("icone"),
+            tipo=primeiro.get("tipo"),
+            nome=primeiro_titulo,
+            cor=cor_destaque,
+            size=19,
+        )
+        if len(perfis) == 1
+        else ft.Icon(ft.Icons.WORK_ROUNDED, color=cor_destaque, size=19)
+    )
 
     titulo_card = (
-        str(primeiro.get("nome") or "Perfil de Trabalho")
+        primeiro_titulo
         if len(perfis) == 1
         else f"Perfis de Trabalho ({len(perfis)})"
     )
@@ -187,7 +210,7 @@ def criar_card_resumo_trabalho(
             padding=pad(h=10, v=6),
             border_radius=10,
             bgcolor=TT.estilo_badge_adaptativo(cor_destaque)[0],
-            border=borda(1, f"{cor_destaque}45"),
+            border=borda(1, T.cor_com_opacidade(cor_destaque, 0.27)),
             ink=True,
             on_click=lambda _, pid=primeiro_id: _navegar_perfil(page, pid, on_abrir_perfil),
             content=ft.Row(
@@ -221,16 +244,22 @@ def criar_card_resumo_trabalho(
         chips_perfis: list[ft.Control] = []
         for p in perfis:
             pid = str(p.get("id") or p.get("perfil_trabalho_id") or "")
-            p_nome = str(p.get("nome") or "Trabalho")
-            p_cor_base, p_emo_pad = _cor_tipo_trabalho(p.get("tipo"))
+            p_nome = formatar_titulo_perfil_trabalho(p.get("nome"), p.get("membro_nome"))
+            p_cor_base, _ = _cor_tipo_trabalho(p.get("tipo"))
             p_cor = TT.adaptar_cor(p.get("cor") or p_cor_base)
-            p_emo = str(p.get("icone") or p_emo_pad).strip() or "💼"
-            p_lucro = float(
+            p_icone_ctrl = TT.criar_icone_perfil_trabalho(
+                icone_salvo=p.get("icone"),
+                tipo=p.get("tipo"),
+                nome=p_nome,
+                cor=p_cor,
+                size=15,
+            )
+            p_lucro = _safe_float(
                 p.get("lucro_liquido")
                 if p.get("lucro_liquido") is not None
                 else (
-                    float(p.get("faturamento_bruto", p.get("total_receitas", 0)) or 0)
-                    - float(p.get("despesas_operacionais", p.get("total_despesas", 0)) or 0)
+                    _safe_float(p.get("faturamento_bruto", p.get("total_receitas", 0)))
+                    - _safe_float(p.get("despesas_operacionais", p.get("total_despesas", 0)))
                 )
             )
             p_bg, p_txt = TT.estilo_badge_adaptativo(p_cor)
@@ -239,7 +268,7 @@ def criar_card_resumo_trabalho(
                     padding=pad(h=10, v=5),
                     border_radius=10,
                     bgcolor=p_bg,
-                    border=borda(1, f"{p_cor}40"),
+                    border=borda(1, T.cor_com_opacidade(p_cor, 0.25)),
                     ink=True,
                     on_click=lambda _, _pid=pid: _navegar_perfil(page, _pid, on_abrir_perfil),
                     content=ft.Row(
@@ -247,7 +276,7 @@ def criar_card_resumo_trabalho(
                         tight=True,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
-                            ft.Text(p_emo, size=13),
+                            p_icone_ctrl,
                             ft.Text(p_nome, size=12, weight=ft.FontWeight.W_600, color=T.TEXT_PRIMARY),
                             ft.Text(
                                 formatar_moeda(p_lucro),
@@ -277,7 +306,7 @@ def criar_card_resumo_trabalho(
                         border_radius=10,
                         bgcolor=TT.estilo_badge_adaptativo(cor_destaque)[0],
                         alignment=ft.Alignment(0, 0),
-                        content=ft.Text(emoji_header, size=18),
+                        content=icone_header_ctrl,
                     ),
                     ft.Column(
                         spacing=1,

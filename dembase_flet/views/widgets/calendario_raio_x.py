@@ -342,7 +342,7 @@ def construir_sparkline_saldo_acumulado(
                 y1=zero_y,
                 x2=largura - pad_x,
                 y2=zero_y,
-                paint=ft.Paint(color=f"{T.BORDER}99", stroke_width=1, style=ft.PaintingStyle.STROKE),
+                paint=ft.Paint(color=T.cor_com_opacidade(T.BORDER, 0.60), stroke_width=1, style=ft.PaintingStyle.STROKE),
             )
         )
 
@@ -400,7 +400,7 @@ def construir_sparkline_saldo_acumulado(
                 x=pt_gargalo[0],
                 y=pt_gargalo[1],
                 radius=6.0,
-                paint=ft.Paint(color=f"{T.DESPESA}55", stroke_width=1.5, style=ft.PaintingStyle.STROKE),
+                paint=ft.Paint(color=T.cor_com_opacidade(T.DESPESA, 0.33), stroke_width=1.5, style=ft.PaintingStyle.STROKE),
             )
         )
 
@@ -491,9 +491,9 @@ def construir_painel_raio_x(
         itens_raio_x.append(
             ft.Container(
                 padding=pad(h=10, v=6),
-                bgcolor=f"{T.TEXT_MUTED}18",
+                bgcolor=T.cor_com_opacidade(T.TEXT_MUTED, 0.09),
                 border_radius=8,
-                border=borda(1, f"{T.TEXT_MUTED}44"),
+                border=borda(1, T.cor_com_opacidade(T.TEXT_MUTED, 0.27)),
                 content=ft.Row([
                     ft.Icon(ft.Icons.INFO_OUTLINE_ROUNDED, size=15, color=T.TEXT_MUTED),
                     ft.Text(
@@ -509,7 +509,7 @@ def construir_painel_raio_x(
         itens_raio_x.append(
             ft.Container(
                 padding=pad(h=12, v=8),
-                bgcolor=f"{T.DESPESA}1A",
+                bgcolor=T.cor_com_opacidade(T.DESPESA, 0.10),
                 border_radius=8,
                 border=borda(1.2, T.DESPESA),
                 content=ft.Row([
@@ -529,9 +529,9 @@ def construir_painel_raio_x(
         itens_raio_x.append(
             ft.Container(
                 padding=pad(h=10, v=6),
-                bgcolor=f"{T.WARNING}18",
+                bgcolor=T.cor_com_opacidade(T.WARNING, 0.09),
                 border_radius=8,
-                border=borda(1, f"{T.WARNING}55"),
+                border=borda(1, T.cor_com_opacidade(T.WARNING, 0.33)),
                 content=ft.Row([
                     ft.Icon(ft.Icons.WARNING_ROUNDED, size=15, color=T.WARNING),
                     ft.Text("Saldo acumulado em alerta negativo nesta data.", size=11, weight=ft.FontWeight.BOLD, color=T.WARNING),
@@ -549,7 +549,7 @@ def construir_painel_raio_x(
             content=ft.Row([
                 ft.Container(
                     width=42, height=42,
-                    bgcolor=f"{cor_saldo_ac}1E",
+                    bgcolor=T.cor_com_opacidade(cor_saldo_ac, 0.12),
                     border_radius=10,
                     alignment=ft.Alignment(0, 0),
                     content=ft.Icon(ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED, color=cor_saldo_ac, size=22),
@@ -583,7 +583,7 @@ def construir_painel_raio_x(
             content=ft.Row([
                 ft.Container(
                     width=42, height=42,
-                    bgcolor=f"{cor_teto}1E",
+                    bgcolor=T.cor_com_opacidade(cor_teto, 0.12),
                     border_radius=10,
                     alignment=ft.Alignment(0, 0),
                     content=ft.Icon(ft.Icons.SHIELD_ROUNDED, color=cor_teto, size=22),
@@ -608,9 +608,9 @@ def construir_painel_raio_x(
                 ft.Container(
                     col={"xs": 12, "sm": 6},
                     padding=pad(all_=10),
-                    bgcolor=f"{T.RECEITA}10",
+                    bgcolor=T.cor_com_opacidade(T.RECEITA, 0.06),
                     border_radius=10,
-                    border=borda(1, f"{T.RECEITA}30"),
+                    border=borda(1, T.cor_com_opacidade(T.RECEITA, 0.19)),
                     content=ft.Column([
                         ft.Row([
                             ft.Icon(ft.Icons.ARROW_UPWARD_ROUNDED, color=T.RECEITA, size=15),
@@ -622,9 +622,9 @@ def construir_painel_raio_x(
                 ft.Container(
                     col={"xs": 12, "sm": 6},
                     padding=pad(all_=10),
-                    bgcolor=f"{T.DESPESA}10",
+                    bgcolor=T.cor_com_opacidade(T.DESPESA, 0.06),
                     border_radius=10,
-                    border=borda(1, f"{T.DESPESA}30"),
+                    border=borda(1, T.cor_com_opacidade(T.DESPESA, 0.19)),
                     content=ft.Column([
                         ft.Row([
                             ft.Icon(ft.Icons.ARROW_DOWNWARD_ROUNDED, color=T.DESPESA, size=15),
@@ -676,9 +676,9 @@ def construir_painel_raio_x(
             itens_raio_x.append(
                 ft.Container(
                     padding=pad(h=10, v=8),
-                    bgcolor=f"{cor_vf}14",
+                    bgcolor=T.cor_com_opacidade(cor_vf, 0.08),
                     border_radius=8,
-                    border=borda(1, f"{cor_vf}40"),
+                    border=borda(1, T.cor_com_opacidade(cor_vf, 0.25)),
                     ink=True,
                     on_click=lambda _: on_click_fatura() if on_click_fatura else None,
                     content=ft.Row(
@@ -826,9 +826,9 @@ def abrir_modal_raio_x_dia(
         itens_modal.append(
             ft.Container(
                 padding=pad(h=12, v=10),
-                bgcolor=f"{cor_vf}15",
+                bgcolor=T.cor_com_opacidade(cor_vf, 0.08),
                 border_radius=10,
-                border=borda(1, f"{cor_vf}45"),
+                border=borda(1, T.cor_com_opacidade(cor_vf, 0.27)),
                 ink=True,
                 on_click=lambda _: _ir_cartoes_act(),
                 content=ft.Row(
@@ -922,9 +922,9 @@ def abrir_modal_raio_x_dia(
             if m_nome:
                 badge_membro = ft.Container(
                     padding=pad(h=6, v=2),
-                    bgcolor=f"{m_cor}1A",
+                    bgcolor=T.cor_com_opacidade(m_cor, 0.10),
                     border_radius=4,
-                    border=borda(1, f"{m_cor}40"),
+                    border=borda(1, T.cor_com_opacidade(m_cor, 0.25)),
                     content=ft.Row([
                         ft.Icon(ft.Icons.FAVORITE_ROUNDED if m_icone == "favorite" else ft.Icons.PERSON_ROUNDED, size=10, color=m_cor),
                         ft.Text(m_nome, size=10, color=m_cor, weight=ft.FontWeight.W_600),
@@ -956,9 +956,9 @@ def abrir_modal_raio_x_dia(
                 linha_titulo.append(
                     ft.Container(
                         padding=pad(h=6, v=2),
-                        bgcolor=f"{cor_inv_modal}1F",
+                        bgcolor=T.cor_com_opacidade(cor_inv_modal, 0.12),
                         border_radius=4,
-                        border=borda(1, f"{cor_inv_modal}45"),
+                        border=borda(1, T.cor_com_opacidade(cor_inv_modal, 0.27)),
                         content=ft.Text(
                             tag_comp_it or "Investido",
                             size=9.5,
@@ -987,7 +987,7 @@ def abrir_modal_raio_x_dia(
                                     ft.Container(
                                         padding=pad(all_=8),
                                         border_radius=8,
-                                        bgcolor=f"{cor_icone_box}1A",
+                                        bgcolor=T.cor_com_opacidade(cor_icone_box, 0.10),
                                         content=ft.Icon(
                                             icone_modal,
                                             color=cor_icone_box,
@@ -1041,7 +1041,7 @@ def abrir_modal_raio_x_dia(
             ft.Container(
                 col={"xs": 6, "sm": 3},
                 padding=pad(h=10, v=8),
-                bgcolor=f"{T.RECEITA}14",
+                bgcolor=T.cor_com_opacidade(T.RECEITA, 0.08),
                 border_radius=8,
                 content=ft.Column(
                     spacing=1,
@@ -1054,7 +1054,7 @@ def abrir_modal_raio_x_dia(
             ft.Container(
                 col={"xs": 6, "sm": 3},
                 padding=pad(h=10, v=8),
-                bgcolor=f"{T.DESPESA}14",
+                bgcolor=T.cor_com_opacidade(T.DESPESA, 0.08),
                 border_radius=8,
                 content=ft.Column(
                     spacing=1,
@@ -1067,7 +1067,7 @@ def abrir_modal_raio_x_dia(
             ft.Container(
                 col={"xs": 6, "sm": 3},
                 padding=pad(h=10, v=8),
-                bgcolor=f"{T.WARNING}14",
+                bgcolor=T.cor_com_opacidade(T.WARNING, 0.08),
                 border_radius=8,
                 content=ft.Column(
                     spacing=1,
@@ -1104,7 +1104,7 @@ def abrir_modal_raio_x_dia(
         tag_status_topo.append(
             ft.Container(
                 padding=pad(h=8, v=3),
-                bgcolor=f"{T.DESPESA}1F",
+                bgcolor=T.cor_com_opacidade(T.DESPESA, 0.12),
                 border_radius=6,
                 border=borda(1, T.DESPESA),
                 content=ft.Row(

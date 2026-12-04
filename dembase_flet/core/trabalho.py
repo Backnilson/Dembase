@@ -32,7 +32,7 @@ CORES_PADRAO_POR_TIPO: dict[str, str] = {
 
 ICONES_PADRAO_POR_TIPO: dict[str, str] = {
     "veiculo_app": "two_wheeler",
-    "servicos": "headphones",
+    "servicos": "work",
 }
 
 MODULOS_EXTRAS_CHAVES: tuple[str, ...] = (
@@ -77,6 +77,51 @@ FONTES_SUGERIDAS_POR_TIPO: dict[str, list[dict[str, Any]]] = {
         {"nome": "Particular", "cor": "#10B981", "prazo_repasse_dias": 0, "ordem": 2},
     ],
 }
+
+
+def _normalizar_texto_cmp(texto: str | None) -> str:
+    import unicodedata
+    s = str(texto or "").strip().lower()
+    return "".join(
+        ch for ch in unicodedata.normalize("NFD", s)
+        if unicodedata.category(ch) != "Mn"
+    )
+
+
+def formatar_titulo_perfil_trabalho(
+    nome_perfil: str | None,
+    membro_nome: str | None = None,
+) -> str:
+    """
+    Formata o título de exibição de um Perfil de Trabalho sem duplicar o nome do
+    proprietário (ex: 'Lucas' + 'Lucas · Motoboy' -> 'Lucas · Motoboy';
+    'Lucas' + 'Motoboy' -> 'Lucas · Motoboy').
+    """
+    nome_p = str(nome_perfil or "").strip()
+    dono = str(membro_nome or "").strip()
+
+    if not nome_p:
+        return dono or "Perfil de Trabalho"
+    if not dono:
+        return nome_p
+
+    # Remove eventual duplicação já persistida (ex: "Lucas · Lucas · Motoboy")
+    partes = [p.strip() for p in nome_p.split("·") if p.strip()]
+    dono_norm = _normalizar_texto_cmp(dono)
+    while len(partes) >= 2 and _normalizar_texto_cmp(partes[0]) == dono_norm and _normalizar_texto_cmp(partes[1]) == dono_norm:
+        partes.pop(0)
+    nome_p = " · ".join(partes) if partes else nome_p
+
+    nome_norm = _normalizar_texto_cmp(nome_p)
+    if nome_norm == dono_norm:
+        return nome_p
+
+    separadores = (" · ", "·", " - ", " – ", " — ", " / ", ": ", " | ", " ")
+    for sep in separadores:
+        if nome_norm.startswith(dono_norm + sep):
+            return nome_p
+
+    return f"{dono} · {nome_p}"
 
 
 def _to_float(valor: Any, default: float = 0.0) -> float:
@@ -533,6 +578,7 @@ def montar_payloads_fechamento_dia(
 
         payload_rec: dict[str, Any] = {
             "tipo": "Receita",
+            "subtipo": "Receita",
             "descricao": descricao,
             "valor": valor,
             "data": data_lancamento,
@@ -547,7 +593,7 @@ def montar_payloads_fechamento_dia(
             "membro_id": membro_id or None,
             "perfil_trabalho_id": perfil_id,
             "fonte_trabalho_id": fonte_id,
-            "fonte_importacao": "fechamento_trabalho",
+            "fonte_importacao": "manual",
         }
         lancamentos_receita.append(payload_rec)
 
@@ -577,6 +623,7 @@ def montar_payloads_fechamento_dia(
         descricao = str(desp.get("descricao") or f"Despesa {nome_perfil}").strip()
         payload_desp: dict[str, Any] = {
             "tipo": "Despesa",
+            "subtipo": "Consumo Caixinha" if caixinha_id else "Despesa",
             "descricao": descricao,
             "valor": valor,
             "data": data_iso,
@@ -592,7 +639,7 @@ def montar_payloads_fechamento_dia(
             "regra": str(desp.get("regra") or "Essencial").strip(),
             "membro_id": membro_id or None,
             "perfil_trabalho_id": perfil_id,
-            "fonte_importacao": "fechamento_trabalho",
+            "fonte_importacao": "manual",
         }
         if caixinha_id:
             payload_desp["subtipo"] = "Consumo Caixinha"

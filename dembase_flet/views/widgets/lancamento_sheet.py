@@ -864,6 +864,48 @@ def abrir_lancamento(
             if not state.eh_caixinha:
                 state.caixinha_id = form._obter_caixinha_id(state.caixinha_id) if (state.eh_despesa and state.caixinha_id) else None
 
+        # Sync Bidirecional de Provisão Pendente de Dívida (valor 0 = Pular mês; troca de mês = Cascata vs Acumular)
+        eh_prov_divida_pend = False
+        cid_div_edit = None
+        dt_orig_div = None
+        if (
+            is_edicao
+            and isinstance(lancamento, dict)
+            and lancamento.get("caixinha_id")
+            and str(lancamento.get("subtipo") or "").strip().lower() == "provisionamento"
+            and str(lancamento.get("status") or "").strip().lower() == "pendente"
+        ):
+            try:
+                from core.dembox_divida import eh_modalidade_divida
+                cx_chk = db.obter_caixinha(str(lancamento.get("caixinha_id")))
+                if cx_chk and eh_modalidade_divida(cx_chk.get("modalidade")):
+                    eh_prov_divida_pend = True
+                    cid_div_edit = str(lancamento.get("caixinha_id"))
+                    dt_raw_o = str(lancamento.get("data_vencimento") or lancamento.get("data") or "")[:10]
+                    if len(dt_raw_o) == 10:
+                        dt_orig_div = datetime.fromisoformat(dt_raw_o).date()
+            except Exception:
+                eh_prov_divida_pend = False
+
+        if eh_prov_divida_pend and state.valor <= 0.005 and cid_div_edit and state.lancamento_id:
+            try:
+                db.rebalancear_parcela_divida(
+                    caixinha_id=cid_div_edit,
+                    lancamento_id=str(state.lancamento_id),
+                    novo_valor=0.0,
+                )
+                fechar()
+                mostrar_feedback(
+                    page,
+                    "Mês marcado como pulado na dívida! Saldo redistribuído automaticamente nos meses finais.",
+                    "sucesso",
+                )
+                if callable(on_saved):
+                    on_saved()
+            except Exception as ex_pul:
+                mostrar_feedback(page, f"Erro ao pular mês da dívida: {ex_pul}", "erro")
+            return
+
         valido, erro_msg = state.validar()
         if not valido:
             mostrar_feedback(page, erro_msg or "Verifique os campos obrigatórios.", "alerta")
@@ -884,6 +926,66 @@ def abrir_lancamento(
                 page.update()
             except Exception:
                 pass
+
+        # Sync Bidirecional: mudança de mês de provisão pendente de dívida
+        if (
+            eh_prov_divida_pend
+            and dt_orig_div is not None
+            and state.data_selecionada is not None
+            and state.data_selecionada.strftime("%Y-%m") != dt_orig_div.strftime("%Y-%m")
+            and state.lancamento_id
+        ):
+            dlg_desloc_div = None
+
+            def _exec_desloc_div(modo_desl: str):
+                _fechar_modal(dlg_desloc_div)
+                try:
+                    db.deslocar_parcela_divida_mes(
+                        lancamento_id=str(state.lancamento_id),
+                        nova_data=state.data_selecionada.isoformat(),
+                        modo=modo_desl,
+                    )
+                    fechar()
+                    msg_d = (
+                        "Cronograma da dívida deslocado em cascata com sucesso!"
+                        if modo_desl == "cascata"
+                        else "Parcela acumulada no mês escolhido e cronograma rebalanceado!"
+                    )
+                    mostrar_feedback(page, msg_d, "sucesso")
+                    if callable(on_saved):
+                        on_saved()
+                except Exception as ex_desl:
+                    mostrar_feedback(page, f"Erro ao mover parcela da dívida: {ex_desl}", "erro")
+
+            dlg_desloc_div = ft.AlertDialog(
+                modal=False,
+                bgcolor=T.SURFACE,
+                title=ft.Row([
+                    ft.Icon(ft.Icons.EVENT_REPEAT_ROUNDED, color=T.PRIMARY, size=20),
+                    ft.Text("Mover Parcela da Dívida", size=15.5, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY),
+                ], spacing=8),
+                content=ft.Text(
+                    f"Você moveu esta provisão de {dt_orig_div.strftime('%m/%Y')} para {state.data_selecionada.strftime('%m/%Y')}.\n\n"
+                    "Como deseja ajustar o cronograma da dívida?",
+                    size=13,
+                    color=T.TEXT_PRIMARY,
+                ),
+                actions=[
+                    ft.TextButton("Cancelar", on_click=lambda _: _fechar_modal(dlg_desloc_div)),
+                    ft.OutlinedButton(
+                        "Acumular no mês escolhido",
+                        on_click=lambda _: _exec_desloc_div("acumular"),
+                        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8)),
+                    ),
+                    ft.FilledButton(
+                        "Empurrar próximas parcelas +1 mês",
+                        on_click=lambda _: _exec_desloc_div("cascata"),
+                        style=ft.ButtonStyle(bgcolor=T.PRIMARY, color=T.ON_PRIMARY, shape=ft.RoundedRectangleBorder(radius=8)),
+                    ),
+                ],
+            )
+            page.show_dialog(dlg_desloc_div)
+            return
 
         # CENÁRIO 1: Edição de Compra Parcelada com Shift de Fatura ou Mudança de Parcelas
         if is_edicao and state.is_compra_parcelada and state.serie_id and not state.is_fixa and not state.recorrente_id:

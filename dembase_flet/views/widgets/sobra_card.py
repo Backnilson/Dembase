@@ -278,7 +278,7 @@ class PainelGestaoSobra:
         self.box_badge_status = ft.Container(
             padding=pad(h=9, v=3),
             border_radius=16,
-            bgcolor=f"{COR_INVESTIMENTO}18",
+            bgcolor=T.cor_com_opacidade(COR_INVESTIMENTO, 0.09),
             content=self.txt_badge_status,
         )
         self.txt_badge_mes = ft.Text(
@@ -312,8 +312,8 @@ class PainelGestaoSobra:
             visible=False,
             padding=pad(h=11, v=7),
             border_radius=9,
-            bgcolor=f"{COR_BLINDAGEM}14",
-            border=borda(1, f"{COR_BLINDAGEM}45"),
+            bgcolor=T.cor_com_opacidade(COR_BLINDAGEM, 0.08),
+            border=borda(1, T.cor_com_opacidade(COR_BLINDAGEM, 0.27)),
             content=ft.Row(
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -330,8 +330,8 @@ class PainelGestaoSobra:
             visible=False,
             padding=pad(h=11, v=8),
             border_radius=9,
-            bgcolor=f"{T.WARNING}14",
-            border=borda(1, f"{T.WARNING}40"),
+            bgcolor=T.cor_com_opacidade(T.WARNING, 0.08),
+            border=borda(1, T.cor_com_opacidade(T.WARNING, 0.25)),
             content=ft.Row(
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -348,8 +348,8 @@ class PainelGestaoSobra:
             visible=False,
             padding=pad(h=12, v=9),
             border_radius=10,
-            bgcolor=f"{COR_GARGALO}14",
-            border=borda(1, f"{COR_GARGALO}50"),
+            bgcolor=T.cor_com_opacidade(COR_GARGALO, 0.08),
+            border=borda(1, T.cor_com_opacidade(COR_GARGALO, 0.31)),
             content=self.col_radar_extra,
         )
 
@@ -383,14 +383,14 @@ class PainelGestaoSobra:
         self.badge_livre_status = ft.Container(
             padding=pad(h=8, v=3),
             border_radius=12,
-            bgcolor=f"{COR_LIVRE_CULPA}18",
-            border=borda(1, f"{COR_LIVRE_CULPA}40"),
+            bgcolor=T.cor_com_opacidade(COR_LIVRE_CULPA, 0.09),
+            border=borda(1, T.cor_com_opacidade(COR_LIVRE_CULPA, 0.25)),
             content=self.txt_badge_livre_status,
         )
         self.pb_livre = ft.ProgressBar(
             value=0.0,
             color=COR_LIVRE_CULPA,
-            bgcolor=f"{COR_LIVRE_CULPA}22",
+            bgcolor=T.cor_com_opacidade(COR_LIVRE_CULPA, 0.13),
             bar_height=7,
             border_radius=6,
         )
@@ -431,7 +431,7 @@ class PainelGestaoSobra:
         self.pb_inv = ft.ProgressBar(
             value=0.0,
             color=COR_INVESTIMENTO,
-            bgcolor=f"{COR_INVESTIMENTO}22",
+            bgcolor=T.cor_com_opacidade(COR_INVESTIMENTO, 0.13),
             bar_height=7,
             border_radius=6,
         )
@@ -444,8 +444,8 @@ class PainelGestaoSobra:
         self.btn_guardar_inv = ft.Container(
             padding=pad(h=10, v=6),
             border_radius=8,
-            bgcolor=f"{COR_INVESTIMENTO}1F",
-            border=borda(1, f"{COR_INVESTIMENTO}55"),
+            bgcolor=T.cor_com_opacidade(COR_INVESTIMENTO, 0.12),
+            border=borda(1, T.cor_com_opacidade(COR_INVESTIMENTO, 0.33)),
             ink=True,
             on_click=self._acao_lancar_investimento,
             tooltip="Registrar aporte em Liberdade",
@@ -468,7 +468,7 @@ class PainelGestaoSobra:
             padding=pad(h=10, v=8),
             border_radius=9,
             bgcolor=T.SURFACE,
-            border=borda(1, f"{COR_INVESTIMENTO}30"),
+            border=borda(1, T.cor_com_opacidade(COR_INVESTIMENTO, 0.19)),
             content=ft.Column(
                 spacing=6,
                 controls=[
@@ -547,7 +547,7 @@ class PainelGestaoSobra:
             divisions=20,
             value=self.pct_investimento,
             active_color=COR_INVESTIMENTO,
-            inactive_color=f"{COR_LIVRE_CULPA}45",
+            inactive_color=T.cor_com_opacidade(COR_LIVRE_CULPA, 0.27),
             thumb_color=COR_INVESTIMENTO,
             label="{value}% Guardar",
             on_change=self._on_slider_change,
@@ -599,7 +599,7 @@ class PainelGestaoSobra:
             padding=pad(all_=14 if self.mobile else 16),
             bgcolor=T.BG,
             border_radius=12,
-            border=borda(1.2, f"{COR_LIVRE_CULPA}40"),
+            border=borda(1.2, T.cor_com_opacidade(COR_LIVRE_CULPA, 0.25)),
             content=ft.Column(
                 spacing=8,
                 controls=[
@@ -615,7 +615,7 @@ class PainelGestaoSobra:
                                     ft.Container(
                                         padding=pad(all_=6),
                                         border_radius=8,
-                                        bgcolor=f"{COR_LIVRE_CULPA}1F",
+                                        bgcolor=T.cor_com_opacidade(COR_LIVRE_CULPA, 0.12),
                                         content=ft.Icon(ft.Icons.CELEBRATION_ROUNDED, color=COR_LIVRE_CULPA, size=17),
                                     ),
                                     ft.Column(
@@ -631,7 +631,7 @@ class PainelGestaoSobra:
                             ft.Container(
                                 padding=pad(h=8, v=3),
                                 border_radius=12,
-                                bgcolor=f"{COR_LIVRE_CULPA}18",
+                                bgcolor=T.cor_com_opacidade(COR_LIVRE_CULPA, 0.09),
                                 content=self.txt_livre_pct,
                             ),
                         ],
@@ -658,7 +658,7 @@ class PainelGestaoSobra:
             padding=pad(all_=14 if self.mobile else 16),
             bgcolor=T.BG,
             border_radius=12,
-            border=borda(1.2, f"{COR_INVESTIMENTO}40"),
+            border=borda(1.2, T.cor_com_opacidade(COR_INVESTIMENTO, 0.25)),
             content=ft.Column(
                 spacing=8,
                 controls=[
@@ -674,7 +674,7 @@ class PainelGestaoSobra:
                                     ft.Container(
                                         padding=pad(all_=6),
                                         border_radius=8,
-                                        bgcolor=f"{COR_INVESTIMENTO}1F",
+                                        bgcolor=T.cor_com_opacidade(COR_INVESTIMENTO, 0.12),
                                         content=ft.Icon(ft.Icons.ROCKET_LAUNCH_ROUNDED, color=COR_INVESTIMENTO, size=17),
                                     ),
                                     ft.Column(
@@ -695,7 +695,7 @@ class PainelGestaoSobra:
                                     ft.Container(
                                         padding=pad(h=8, v=3),
                                         border_radius=12,
-                                        bgcolor=f"{COR_INVESTIMENTO}18",
+                                        bgcolor=T.cor_com_opacidade(COR_INVESTIMENTO, 0.09),
                                         content=self.txt_inv_pct,
                                     ),
                                     self.btn_guardar_inv,
@@ -747,7 +747,7 @@ class PainelGestaoSobra:
             padding=pad(all_=14 if self.mobile else 16),
             bgcolor=T.SURFACE,
             border_radius=14,
-            border=borda(1.4, f"{T.PRIMARY}50"),
+            border=borda(1.4, T.cor_com_opacidade(T.PRIMARY, 0.31)),
             animate=ft.Animation(180, ft.AnimationCurve.DECELERATE),
             content=ft.Column(
                 spacing=10,
@@ -1201,7 +1201,7 @@ class PainelGestaoSobra:
                     padding=pad(h=8, v=5),
                     border_radius=7,
                     bgcolor=T.BG,
-                    border=borda(1, f"{COR_INVESTIMENTO}28"),
+                    border=borda(1, T.cor_com_opacidade(COR_INVESTIMENTO, 0.16)),
                     content=ft.Row(
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1214,7 +1214,7 @@ class PainelGestaoSobra:
                                     ft.Container(
                                         padding=pad(h=6, v=2),
                                         border_radius=6,
-                                        bgcolor=f"{COR_INVESTIMENTO}1A",
+                                        bgcolor=T.cor_com_opacidade(COR_INVESTIMENTO, 0.10),
                                         content=ft.Text(dt_curta, size=10.5, weight=ft.FontWeight.BOLD, color=COR_INVESTIMENTO),
                                     ),
                                     ft.Text(
@@ -1236,7 +1236,7 @@ class PainelGestaoSobra:
                             ft.Container(
                                 padding=pad(h=8, v=3),
                                 border_radius=6,
-                                bgcolor=f"{COR_INVESTIMENTO}20",
+                                bgcolor=T.cor_com_opacidade(COR_INVESTIMENTO, 0.13),
                                 ink=True,
                                 tooltip=f"Separar {formatar_moeda(val_p)} em Liberdade",
                                 on_click=lambda _, v=val_p: self._acao_lancar_investimento(valor_override=v),
@@ -1405,12 +1405,12 @@ class PainelGestaoSobra:
         if sobra_mes > 0.005:
             self.txt_badge_status.value = f"Sobra do mês: {formatar_moeda(sobra_mes)}"
             self.txt_badge_status.color = COR_INVESTIMENTO
-            self.box_badge_status.bgcolor = f"{COR_INVESTIMENTO}18"
+            self.box_badge_status.bgcolor = T.cor_com_opacidade(COR_INVESTIMENTO, 0.09)
             self.banner_sem_sobra.visible = False
         elif dados["em_deficit"]:
             self.txt_badge_status.value = f"Déficit: {formatar_moeda(rec - desp)}"
             self.txt_badge_status.color = T.DESPESA
-            self.box_badge_status.bgcolor = f"{T.DESPESA}18"
+            self.box_badge_status.bgcolor = T.cor_com_opacidade(T.DESPESA, 0.09)
             self.txt_aviso_sem_sobra.value = (
                 f"Compromissos superam as receitas em {formatar_moeda(dados['deficit'])}. "
                 "Caixa Livre zerado até novas entradas."
@@ -1419,7 +1419,7 @@ class PainelGestaoSobra:
         else:
             self.txt_badge_status.value = "Sobra: R$ 0,00"
             self.txt_badge_status.color = T.TEXT_MUTED
-            self.box_badge_status.bgcolor = f"{T.TEXT_MUTED}18"
+            self.box_badge_status.bgcolor = T.cor_com_opacidade(T.TEXT_MUTED, 0.09)
             self.txt_aviso_sem_sobra.value = "Sem sobra disponível no período."
             self.banner_sem_sobra.visible = True
 
@@ -1429,8 +1429,8 @@ class PainelGestaoSobra:
             if fica_negativo:
                 self.icone_alerta_gargalo.name = ft.Icons.WARNING_AMBER_ROUNDED
                 self.icone_alerta_gargalo.color = T.DESPESA
-                self.box_aviso_blindagem.bgcolor = f"{T.DESPESA}14"
-                self.box_aviso_blindagem.border = borda(1, f"{T.DESPESA}45")
+                self.box_aviso_blindagem.bgcolor = T.cor_com_opacidade(T.DESPESA, 0.08)
+                self.box_aviso_blindagem.border = borda(1, T.cor_com_opacidade(T.DESPESA, 0.27))
                 self.txt_alerta_gargalo.value = (
                     f"Blindagem ativa: saldo previsto de {formatar_moeda(menor_saldo)} em {dt_g_br}. "
                     f"Prazeres hoje travado em R$ 0,00."
@@ -1438,8 +1438,8 @@ class PainelGestaoSobra:
             else:
                 self.icone_alerta_gargalo.name = ft.Icons.SHIELD_ROUNDED
                 self.icone_alerta_gargalo.color = COR_BLINDAGEM
-                self.box_aviso_blindagem.bgcolor = f"{COR_BLINDAGEM}14"
-                self.box_aviso_blindagem.border = borda(1, f"{COR_BLINDAGEM}45")
+                self.box_aviso_blindagem.bgcolor = T.cor_com_opacidade(COR_BLINDAGEM, 0.08)
+                self.box_aviso_blindagem.border = borda(1, T.cor_com_opacidade(COR_BLINDAGEM, 0.27))
                 prox_txt = (
                     f" entrada de {formatar_moeda(prox_val)} em {formatar_data_br(prox_dt)}"
                     if prox_dt and prox_val > 0
@@ -1464,8 +1464,8 @@ class PainelGestaoSobra:
             self.txt_livre_valor.color = COR_EXCEDIDO
             self.txt_badge_livre_status.value = f"{formatar_moeda(prazeres_excedido)} acima do limite"
             self.txt_badge_livre_status.color = COR_EXCEDIDO
-            self.badge_livre_status.bgcolor = f"{COR_EXCEDIDO}18"
-            self.badge_livre_status.border = borda(1, f"{COR_EXCEDIDO}55")
+            self.badge_livre_status.bgcolor = T.cor_com_opacidade(COR_EXCEDIDO, 0.09)
+            self.badge_livre_status.border = borda(1, T.cor_com_opacidade(COR_EXCEDIDO, 0.33))
             self.pb_livre.color = COR_EXCEDIDO
             self.pb_livre.value = 1.0
         else:
@@ -1474,13 +1474,13 @@ class PainelGestaoSobra:
             if aguardando_blind > 0.005 and self.travar_teto_seguro:
                 self.txt_badge_livre_status.value = "🛡️ Blindado"
                 self.txt_badge_livre_status.color = COR_BLINDAGEM
-                self.badge_livre_status.bgcolor = f"{COR_BLINDAGEM}18"
-                self.badge_livre_status.border = borda(1, f"{COR_BLINDAGEM}45")
+                self.badge_livre_status.bgcolor = T.cor_com_opacidade(COR_BLINDAGEM, 0.09)
+                self.badge_livre_status.border = borda(1, T.cor_com_opacidade(COR_BLINDAGEM, 0.27))
             else:
                 self.txt_badge_livre_status.value = "Livre sem culpa"
                 self.txt_badge_livre_status.color = COR_LIVRE_CULPA
-                self.badge_livre_status.bgcolor = f"{COR_LIVRE_CULPA}18"
-                self.badge_livre_status.border = borda(1, f"{COR_LIVRE_CULPA}40")
+                self.badge_livre_status.bgcolor = T.cor_com_opacidade(COR_LIVRE_CULPA, 0.09)
+                self.badge_livre_status.border = borda(1, T.cor_com_opacidade(COR_LIVRE_CULPA, 0.25))
             self.pb_livre.color = COR_LIVRE_CULPA
             self.pb_livre.value = max(0.0, min(1.0, (gasto_livre / teto_livre) if teto_livre > 0 else 0.0))
 

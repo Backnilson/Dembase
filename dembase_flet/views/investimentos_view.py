@@ -302,7 +302,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                     ft.ProgressBar(
                         value=progresso_meta,
                         color=cor,
-                        bgcolor=f"{cor}22",
+                        bgcolor=T.cor_com_opacidade(cor, 0.13),
                         height=8,
                         border_radius=4,
                     ),
@@ -327,9 +327,9 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
 
                 cobertura_section = ft.Container(
                     padding=pad(all_=12),
-                    bgcolor=f"{cor}0D",
+                    bgcolor=T.cor_com_opacidade(cor, 0.05),
                     border_radius=12,
-                    border=borda(1, f"{cor}30"),
+                    border=borda(1, T.cor_com_opacidade(cor, 0.19)),
                     content=ft.Column(
                         spacing=8,
                         controls=[
@@ -421,7 +421,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                 padding=pad(all_=18),
                 bgcolor=T.SURFACE,
                 border_radius=16,
-                border=borda(1.2, f"{cor}50"),
+                border=borda(1.2, T.cor_com_opacidade(cor, 0.31)),
                 content=ft.Column(
                     spacing=12,
                     controls=[
@@ -436,9 +436,9 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                                     controls=[
                                         ft.Container(
                                             padding=pad(all_=10),
-                                            bgcolor=f"{cor}18",
+                                            bgcolor=T.cor_com_opacidade(cor, 0.09),
                                             border_radius=12,
-                                            border=borda(1, f"{cor}40"),
+                                            border=borda(1, T.cor_com_opacidade(cor, 0.25)),
                                             content=ft.Icon(icone_d, color=cor, size=24),
                                         ),
                                         ft.Column(
@@ -452,9 +452,9 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                                 ),
                                 ft.Container(
                                     padding=pad(h=8, v=4),
-                                    bgcolor=f"{cor}15",
+                                    bgcolor=T.cor_com_opacidade(cor, 0.08),
                                     border_radius=8,
-                                    border=borda(1, f"{cor}30"),
+                                    border=borda(1, T.cor_com_opacidade(cor, 0.19)),
                                     content=ft.Text(f"+{lucro_ativo}% lucro", size=11, weight=ft.FontWeight.BOLD, color=cor),
                                 ),
                             ],
@@ -518,8 +518,8 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                                 ft.Container(
                                     expand=True,
                                     padding=pad(v=10),
-                                    bgcolor=f"{cor}18",
-                                    border=borda(1, f"{cor}50"),
+                                    bgcolor=T.cor_com_opacidade(cor, 0.09),
+                                    border=borda(1, T.cor_com_opacidade(cor, 0.31)),
                                     border_radius=10,
                                     ink=True,
                                     alignment=ft.Alignment(0, 0),
@@ -802,9 +802,9 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                 ft.Container(
                     col={"xs": 6, "sm": 4, "md": 2, "lg": 2},
                     padding=pad(h=10, v=12),
-                    bgcolor=f"{cor_b}14" if atingido else T.SURFACE_ALT,
+                    bgcolor=T.cor_com_opacidade(cor_b, 0.08) if atingido else T.SURFACE_ALT,
                     border_radius=12,
-                    border=borda(1.2, f"{cor_b}50" if atingido else T.BORDER),
+                    border=borda(1.2, T.cor_com_opacidade(cor_b, 0.31) if atingido else T.BORDER),
                     tooltip=f"{b['titulo']}: {b['descricao']}",
                     content=ft.Column(
                         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -814,7 +814,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                             ft.Text(b["titulo"], size=11.5, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY if atingido else T.TEXT_MUTED, text_align=ft.TextAlign.CENTER, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                             ft.Container(
                                 padding=pad(h=6, v=2),
-                                bgcolor=f"{cor_b}20" if atingido else f"{T.BORDER}40",
+                                bgcolor=T.cor_com_opacidade(cor_b, 0.13) if atingido else T.cor_com_opacidade(T.BORDER, 0.25),
                                 border_radius=6,
                                 content=ft.Text(
                                     "✨ CONQUISTADO" if atingido else b.get("meta_label", "Bloqueado"),
@@ -888,7 +888,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                             controls=[
                                 ft.Container(
                                     padding=pad(all_=8),
-                                    bgcolor=f"{cor_m}18",
+                                    bgcolor=T.cor_com_opacidade(cor_m, 0.09),
                                     border_radius=8,
                                     content=ft.Icon(icone_m, color=cor_m, size=16),
                                 ),
@@ -902,7 +902,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                                                 ft.Text(label_tp, size=12.5, weight=ft.FontWeight.BOLD, color=cor_m),
                                                 ft.Container(
                                                     padding=pad(h=6, v=2),
-                                                    bgcolor=f"{cf_cor}20",
+                                                    bgcolor=T.cor_com_opacidade(cf_cor, 0.13),
                                                     border_radius=4,
                                                     content=ft.Text(cf_nome, size=10, color=cf_cor, weight=ft.FontWeight.W_600),
                                                 ),
@@ -1022,7 +1022,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                     ft.Container(
                         padding=pad(h=12, v=8),
                         border_radius=10,
-                        bgcolor=f"{cor_c}25" if ativo else T.SURFACE_ALT,
+                        bgcolor=T.cor_com_opacidade(cor_c, 0.15) if ativo else T.SURFACE_ALT,
                         border=borda(1.2, cor_c if ativo else T.BORDER),
                         ink=True,
                         on_click=lambda _, cf=c: _selecionar_cofre(cf),
@@ -1251,8 +1251,8 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                     controls=[
                         ft.Container(
                             padding=pad(h=12, v=10),
-                            bgcolor=f"{COR_JUROS}15",
-                            border=borda(1, f"{COR_JUROS}40"),
+                            bgcolor=T.cor_com_opacidade(COR_JUROS, 0.08),
+                            border=borda(1, T.cor_com_opacidade(COR_JUROS, 0.25)),
                             border_radius=10,
                             content=ft.Row(
                                 spacing=8,
@@ -1305,9 +1305,9 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
 
         def _atualizar_botoes_aba():
             ativo_int = aba_ativa_ref[0] == "saldo_inteligente"
-            btn_aba_inteligente.bgcolor = f"{COR_JUROS}25" if ativo_int else T.SURFACE_ALT
+            btn_aba_inteligente.bgcolor = T.cor_com_opacidade(COR_JUROS, 0.15) if ativo_int else T.SURFACE_ALT
             btn_aba_inteligente.border = borda(1.2, COR_JUROS if ativo_int else T.BORDER)
-            btn_aba_direta.bgcolor = f"{COR_JUROS}25" if not ativo_int else T.SURFACE_ALT
+            btn_aba_direta.bgcolor = T.cor_com_opacidade(COR_JUROS, 0.15) if not ativo_int else T.SURFACE_ALT
             btn_aba_direta.border = borda(1.2, COR_JUROS if not ativo_int else T.BORDER)
 
         def _selecionar_aba(aba_nome):
@@ -1621,7 +1621,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
         padding=pad(all_=20 if mobile else 24),
         bgcolor=T.SURFACE,
         border_radius=18,
-        border=borda(1.5, f"{T.PRIMARY}50"),
+        border=borda(1.5, T.cor_com_opacidade(T.PRIMARY, 0.31)),
         content=ft.Column(
             spacing=18,
             controls=[
@@ -1638,9 +1638,9 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                             controls=[
                                 ft.Container(
                                     padding=pad(all_=10),
-                                    bgcolor=f"{T.PRIMARY}18",
+                                    bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
                                     border_radius=12,
-                                    border=borda(1, f"{T.PRIMARY}40"),
+                                    border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.25)),
                                     content=ft.Icon(ft.Icons.SAVINGS_ROUNDED, color=T.PRIMARY, size=26),
                                 ),
                                 ft.Column(
@@ -1683,9 +1683,9 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                         txt_patrimonio_total,
                         ft.Container(
                             padding=pad(h=12, v=6),
-                            bgcolor=f"{COR_JUROS}18",
+                            bgcolor=T.cor_com_opacidade(COR_JUROS, 0.09),
                             border_radius=10,
-                            border=borda(1, f"{COR_JUROS}40"),
+                            border=borda(1, T.cor_com_opacidade(COR_JUROS, 0.25)),
                             content=ft.Row(
                                 spacing=4,
                                 tight=True,
@@ -1786,7 +1786,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                                             txt_renda_mensal,
                                             ft.Container(
                                                 padding=pad(h=8, v=4),
-                                                bgcolor=f"{COR_RENDA_PAS}18",
+                                                bgcolor=T.cor_com_opacidade(COR_RENDA_PAS, 0.09),
                                                 border_radius=8,
                                                 content=txt_renda_diaria,
                                             ),

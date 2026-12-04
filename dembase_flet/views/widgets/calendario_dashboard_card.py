@@ -161,9 +161,9 @@ def secao_calendario_dashboard(
 
         cor_prot_d = T.DESPESA if fica_neg_d else ("#F59E0B" if tem_arm_d else "#06B6D4")
         faixa_gargalo_dash.padding = pad(h=12, v=8)
-        faixa_gargalo_dash.bgcolor = f"{cor_prot_d}12"
+        faixa_gargalo_dash.bgcolor = T.cor_com_opacidade(cor_prot_d, 0.07)
         faixa_gargalo_dash.border_radius = 10
-        faixa_gargalo_dash.border = borda(1, f"{cor_prot_d}45")
+        faixa_gargalo_dash.border = borda(1, T.cor_com_opacidade(cor_prot_d, 0.27))
         faixa_gargalo_dash.content = ft.Row(
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -337,7 +337,7 @@ def secao_calendario_dashboard(
             ft.Container(
                 padding=pad(h=7, v=2),
                 border_radius=6,
-                bgcolor=f"{T.RECEITA}22" if saldo_ac >= 0 else f"{T.DESPESA}22",
+                bgcolor=T.cor_com_opacidade(T.RECEITA, 0.13) if saldo_ac >= 0 else T.cor_com_opacidade(T.DESPESA, 0.13),
                 border=borda(1, T.RECEITA if saldo_ac >= 0 else T.DESPESA),
                 content=ft.Text(
                     f"Saldo Acumulado: {formatar_moeda(saldo_ac)}",
@@ -349,7 +349,7 @@ def secao_calendario_dashboard(
             ft.Container(
                 padding=pad(h=7, v=2),
                 border_radius=6,
-                bgcolor="#06B6D422" if menor_apos >= 0 else f"{T.DESPESA}22",
+                bgcolor=T.cor_com_opacidade("#06B6D4", 0.13) if menor_apos >= 0 else T.cor_com_opacidade(T.DESPESA, 0.13),
                 border=borda(1, "#06B6D4" if menor_apos >= 0 else T.DESPESA),
                 content=ft.Text(
                     f"🛡️ Teto Seguro: {formatar_moeda(teto_apos)}",
@@ -422,7 +422,7 @@ def secao_calendario_dashboard(
             ft.Container(
                 padding=pad(h=8, v=4),
                 border_radius=8,
-                bgcolor=f"{T.PRIMARY}22" if eh_iso else T.SURFACE_ALT,
+                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.13) if eh_iso else T.SURFACE_ALT,
                 border=borda(1, T.PRIMARY if eh_iso else T.BORDER),
                 ink=True,
                 tooltip="Partindo de R$ 0,00 no 1º dia (resultado operacional puro)",
@@ -439,7 +439,7 @@ def secao_calendario_dashboard(
             ft.Container(
                 padding=pad(h=8, v=4),
                 border_radius=8,
-                bgcolor=f"{T.RECEITA}22" if not eh_iso else T.SURFACE_ALT,
+                bgcolor=T.cor_com_opacidade(T.RECEITA, 0.13) if not eh_iso else T.SURFACE_ALT,
                 border=borda(1, T.RECEITA if not eh_iso else T.BORDER),
                 ink=True,
                 tooltip=f"Partindo do saldo consolidado das contas ({formatar_moeda(s_contas_dash)})",
@@ -464,7 +464,7 @@ def secao_calendario_dashboard(
             ft.Container(
                 padding=pad(h=9, v=4),
                 border_radius=8,
-                bgcolor=f"{cor_op}22" if modo_cal[0] == id_op else T.SURFACE_ALT,
+                bgcolor=T.cor_com_opacidade(cor_op, 0.13) if modo_cal[0] == id_op else T.SURFACE_ALT,
                 border=borda(1, cor_op if modo_cal[0] == id_op else T.BORDER),
                 ink=True,
                 on_click=lambda _, md=id_op: (modo_cal.__setitem__(0, md), _render_grade(), page.update()),
@@ -562,17 +562,17 @@ def secao_calendario_dashboard(
                 if modo_cal[0] == "saidas":
                     bg_c, bd_c = calcular_cor_heatmap_saida(desp_cons_d if ativo_visual else 0.0, maior_saida)
                     if not ativo_visual:
-                        bg_c = f"{T.SURFACE_ALT}50"
+                        bg_c = T.cor_com_opacidade(T.SURFACE_ALT, 0.31)
                 else:
                     if desp_cons_d > 0 and rec_d == 0 and ativo_visual:
                         bg_c, bd_c = calcular_cor_heatmap_saida(desp_cons_d * 0.45, max(1.0, maior_saida))
                     elif rec_d > 0 and desp_cons_d == 0 and ativo_visual:
                         bg_c, bd_c = calcular_cor_heatmap_entrada(rec_d * 0.45, max(1.0, maior_entrada))
                     elif inv_d > 0 and desp_cons_d == 0 and rec_d == 0 and ativo_visual:
-                        bg_c, bd_c = (f"{cor_inv_suave}14", f"{cor_inv_suave}45")
+                        bg_c, bd_c = (T.cor_com_opacidade(cor_inv_suave, 0.08), T.cor_com_opacidade(cor_inv_suave, 0.27))
                     else:
-                        bg_c = T.BG if ativo_visual else f"{T.SURFACE_ALT}45"
-                        bd_c = f"{T.PRIMARY}55" if ((eh_parcial or eh_multi_mes) and ativo_visual) else T.BORDER
+                        bg_c = T.BG if ativo_visual else T.cor_com_opacidade(T.SURFACE_ALT, 0.27)
+                        bd_c = T.cor_com_opacidade(T.PRIMARY, 0.33) if ((eh_parcial or eh_multi_mes) and ativo_visual) else T.BORDER
 
                 if eh_hoje:
                     bd_c = T.WARNING
@@ -748,7 +748,7 @@ def secao_calendario_dashboard(
                                         rotulo_d,
                                         size=9.5 if (mobile and len(rotulo_d) > 2) else (10 if mobile else 11),
                                         weight=ft.FontWeight.BOLD if (eh_hoje or dt_cel.day == 1) else ft.FontWeight.W_500,
-                                        color=T.WARNING if eh_hoje else (T.PRIMARY if (eh_multi_mes and dt_cel.day == 1) else (T.TEXT_PRIMARY if ativo_visual else f"{T.TEXT_MUTED}70")),
+                                        color=T.WARNING if eh_hoje else (T.PRIMARY if (eh_multi_mes and dt_cel.day == 1) else (T.TEXT_PRIMARY if ativo_visual else T.cor_com_opacidade(T.TEXT_MUTED, 0.44))),
                                     ),
                                     ft.Row(spacing=1, tight=True, controls=ic_venc),
                                 ],
@@ -781,9 +781,9 @@ def secao_calendario_dashboard(
                 linhas_sem_dash.append(
                     ft.Container(
                         padding=pad(h=8, v=3),
-                        bgcolor=f"{T.PRIMARY}14",
+                        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08),
                         border_radius=6,
-                        border=borda(1, f"{T.PRIMARY}35"),
+                        border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.21)),
                         content=ft.Text(
                             f"📅 {MESES_NOMES[mes_desta_sem[1] - 1]} de {mes_desta_sem[0]}",
                             size=10.5,
@@ -835,7 +835,7 @@ def secao_calendario_dashboard(
                                 ft.Container(
                                     padding=pad(all_=8),
                                     border_radius=10,
-                                    bgcolor=f"{T.PRIMARY}1F",
+                                    bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.12),
                                     content=ft.Icon(ft.Icons.CALENDAR_MONTH_ROUNDED, color=T.PRIMARY, size=18),
                                 ),
                                 ft.Column(
@@ -854,7 +854,7 @@ def secao_calendario_dashboard(
                                                 ft.Container(
                                                     padding=pad(h=8, v=2),
                                                     border_radius=8,
-                                                    bgcolor=f"{T.PRIMARY}18",
+                                                    bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
                                                     content=ft.Text(nome_mes_cap, size=11, weight=ft.FontWeight.BOLD, color=T.PRIMARY),
                                                 ),
                                             ],

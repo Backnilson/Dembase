@@ -240,7 +240,7 @@ def montar_aba_categorias(page: ft.Page) -> ft.Control:
                                             ft.Text(cat_nome, color=T.TEXT_PRIMARY, size=16, weight=ft.FontWeight.BOLD),
                                             ft.Container(
                                                 content=ft.Text("Universal", size=10, color=T.PRIMARY, weight=ft.FontWeight.W_600),
-                                                bgcolor=f"{T.PRIMARY}18",
+                                                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
                                                 padding=pad(h=8, v=2),
                                                 border_radius=6,
                                             ),

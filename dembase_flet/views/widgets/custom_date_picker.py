@@ -348,7 +348,7 @@ class CustomCalendarGrid(ft.Container):
             eh_selecionado = (idx_mes == self.mes)
             eh_mes_atual = (idx_mes == hoje.month and self.ano == hoje.year)
 
-            btn_m.bgcolor = T.PRIMARY if eh_selecionado else (f"{T.PRIMARY}18" if eh_mes_atual else T.SURFACE_ALT)
+            btn_m.bgcolor = T.PRIMARY if eh_selecionado else (T.cor_com_opacidade(T.PRIMARY, 0.09) if eh_mes_atual else T.SURFACE_ALT)
             btn_m.border = borda(1, T.PRIMARY if (eh_selecionado or eh_mes_atual) else T.BORDER)
             txt_m.color = T.ON_PRIMARY if eh_selecionado else (T.PRIMARY if eh_mes_atual else T.TEXT_PRIMARY)
             txt_m.weight = ft.FontWeight.BOLD if eh_selecionado or eh_mes_atual else ft.FontWeight.W_500
@@ -390,13 +390,13 @@ class CustomCalendarGrid(ft.Container):
                     radius = 19
                     border_ctrl = None
                 elif esta_no_intervalo:
-                    cor_bg = f"{T.PRIMARY}2B"
+                    cor_bg = T.cor_com_opacidade(T.PRIMARY, 0.17)
                     cor_txt = T.TEXT_PRIMARY
                     peso_txt = ft.FontWeight.W_600
                     radius = 4
                     border_ctrl = None
                 elif eh_hoje:
-                    cor_bg = f"{T.PRIMARY}15"
+                    cor_bg = T.cor_com_opacidade(T.PRIMARY, 0.08)
                     cor_txt = T.PRIMARY
                     peso_txt = ft.FontWeight.BOLD
                     radius = 19
@@ -612,9 +612,9 @@ def _obter_ou_criar_seletor_data_modal(page: ft.Page) -> dict:
                 controls=[
                     ft.Container(
                         padding=pad(h=12, v=10),
-                        bgcolor=f"{T.PRIMARY}15",
+                        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08),
                         border_radius=12,
-                        border=borda(1, f"{T.PRIMARY}35"),
+                        border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.21)),
                         content=ft.Row(
                             spacing=8,
                             controls=[
@@ -836,7 +836,7 @@ def abrir_modal_periodo_mobills(
                     padding=pad(h=10, v=6),
                     bgcolor=T.PRIMARY if ativo else T.SURFACE_ALT,
                     border_radius=12,
-                    border=borda(1, T.PRIMARY if ativo else f"{T.PRIMARY}45"),
+                    border=borda(1, T.PRIMARY if ativo else T.cor_com_opacidade(T.PRIMARY, 0.27)),
                     ink=True,
                     tooltip=f"Aplicar {nome_f} em {MESES_PT[m - 1]}/{a}",
                     on_click=lambda _, f_item=fav: _aplicar_filtro_salvo(f_item),
@@ -868,9 +868,9 @@ def abrir_modal_periodo_mobills(
         row_filtros_salvos.controls.append(
             ft.Container(
                 padding=pad(h=10, v=6),
-                bgcolor=T.RECEITA if ativo_proj_mes else f"{T.RECEITA}18",
+                bgcolor=T.RECEITA if ativo_proj_mes else T.cor_com_opacidade(T.RECEITA, 0.09),
                 border_radius=12,
-                border=borda(1, T.RECEITA if ativo_proj_mes else f"{T.RECEITA}55"),
+                border=borda(1, T.RECEITA if ativo_proj_mes else T.cor_com_opacidade(T.RECEITA, 0.33)),
                 ink=True,
                 tooltip=f"Prever fluxo de caixa de Hoje ({formatar_data_br(hoje_chip)}) até {formatar_data_br(fim_mes_hoje)}",
                 on_click=_aplicar_projecao_fim_mes,
@@ -897,9 +897,9 @@ def abrir_modal_periodo_mobills(
         row_filtros_salvos.controls.append(
             ft.Container(
                 padding=pad(h=10, v=6),
-                bgcolor=f"{T.PRIMARY}18",
+                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
                 border_radius=12,
-                border=borda(1, f"{T.PRIMARY}55"),
+                border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.33)),
                 ink=True,
                 tooltip="Abrir aba Personalizado com início travado em Hoje para escolher a data futura alvo",
                 on_click=lambda _: _ativar_modo_projecao_custom(),
@@ -923,7 +923,7 @@ def abrir_modal_periodo_mobills(
 
     bloco_filtros_salvos = ft.Container(
         padding=pad(h=10, v=8),
-        bgcolor=f"{T.SURFACE_ALT}90",
+        bgcolor=T.cor_com_opacidade(T.SURFACE_ALT, 0.56),
         border_radius=12,
         border=borda(),
         content=ft.Column(
@@ -1006,7 +1006,7 @@ def abrir_modal_periodo_mobills(
                 eh_ativo = (idx == temp_mes_mensal[0] and temp_ano_mensal[0] == estado_periodo.get("ano", hoje.year))
                 eh_hoje = (idx == hoje.month and temp_ano_mensal[0] == hoje.year)
 
-                cor_bg = T.PRIMARY if eh_ativo else (f"{T.PRIMARY}18" if eh_hoje else T.SURFACE_ALT)
+                cor_bg = T.PRIMARY if eh_ativo else (T.cor_com_opacidade(T.PRIMARY, 0.09) if eh_hoje else T.SURFACE_ALT)
                 cor_txt = T.ON_PRIMARY if eh_ativo else (T.PRIMARY if eh_hoje else T.TEXT_PRIMARY)
 
                 btn = ft.Container(
@@ -1221,9 +1221,9 @@ def abrir_modal_periodo_mobills(
             row_chips_dias_ciclo,
             ft.Container(
                 padding=pad(h=12, v=10),
-                bgcolor=f"{T.PRIMARY}15",
+                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08),
                 border_radius=10,
-                border=borda(1, f"{T.PRIMARY}35"),
+                border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.21)),
                 content=ft.Row(
                     spacing=8,
                     controls=[
@@ -1401,9 +1401,9 @@ def abrir_modal_periodo_mobills(
 
     barra_projecao_custom = ft.Container(
         padding=pad(h=10, v=6),
-        bgcolor=f"{T.RECEITA}14",
+        bgcolor=T.cor_com_opacidade(T.RECEITA, 0.08),
         border_radius=10,
-        border=borda(1, f"{T.RECEITA}45"),
+        border=borda(1, T.cor_com_opacidade(T.RECEITA, 0.27)),
         content=ft.Column(
             spacing=6,
             tight=True,
@@ -1502,9 +1502,9 @@ def abrir_modal_periodo_mobills(
             lbl_instrucao_custom,
             ft.Container(
                 padding=pad(h=12, v=8),
-                bgcolor=f"{T.PRIMARY}15",
+                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08),
                 border_radius=10,
-                border=borda(1, f"{T.PRIMARY}35"),
+                border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.21)),
                 content=ft.Row(
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     controls=[
@@ -1610,7 +1610,7 @@ def abrir_modal_periodo_mobills(
                         ],
                     ),
                     padding=pad(h=8, v=7),
-                    bgcolor=f"{T.PRIMARY}18" if ativo else "transparent",
+                    bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09) if ativo else "transparent",
                     border_radius=8,
                     border=borda(1, T.PRIMARY if ativo else "transparent"),
                     expand=True,
@@ -1737,7 +1737,7 @@ class CampoSeletorData(ft.Column):
                             ft.Container(
                                 content=ft.Icon(ft.Icons.CALENDAR_MONTH_ROUNDED, color=T.PRIMARY, size=18),
                                 padding=pad(all_=6),
-                                bgcolor=f"{T.PRIMARY}18",
+                                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
                                 border_radius=8,
                             ),
                             ft.Column(

@@ -345,14 +345,21 @@ def executar_acao_rapida_alerta(alerta: AlertaFinanceiro) -> tuple[bool, str]:
             cx_id = str(payload.get("caixinha_id") or "").strip() or None
             if not lanc_id and not cx_id:
                 return False, "Provisão de DemBox não identificada."
-            db.pagar_provisao_caixinha(
-                caixinha_id=cx_id,
-                conta_id=payload.get("conta_id"),
-                pote_id=payload.get("pote_id"),
-                valor=payload.get("valor"),
-                data_pagamento=hoje_iso,
-                lancamento_id=lanc_id or None,
-            )
+            kwargs_pag = {
+                "caixinha_id": cx_id,
+                "conta_id": payload.get("conta_id"),
+                "pote_id": payload.get("pote_id"),
+                "valor": payload.get("valor"),
+                "data_pagamento": hoje_iso,
+                "lancamento_id": lanc_id or None,
+            }
+            if payload.get("abater_ao_confirmar") is not None:
+                kwargs_pag["abater_ao_confirmar"] = bool(payload.get("abater_ao_confirmar"))
+            try:
+                db.pagar_provisao_caixinha(**kwargs_pag)
+            except TypeError:
+                kwargs_pag.pop("abater_ao_confirmar", None)
+                db.pagar_provisao_caixinha(**kwargs_pag)
             invalidar_cache_alertas()
             return True, "Provisão do DemBox efetivada!"
 

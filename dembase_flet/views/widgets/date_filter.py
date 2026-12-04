@@ -33,7 +33,7 @@ class DateFilterBar(ft.Column):
                 color=T.PRIMARY if ativo else T.TEXT_MUTED,
             ),
             padding=pad(h=14, v=8),
-            bgcolor=f"{T.PRIMARY}1A" if ativo else T.SURFACE_ALT,
+            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.10) if ativo else T.SURFACE_ALT,
             border_radius=20,
             border=borda(1, T.PRIMARY) if ativo else borda(1, T.BORDER),
             on_click=lambda _, idx=i: self._selecionar(idx),
@@ -96,10 +96,10 @@ class DateFilterBar(ft.Column):
                 ],
                 spacing=4, tight=True,
             ),
-            bgcolor=f"{T.PRIMARY}1A",
+            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.10),
             border_radius=20,
             padding=pad(h=10, v=5),
-            border=borda(1, f"{T.PRIMARY}40"),
+            border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.25)),
         )
         chips_row = ft.Row(
             controls=[self._chip(i) for i in range(len(self.OPCOES))],

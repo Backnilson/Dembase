@@ -312,7 +312,7 @@ def criar_view_relatorio_cartao(
 
                                 padding=pad(h=10, v=4),
 
-                                bgcolor="#FFFFFF24",
+                                bgcolor=T.cor_com_opacidade("#FFFFFF", 0.14),
 
                                 border_radius=8,
 
@@ -330,7 +330,7 @@ def criar_view_relatorio_cartao(
 
                         color=T.DESPESA if pct_uso > 0.8 else T.WARNING,
 
-                        bgcolor="#FFFFFF30",
+                        bgcolor=T.cor_com_opacidade("#FFFFFF", 0.19),
 
                         height=7,
 
@@ -1304,8 +1304,8 @@ def criar_view_relatorio_cartao(
                             f"Criará um ajuste de +{formatar_moeda(diff)} nesta fatura "
                             f"({formatar_moeda(valor_atual_fatura)} → {formatar_moeda(novo_valor_ref[0])})."
                         )
-                        box_preview_diff.bgcolor = f"{T.WARNING}15"
-                        box_preview_diff.border = borda(1, f"{T.WARNING}45")
+                        box_preview_diff.bgcolor = T.cor_com_opacidade(T.WARNING, 0.08)
+                        box_preview_diff.border = borda(1, T.cor_com_opacidade(T.WARNING, 0.27))
                     else:
                         lbl_diff_titulo.value = f"➖ Desconto / Redução: - {formatar_moeda(abs(diff))}"
                         lbl_diff_titulo.color = T.RECEITA
@@ -1313,8 +1313,8 @@ def criar_view_relatorio_cartao(
                             f"Criará um desconto/estorno de -{formatar_moeda(abs(diff))} nesta fatura "
                             f"({formatar_moeda(valor_atual_fatura)} → {formatar_moeda(novo_valor_ref[0])})."
                         )
-                        box_preview_diff.bgcolor = f"{T.RECEITA}15"
-                        box_preview_diff.border = borda(1, f"{T.RECEITA}45")
+                        box_preview_diff.bgcolor = T.cor_com_opacidade(T.RECEITA, 0.08)
+                        box_preview_diff.border = borda(1, T.cor_com_opacidade(T.RECEITA, 0.27))
 
                     if emitir_update:
                         try:
@@ -1382,9 +1382,9 @@ def criar_view_relatorio_cartao(
                                     ],
                                 ),
                                 padding=pad(h=10, v=6),
-                                bgcolor=f"{pcor}28" if ativo else T.SURFACE_ALT,
+                                bgcolor=T.cor_com_opacidade(pcor, 0.16) if ativo else T.SURFACE_ALT,
                                 border_radius=10,
-                                border=borda(1.6 if ativo else 1, pcor if ativo else f"{pcor}40"),
+                                border=borda(1.6 if ativo else 1, pcor if ativo else T.cor_com_opacidade(pcor, 0.25)),
                                 ink=True,
                                 on_click=lambda _, k_p=pid: _selecionar_pote_reajuste(k_p),
                             )

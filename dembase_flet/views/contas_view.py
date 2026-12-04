@@ -417,7 +417,7 @@ def criar_view_contas(
                     controls=[
                         ft.Container(
                             content=ft.Icon(ft.Icons.ACCOUNT_BALANCE_ROUNDED, color=cor_conta, size=20),
-                            bgcolor=f"{cor_conta}1A",
+                            bgcolor=T.cor_com_opacidade(cor_conta, 0.10),
                             border_radius=10,
                             padding=pad(all_=10),
                         ),
@@ -575,7 +575,7 @@ def criar_view_contas(
             def _on_hover_card(e, box=card_box, cor_h=cor_conta):
                 try:
                     hovered = str(e.data).lower() == "true" or e.data is True
-                    box.border = borda(1.4, f"{cor_h}80") if hovered else borda(1, T.BORDER)
+                    box.border = borda(1.4, T.cor_com_opacidade(cor_h, 0.50)) if hovered else borda(1, T.BORDER)
                     box.update()
                 except Exception:
                     pass

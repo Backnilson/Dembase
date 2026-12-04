@@ -55,7 +55,7 @@ _LIGHT = {
 NEON        = "#00E676"  # Verde Neon vibrante
 NEON_HOVER  = "#00C853"  # Verde Neon escuro para hover/overlay
 ON_NEON     = "#04130B"  # Texto escuro de alto contraste sobre Verde Neon (WCAG AAA)
-NEON_GLOW   = "#00E67626" # 15% opacity neon glow
+NEON_GLOW   = ft.Colors.with_opacity(0.15, NEON)  # 15% opacity neon glow (Flet 1.0.1)
 
 # Estado global do tema ativo
 IS_DARK: bool = True
@@ -131,6 +131,39 @@ aplicar_paleta(True)
 # =============================================================================
 # HELPERS DE LAYOUT (Flet 1.0 — sem ft.padding.all/symmetric/ft.border.all)
 # =============================================================================
+def cor_com_opacidade(cor: str | None, opacidade: float | str) -> str:
+    """
+    Aplica opacidade a uma cor hex (#RRGGBB) ou token Flet no formato oficial
+    Flet 1.0.1 (`ft.Colors.with_opacity`), eliminando concatenação CSS `#RRGGBBAA`
+    (que o Flutter interpreta incorretamente como `#AARRGGBB`).
+
+    Aceita `opacidade` como float em [0.0, 1.0] (ex: 0.15) ou string hex de
+    2 dígitos (ex: "24" -> 0.14).
+    """
+    if not cor:
+        return "transparent"
+    cor_str = str(cor).strip()
+    if not cor_str or cor_str.lower() == "transparent":
+        return "transparent"
+    if "," in cor_str:
+        cor_str = cor_str.split(",", 1)[0].strip()
+
+    if isinstance(opacidade, str):
+        op_s = opacidade.strip()
+        try:
+            alpha = int(op_s, 16) / 255.0 if len(op_s) <= 2 else float(op_s)
+        except ValueError:
+            alpha = 0.15
+    else:
+        try:
+            alpha = float(opacidade)
+        except (TypeError, ValueError):
+            alpha = 0.15
+
+    alpha = max(0.0, min(1.0, round(alpha, 3)))
+    return ft.Colors.with_opacity(alpha, cor_str)
+
+
 def pad(all_: int = None, h: int = 0, v: int = 0,
         left: int = 0, top: int = 0, right: int = 0, bottom: int = 0) -> ft.Padding:
     """Helper de padding compatível com Flet 1.0."""
@@ -210,7 +243,7 @@ def botao_primario(texto: str, on_click=None, icone=None, expand=False) -> ft.Fi
         content=texto,
         icon=icone,
         on_click=on_click,
-        expand=expand,
+        expand=expand if expand else None,
         style=ft.ButtonStyle(
             bgcolor=NEON,
             color=ON_NEON,

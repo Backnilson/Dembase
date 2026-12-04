@@ -323,7 +323,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
             return ft.Container(
                 expand=True,
                 padding=pad(all_=18),
-                bgcolor=T.SURFACE_ALT if not ativo else (f"{cor_destaque}14"),
+                bgcolor=T.SURFACE_ALT if not ativo else (T.cor_com_opacidade(cor_destaque, 0.08)),
                 border_radius=14,
                 border=borda(width=2 if ativo else 1, color=cor_destaque if ativo else T.BORDER),
                 on_click=_selecionar,
@@ -335,7 +335,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
                             controls=[
                                 ft.Container(
                                     width=40, height=40,
-                                    bgcolor=f"{cor_destaque}22" if ativo else f"{T.BORDER}44",
+                                    bgcolor=T.cor_com_opacidade(cor_destaque, 0.13) if ativo else T.cor_com_opacidade(T.BORDER, 0.27),
                                     border_radius=10,
                                     alignment=ft.Alignment(0, 0),
                                     content=ft.Icon(icone, color=cor_destaque if ativo else T.TEXT_PRIMARY, size=20),
@@ -356,7 +356,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
                         ),
                         ft.Container(
                             padding=pad(h=8, v=3),
-                            bgcolor=f"{cor_destaque}20" if ativo else f"{T.BORDER}33",
+                            bgcolor=T.cor_com_opacidade(cor_destaque, 0.13) if ativo else T.cor_com_opacidade(T.BORDER, 0.20),
                             border_radius=6,
                             content=ft.Text(badge_texto, size=11, color=cor_destaque if ativo else T.TEXT_MUTED, weight=ft.FontWeight.W_600),
                         ),
@@ -405,7 +405,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
                         controls=[
                             ft.Container(
                                 width=40, height=40,
-                                bgcolor=f"{T.NEON}20" if T.IS_DARK else f"{T.PRIMARY}20",
+                                bgcolor=T.cor_com_opacidade(T.NEON, 0.13) if T.IS_DARK else T.cor_com_opacidade(T.PRIMARY, 0.13),
                                 border_radius=10,
                                 alignment=ft.Alignment(0, 0),
                                 content=ft.Icon(ft.Icons.PALETTE_OUTLINED, color=T.NEON if T.IS_DARK else T.PRIMARY, size=22),
@@ -476,7 +476,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
                                 controls=[
                                     ft.Container(
                                         padding=pad(all_=8),
-                                        bgcolor=f"{item['cor']}1F",
+                                        bgcolor=T.cor_com_opacidade(item['cor'], 0.12),
                                         border_radius=10,
                                         content=ft.Icon(item["icone"], color=item["cor"], size=20),
                                     ),
@@ -631,7 +631,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
                         ),
                         ft.Container(
                             padding=pad(all_=12),
-                            bgcolor=f"{T.RECEITA}14",
+                            bgcolor=T.cor_com_opacidade(T.RECEITA, 0.08),
                             border_radius=10,
                             border=borda(color=T.RECEITA),
                             content=ft.Row([
@@ -678,7 +678,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
                         ),
                         ft.Container(
                             padding=pad(all_=12),
-                            bgcolor=f"{T.DESPESA}14",
+                            bgcolor=T.cor_com_opacidade(T.DESPESA, 0.08),
                             border_radius=10,
                             border=borda(color=T.DESPESA),
                             content=ft.Row([
@@ -740,7 +740,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
                         ft.Row([
                             ft.Container(
                                 padding=pad(all_=8),
-                                bgcolor=f"{cor_ico}1E",
+                                bgcolor=T.cor_com_opacidade(cor_ico, 0.12),
                                 border_radius=8,
                                 content=ft.Icon(icone, color=cor_ico, size=20),
                             ),
@@ -767,7 +767,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
                             ft.Row([
                                 ft.Container(
                                     width=44, height=44,
-                                    bgcolor=f"{T.PRIMARY}22",
+                                    bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.13),
                                     border_radius=12,
                                     alignment=ft.Alignment(0, 0),
                                     content=ft.Icon(ft.Icons.AUTO_FIX_HIGH_ROUNDED, color=T.PRIMARY, size=24),
@@ -777,7 +777,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
                                         ft.Text("Perfil Vitrine & Demonstração", color=T.TEXT_PRIMARY, size=18, weight=ft.FontWeight.BOLD),
                                         ft.Container(
                                             padding=pad(h=8, v=3),
-                                            bgcolor=f"{T.PRIMARY}22",
+                                            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.13),
                                             border_radius=6,
                                             content=ft.Text("15 Meses Narrativos", color=T.PRIMARY, size=11, weight=ft.FontWeight.BOLD),
                                         ),
@@ -792,7 +792,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
                     # Alerta de Segurança e Isolamento
                     ft.Container(
                         padding=pad(h=16, v=14),
-                        bgcolor=f"{T.RECEITA}12",
+                        bgcolor=T.cor_com_opacidade(T.RECEITA, 0.07),
                         border_radius=12,
                         border=borda(color=T.RECEITA),
                         content=ft.Row([
@@ -891,7 +891,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
     def _trocar_aba(idx: int):
         aba_ativa[0] = idx
         for i_b, btn_c in botoes_abas_lista:
-            btn_c.bgcolor = f"{T.PRIMARY}18" if i_b == idx else "transparent"
+            btn_c.bgcolor = T.cor_com_opacidade(T.PRIMARY, 0.09) if i_b == idx else "transparent"
         renderizar_aba()
 
     definicao_abas = [
@@ -914,7 +914,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
                 spacing=6,
             ),
             padding=pad(h=14, v=10),
-            bgcolor=f"{T.PRIMARY}18" if aba_inicial == idx_a else "transparent",
+            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09) if aba_inicial == idx_a else "transparent",
             border_radius=10,
             ink=True,
             on_click=lambda _, i=idx_a: _trocar_aba(i),

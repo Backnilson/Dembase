@@ -474,9 +474,9 @@ class LancamentoForm(ft.Column):
                 ],
             ),
             padding=pad(h=10, v=4),
-            bgcolor=f"{T.PRIMARY}16",
+            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
             border_radius=8,
-            border=borda(1, f"{T.PRIMARY}45"),
+            border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.27)),
             visible=False,
         )
 
@@ -487,7 +487,7 @@ class LancamentoForm(ft.Column):
             padding=pad(h=8, v=6),
             bgcolor=T.SURFACE_ALT,
             border_radius=10,
-            border=borda(1.2, f"{T.PRIMARY}55"),
+            border=borda(1.2, T.cor_com_opacidade(T.PRIMARY, 0.33)),
             visible=False,
         )
 
@@ -556,7 +556,7 @@ class LancamentoForm(ft.Column):
                     ft.Container(
                         content=ft.Icon(ft.Icons.CALENDAR_MONTH_ROUNDED, color=T.PRIMARY, size=14),
                         padding=pad(all_=4),
-                        bgcolor=f"{T.PRIMARY}18",
+                        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
                         border_radius=6,
                     ),
                     self.txt_data_label,
@@ -740,16 +740,16 @@ class LancamentoForm(ft.Column):
             on_click=self._abrir_modal_novo_dembox,
             style=ft.ButtonStyle(
                 side=ft.BorderSide(1.2, T.PRIMARY),
-                bgcolor=f"{T.PRIMARY}12",
+                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.07),
                 padding=pad(h=10, v=6),
                 shape=ft.RoundedRectangleBorder(radius=10),
             ),
         )
         self.badge_info_caixinha = ft.Container(
             padding=pad(h=10, v=6),
-            bgcolor=f"{T.PRIMARY}14",
+            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08),
             border_radius=8,
-            border=borda(1, f"{T.PRIMARY}40"),
+            border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.25)),
             content=ft.Row(
                 spacing=6,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -780,9 +780,9 @@ class LancamentoForm(ft.Column):
         )
         self.badge_desvinculo = ft.Container(
             padding=pad(h=10, v=6),
-            bgcolor=f"{T.ERROR}14",
+            bgcolor=T.cor_com_opacidade(T.ERROR, 0.08),
             border_radius=8,
-            border=borda(1, f"{T.ERROR}40"),
+            border=borda(1, T.cor_com_opacidade(T.ERROR, 0.25)),
             visible=False,
             content=ft.Row(
                 spacing=6,
@@ -810,7 +810,7 @@ class LancamentoForm(ft.Column):
                         ft.Container(
                             content=ft.Icon(ft.Icons.INVENTORY_2_ROUNDED, color=T.PRIMARY, size=18),
                             padding=pad(all_=8),
-                            bgcolor=f"{T.PRIMARY}18",
+                            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
                             border_radius=8,
                         ),
                         self.dd_caixinha,
@@ -902,9 +902,9 @@ class LancamentoForm(ft.Column):
                 ],
             ),
             padding=pad(h=10, v=5),
-            bgcolor=f"{T.PRIMARY}18",
+            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
             border_radius=8,
-            border=borda(1, f"{T.PRIMARY}40"),
+            border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.25)),
             visible=False,
         )
 
@@ -938,9 +938,9 @@ class LancamentoForm(ft.Column):
         )
         self.card_credito_recorrente_info = ft.Container(
             padding=pad(h=10, v=7),
-            bgcolor=f"{T.PRIMARY}14",
+            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08),
             border_radius=9,
-            border=borda(1, f"{T.PRIMARY}40"),
+            border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.25)),
             content=ft.Row(
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1569,13 +1569,13 @@ class LancamentoForm(ft.Column):
                                     color=T.PRIMARY,
                                 ),
                                 padding=pad(h=7, v=3),
-                                bgcolor=f"{T.PRIMARY}18",
+                                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
                                 border_radius=6,
                             ),
                         ],
                     ),
                     padding=pad(h=8, v=5),
-                    bgcolor=f"{T.PRIMARY}12" if destaque else ft.Colors.TRANSPARENT,
+                    bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.07) if destaque else ft.Colors.TRANSPARENT,
                     border_radius=8,
                     ink=True,
                     on_click=lambda _, s=sug: self._selecionar_sugestao_autocomplete(s),
@@ -2151,7 +2151,7 @@ class LancamentoForm(ft.Column):
                         ],
                     ),
                     padding=pad(h=12, v=6),
-                    bgcolor=f"{cor_m}26" if ativo else T.SURFACE_ALT,
+                    bgcolor=T.cor_com_opacidade(cor_m, 0.15) if ativo else T.SURFACE_ALT,
                     border_radius=10,
                     border=borda(1.8 if ativo else 1, cor_m if ativo else T.BORDER),
                     ink=True,
@@ -2492,18 +2492,18 @@ class LancamentoForm(ft.Column):
                     )
                     self.lbl_resumo_pote_simulacao.color = T.RECEITA
                     self.lbl_resumo_pote_simulacao.visible = True
-                    self.box_resumo_pote.border = borda(1, f"{T.RECEITA}55")
+                    self.box_resumo_pote.border = borda(1, T.cor_com_opacidade(T.RECEITA, 0.33))
                 else:
                     self.lbl_resumo_pote_simulacao.value = (
                         f"⚠️ Após este lançamento: passará {formatar_moeda(abs(novo_restante))} do limite"
                     )
                     self.lbl_resumo_pote_simulacao.color = T.ERROR
                     self.lbl_resumo_pote_simulacao.visible = True
-                    self.box_resumo_pote.border = borda(1, f"{T.ERROR}75")
+                    self.box_resumo_pote.border = borda(1, T.cor_com_opacidade(T.ERROR, 0.46))
         else:
             self.lbl_resumo_pote_simulacao.value = ""
             self.lbl_resumo_pote_simulacao.visible = False
-            self.box_resumo_pote.border = borda(1, f"{T.ERROR}55" if excedido else T.BORDER)
+            self.box_resumo_pote.border = borda(1, T.cor_com_opacidade(T.ERROR, 0.33) if excedido else T.BORDER)
 
         self.box_resumo_pote.visible = True
         if atualizar_ui:
@@ -2621,9 +2621,9 @@ class LancamentoForm(ft.Column):
                         ],
                     ),
                     padding=pad(h=10, v=6),
-                    bgcolor=f"{cor_vis}28" if ativo else T.SURFACE_ALT,
+                    bgcolor=T.cor_com_opacidade(cor_vis, 0.16) if ativo else T.SURFACE_ALT,
                     border_radius=10,
-                    border=borda(1.8 if ativo else 1, cor_vis if ativo else f"{cor_vis}40"),
+                    border=borda(1.8 if ativo else 1, cor_vis if ativo else T.cor_com_opacidade(cor_vis, 0.25)),
                     tooltip=dica_txt or pnome,
                     ink=True,
                     on_click=lambda _, chave_p=pid: self._selecionar_pote_chip(chave_p, manual=True),
