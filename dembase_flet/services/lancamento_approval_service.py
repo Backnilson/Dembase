@@ -146,6 +146,9 @@ def _montar_payload_canonico(
     caixinha_id_final = (
         str(caixinha_id_raw).strip() if (eh_cx and caixinha_id_raw) else None
     )
+    if eh_cx and not caixinha_id_final:
+        # Trava anti-"Caixinha orfa" tambem na aprovacao via /voz + Sininho
+        raise ValueError("Lancamento na forma Caixinha exige um DemBox vinculado.")
     cat_id_final = (
         str(dados_validados["categoria_id"]).strip()
         if dados_validados.get("categoria_id")

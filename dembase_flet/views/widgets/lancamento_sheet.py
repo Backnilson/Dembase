@@ -131,6 +131,7 @@ def abrir_lancamento(
         state.conta_id = str(lancamento.get("conta_id")) if lancamento.get("conta_id") else None
         state.cartao_id = str(lancamento.get("cartao_id")) if lancamento.get("cartao_id") else None
         state.caixinha_id = str(lancamento.get("caixinha_id")) if lancamento.get("caixinha_id") else None
+        state.caixinha_id_original = state.caixinha_id if str(lancamento.get("subtipo") or "").strip().lower() != "provisionamento" else None
         if state.caixinha_id and str(state.subtipo or "").strip().lower() != "provisionamento":
             state.forma_movimentacao = "Caixinha"
             state.conta_id = None
@@ -993,6 +994,10 @@ def abrir_lancamento(
                 _fechar_modal(modal_serie)
                 executar_salvamento(escopo)
 
+            from core.dembox_vinculo import ESCOPO_ESTE_E_FUTUROS, ESCOPO_SOMENTE_ESTE, rotulo_escopo
+            _muda_vinculo = bool(state.mudanca_vinculo)
+            _rot_individual = rotulo_escopo(ESCOPO_SOMENTE_ESTE) if _muda_vinculo else "Somente este"
+            _rot_proximos = rotulo_escopo(ESCOPO_ESTE_E_FUTUROS) if _muda_vinculo else "Este e os pr\u00f3ximos"
             modal_serie = ft.AlertDialog(
                 title=ft.Row([
                     ft.Icon(ft.Icons.UPDATE_ROUNDED, color=T.PRIMARY, size=22),
@@ -1006,9 +1011,9 @@ def abrir_lancamento(
                 ),
                 actions=[
                     ft.TextButton("Cancelar", on_click=lambda _: _fechar_modal(modal_serie)),
-                    ft.FilledButton("Somente este", on_click=lambda _: escolher_escopo("individual")),
+                    ft.FilledButton(_rot_individual, on_click=lambda _: escolher_escopo("individual")),
                     ft.FilledButton(
-                        "Este e os próximos",
+                        _rot_proximos,
                         style=ft.ButtonStyle(bgcolor=T.PRIMARY, color=T.ON_PRIMARY),
                         on_click=lambda _: escolher_escopo("proximos"),
                     ),

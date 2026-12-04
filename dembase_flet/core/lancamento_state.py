@@ -58,7 +58,8 @@ class LancamentoFormState:
     subtipo: Optional[str] = None
     regra: Optional[str] = "Essencial"  # Apenas para Despesa
     pote_id: Optional[str] = None       # Sistema dinâmico de 6 potes
-    caixinha_id: Optional[str] = None   # Vínculo com Caixinha de Teto
+    caixinha_id: Optional[str] = None   # Vinculo com Caixinha de Teto
+    caixinha_id_original: Optional[str] = None  # Vinculo gravado ao abrir a edicao (vincular/trocar/desvincular)
     membro_id: Optional[str] = None     # Vínculo com Perfil Familiar (Eu, Ela & Nós)
     is_fixa: bool = False
     is_repetir: bool = False
@@ -236,7 +237,6 @@ class LancamentoFormState:
         elif is_caixinha_str(nova_forma):
             self.conta_id = None
             self.cartao_id = None
-            self.is_fixa = False
             self.is_repetir = False
             self.quantidade = 1
             if not self.status_manual:
@@ -273,10 +273,21 @@ class LancamentoFormState:
         else:
             self.quantidade = 1
 
+    @property
+    def mudanca_vinculo(self) -> Optional[str]:
+        """'vincular' | 'trocar' | 'desvincular' | None (comparado ao vinculo ao abrir a edicao)."""
+        from core.dembox_vinculo import classificar_mudanca_vinculo
+
+        novo = self.caixinha_id if self.eh_caixinha else None
+        return classificar_mudanca_vinculo(self.caixinha_id_original, novo)
+
     def modo_recorrencia(self) -> str:
         """Determina o modo a ser gravado no banco."""
-        if self.eh_transferencia or self.eh_caixinha:
+        if self.eh_transferencia:
             return "unica"
+        if self.eh_caixinha:
+            # DemBox aceita recorrencia fixa (vinculo real propagado a todos os meses); repetir/parcelar nao.
+            return "fixa" if self.is_fixa else "unica"
         if self.eh_credito:
             if self.is_fixa:
                 return "fixa"

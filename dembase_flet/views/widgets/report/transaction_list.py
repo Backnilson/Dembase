@@ -946,6 +946,24 @@ class TransactionList(ft.Column):
                         ),
                     )
                 )
+            elif not item.get("caixinha_id") and "caixinha" in str(item.get("forma_movimentacao") or "").lower() and str(item.get("subtipo") or "").strip().lower() != "provisionamento":
+                badges.append(
+                    ft.Container(
+                        padding=pad(h=7, v=2),
+                        bgcolor=f"{T.ERROR}1A",
+                        border_radius=6,
+                        border=borda(1, f"{T.ERROR}66"),
+                        tooltip="Caixinha sem DemBox vinculado. Clique para editar e vincular ou desvincular.",
+                        content=ft.Row(
+                            spacing=4,
+                            tight=True,
+                            controls=[
+                                ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, size=11, color=T.ERROR),
+                                ft.Text("Sem DemBox · Vincular", size=10, color=T.ERROR, weight=ft.FontWeight.BOLD),
+                            ],
+                        ),
+                    )
+                )
             elif conta_nome:
                 badges.append(
                     ft.Container(
@@ -1330,6 +1348,25 @@ class TransactionList(ft.Column):
                             controls=[
                                 ft.Icon(ft.Icons.INVENTORY_2_ROUNDED, size=10, color=T.PRIMARY),
                                 ft.Text(f"DemBox · {cx_nome}", size=10, color=T.PRIMARY, weight=ft.FontWeight.BOLD),
+                            ],
+                        ),
+                    )
+                )
+            elif not item.get("caixinha_id") and "caixinha" in str(item.get("forma_movimentacao") or "").lower() and str(item.get("subtipo") or "").strip().lower() != "provisionamento":
+                badges_mobile.append(
+                    ft.Container(
+                        padding=pad(h=6, v=2),
+                        bgcolor=f"{T.ERROR}18",
+                        border_radius=6,
+                        border=borda(1, f"{T.ERROR}55"),
+                        tooltip="Caixinha sem DemBox vinculado. Clique para editar e vincular ou desvincular.",
+                        content=ft.Row(
+                            spacing=3,
+                            tight=True,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            controls=[
+                                ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, size=10, color=T.ERROR),
+                                ft.Text("Sem DemBox", size=10, color=T.ERROR, weight=ft.FontWeight.BOLD),
                             ],
                         ),
                     )

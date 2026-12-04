@@ -14066,6 +14066,9 @@ def _sanitizar_dembox_lancamento(dados: dict) -> None:
     if not isinstance(dados, dict):
         return
     cid = dados.get("caixinha_id")
+    # Trava anti-"Caixinha orfa": forma Caixinha exige DemBox valido (criar/editar/voz/recorrencia)
+    from core.dembox_vinculo import validar_anti_orfao
+    validar_anti_orfao(dados)
     subtipo = str(dados.get("subtipo") or "").strip().lower()
     forma = str(dados.get("forma_movimentacao") or "").strip().lower()
     eh_consumo = (bool(cid) and subtipo != "provisionamento") or ("caixinha" in forma and subtipo != "provisionamento")
@@ -14921,7 +14924,20 @@ def atualizar_lancamento(lancamento_id: str, dados: dict):
     invalidar_cache('calendario')
     _sanitizar_regra_lancamento(dados)
     _sanitizar_dembox_lancamento(dados)
+    cid_anterior = None
+    if "caixinha_id" in dados or "forma_movimentacao" in dados:
+        try:
+            _ant = supabase.table("lancamentos").select("caixinha_id").eq("id", str(lancamento_id)).maybe_single().execute()
+            cid_anterior = (_ant.data or {}).get("caixinha_id") if _ant else None
+        except Exception:
+            cid_anterior = None
     resp = supabase.table("lancamentos").update(dados).eq("id", str(lancamento_id)).execute()
+    if cid_anterior and str(cid_anterior) != str(dados.get("caixinha_id") or ""):
+        # Desvinculo/troca: estorna o consumo no saldo do DemBox de origem
+        try:
+            recalcular_saldo_caixinha(str(cid_anterior))
+        except Exception:
+            pass
     cid_alvo = dados.get("caixinha_id")
     if not cid_alvo and resp and resp.data and isinstance(resp.data, list):
         cid_alvo = resp.data[0].get("caixinha_id")
@@ -16041,6 +16057,7 @@ def criar_lancamento_recorrente(
 
 
     _sanitizar_regra_lancamento(dados)
+    _sanitizar_dembox_lancamento(dados)
 
 
 
@@ -16248,6 +16265,41 @@ def criar_lancamento_recorrente(
 
 
 
+def sanear_caixinhas_orfas() -> dict:
+    """
+    Saneamento idempotente de lancamentos 'Caixinha' sem DemBox (mes atual em diante):
+    restaura o vinculo pela serie recorrente (ou por irmao inequivoco) e recalcula os DemBoxes.
+    """
+    try:
+        resp = supabase.rpc("fn_sanear_caixinhas_orfas", {}).execute()
+        res = resp.data if isinstance(resp.data, dict) else {}
+        if res.get("lancamentos_serie") or res.get("lancamentos_inferidos") or res.get("series_corrigidas"):
+            for chave in ("lancamentos", "caixinhas", "resumo_caixinhas", "potes_resumo", "dashboard", "calendario"):
+                invalidar_cache(chave)
+        return res
+    except Exception as ex:
+        print(f"[SupabaseClient] Aviso no saneamento de DemBox orfaos: {ex}")
+        return {"sucesso": False, "erro": str(ex)}
+
+
+def listar_caixinhas_orfas(data_inicio: str | None = None) -> list[dict]:
+    """Lancamentos 'Caixinha' sem DemBox (a partir de data_inicio) para sinalizar na UI."""
+    try:
+        q = (
+            supabase.table("lancamentos")
+            .select("id, descricao, valor, data, status, categoria_id, recorrente_id")
+            .is_("caixinha_id", "null")
+            .ilike("forma_movimentacao", "%caixinha%")
+            .order("data")
+        )
+        if data_inicio:
+            q = q.gte("data", str(data_inicio))
+        return q.execute().data or []
+    except Exception as ex:
+        print(f"[SupabaseClient] Aviso ao listar DemBox orfaos: {ex}")
+        return []
+
+
 def gerar_recorrentes_pendentes(ate: str = None) -> dict:
 
 
@@ -16377,6 +16429,8 @@ def gerar_recorrentes_pendentes(ate: str = None) -> dict:
 
 
     resp = supabase.rpc("gerar_lancamentos_recorrentes", params).execute()
+    # Rede de seguranca: restaura vinculos DemBox orfaos (idempotente) apos materializar a serie
+    sanear_caixinhas_orfas()
 
 
 
@@ -16448,6 +16502,7 @@ def atualizar_serie(serie_id: str, dados: dict, a_partir_de: str = None) -> dict
     invalidar_cache('potes_resumo')
     invalidar_cache('dashboard')
     _sanitizar_regra_lancamento(dados)
+    _sanitizar_dembox_lancamento(dados)
 
 
 

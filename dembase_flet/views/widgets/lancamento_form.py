@@ -765,6 +765,41 @@ class LancamentoForm(ft.Column):
                 ],
             ),
         )
+        self.btn_desvincular_caixinha = ft.TextButton(
+            content=ft.Row(
+                controls=[
+                    ft.Icon(ft.Icons.LINK_OFF_ROUNDED, size=16, color=T.ERROR),
+                    ft.Text("Desvincular da Caixinha", size=12, weight=ft.FontWeight.W_700, color=T.ERROR, no_wrap=True),
+                ],
+                spacing=4,
+                tight=True,
+            ),
+            tooltip="Volta a ser despesa comum: escolha forma de pagamento e conta/cartão de origem",
+            visible=bool(self.state.caixinha_id_original) or (bool(self.state.lancamento_id) and self.state.eh_caixinha),
+            on_click=self._desvincular_caixinha,
+        )
+        self.badge_desvinculo = ft.Container(
+            padding=pad(h=10, v=6),
+            bgcolor=f"{T.ERROR}14",
+            border_radius=8,
+            border=borda(1, f"{T.ERROR}40"),
+            visible=False,
+            content=ft.Row(
+                spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Icon(ft.Icons.LINK_OFF_ROUNDED, color=T.ERROR, size=14),
+                    ft.Text(
+                        "Desvinculado do DemBox: escolha a forma de pagamento e a conta ou cartão de origem. "
+                        "Se já estiver Pago, o valor volta ao saldo do DemBox e sai da conta escolhida.",
+                        size=10.5,
+                        color=T.TEXT_PRIMARY,
+                        weight=ft.FontWeight.W_500,
+                        expand=True,
+                    ),
+                ],
+            ),
+        )
         self.row_caixinha = ft.Column(
             spacing=6,
             tight=True,
@@ -785,6 +820,7 @@ class LancamentoForm(ft.Column):
                     spacing=8,
                 ),
                 self.badge_info_caixinha,
+                self.btn_desvincular_caixinha,
             ],
         )
 
@@ -1216,6 +1252,7 @@ class LancamentoForm(ft.Column):
             self.row_conta,
             self.row_destino,
             self.row_caixinha,
+            self.badge_desvinculo,
             self.row_fatura,
             self.row_parcelas,
             self.row_cat_subcat_grid,
@@ -2796,6 +2833,7 @@ class LancamentoForm(ft.Column):
         self.row_conta.visible = (not is_caixinha)
         self.row_destino.visible = is_transf
         self.row_caixinha.visible = is_caixinha
+        self.badge_desvinculo.visible = bool(self.state.caixinha_id_original) and not is_caixinha and self.state.eh_despesa
         self.row_fatura.visible = is_credito
         self.row_parcelas.visible = is_credito
 
@@ -2813,7 +2851,8 @@ class LancamentoForm(ft.Column):
         self._atualizar_visibilidade_competencia_pote6(atualizar_ui=False)
 
         # 5. Switches Fixa e Repetir: Ocultos em Transferência, Crédito e Caixinha
-        mostrar_rec = (not is_transf and not is_credito and not is_caixinha)
+        mostrar_rec = (not is_transf and not is_credito)
+        self.switch_repetir.visible = not is_caixinha
         self.row_switches_recorrencia.visible = mostrar_rec
         self.col_detalhes.visible = mostrar_rec or self.state.is_fixa or self.state.is_repetir
         self.switch_fixa.label = "Receita Fixa" if self.state.eh_receita else "Despesa Fixa"
@@ -3379,6 +3418,10 @@ class LancamentoForm(ft.Column):
         self.state.tocar_switch_status(bool(e.control.value))
         self._notificar_mudanca()
 
+    def _desvincular_caixinha(self, _=None):
+        """Desvincula do DemBox: volta a despesa comum e exige forma + conta/cartao reais para salvar."""
+        self.state.caixinha_id = None
+        self._selecionar_forma_chip("Pix")
     def _ao_mudar_forma(self, e):
         nova_forma = e.data or e.control.value
         self._selecionar_forma_chip(nova_forma)
