@@ -812,6 +812,10 @@ def criar_view_dashboard(
         else:
             ir_relatorio_lancamentos(page, tipo=tipo_cat, origem="dashboard")
 
+    def _abrir_extrato_pote(pote_id):
+        session_set(page, "filtro_pote_id", pote_id)
+        ir_relatorio_lancamentos(page, filtros={"pote_id": pote_id})
+
     def _renderizar_home_mobile():
         if not mobile:
             return
@@ -1348,14 +1352,6 @@ def criar_view_dashboard(
         )
 
         page.show_dialog(dlg)
-
-
-
-    def _abrir_extrato_pote(pote_id):
-
-        session_set(page, "filtro_pote_id", pote_id)
-
-        ir_relatorio_lancamentos(page, filtros={"pote_id": pote_id})
 
 
 
