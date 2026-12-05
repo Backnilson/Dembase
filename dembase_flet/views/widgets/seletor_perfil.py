@@ -36,6 +36,29 @@ CORES_MEMBROS = [
 ]
 
 
+def _formatar_rotulo_mobile(vis: dict) -> str:
+    """
+    Rótulo curto fiel ao Stitch para a Top Bar Mobile (360px sem overflow):
+    - Casa (Todos) -> 'Casa' (remove '(Todos)')
+    - Trabalho -> nome curto da atividade (remove prefixo 'Pessoa · ')
+    - Individual -> primeiro nome
+    """
+    if not isinstance(vis, dict):
+        return "Casa"
+    if vis.get("eh_casa"):
+        return "Casa"
+    if vis.get("eh_trabalho"):
+        bruto = str(vis.get("trabalho_nome") or vis.get("nome") or "Trabalho").strip()
+        if "·" in bruto:
+            bruto = bruto.split("·")[-1].strip() or bruto
+        return bruto.split()[0] if len(bruto) > 12 else bruto
+    nome = str(vis.get("nome") or "Casa").strip()
+    if nome.lower().startswith("casa"):
+        return "Casa"
+    partes = nome.split()
+    return partes[0] if partes else "Casa"
+
+
 def criar_seletor_perfil(
     page: ft.Page,
     on_change: Optional[Callable[[str | None], None]] = None,
@@ -49,6 +72,7 @@ def criar_seletor_perfil(
       2. Perfis de Trabalho vinculados à pessoa (ex: Denilson · Motoboy)
     """
     estado_vis = obter_visao_membro_atual(page)
+    tk_sessao = T.obter_tokens_tema(page)
     _trocando = False
 
     def _resolver_icone_e_cor(vis: dict) -> tuple:
@@ -65,14 +89,16 @@ def criar_seletor_perfil(
         return ft.Icons.PERSON_ROUNDED, TT.adaptar_cor(vis.get("cor") or "#6366F1")
 
     ic_init, cor_init = _resolver_icone_e_cor(estado_vis)
+    rotulo_inicial = _formatar_rotulo_mobile(estado_vis) if is_mobile else estado_vis["nome"]
 
     txt_nome = ft.Text(
-        estado_vis["nome"],
-        color=T.TEXT_PRIMARY,
+        rotulo_inicial,
+        color=tk_sessao["TEXT_PRIMARY"] if is_mobile else T.TEXT_PRIMARY,
         size=12 if is_mobile else 13.5,
         weight=ft.FontWeight.W_600,
         max_lines=1,
         overflow=ft.TextOverflow.ELLIPSIS,
+        width=(60 if (is_mobile and len(rotulo_inicial) > 8) else None),
     )
 
     icone_vis = ft.Icon(
@@ -84,12 +110,18 @@ def criar_seletor_perfil(
     def _atualizar_rotulo():
         vis = obter_visao_membro_atual(page)
         ic_v, cor_v = _resolver_icone_e_cor(vis)
-        txt_nome.value = vis["nome"]
-        icone_vis.icon = ic_v
-        icone_vis.color = cor_v
+        if is_mobile:
+            rot_m = _formatar_rotulo_mobile(vis)
+            txt_nome.value = rot_m
+            txt_nome.width = 60 if len(rot_m) > 8 else None
+        else:
+            txt_nome.value = vis["nome"]
+            icone_vis.icon = ic_v
+            icone_vis.color = cor_v
         try:
             txt_nome.update()
-            icone_vis.update()
+            if not is_mobile:
+                icone_vis.update()
         except Exception:
             try:
                 page.update()
@@ -120,15 +152,13 @@ def criar_seletor_perfil(
             except Exception:
                 pass
 
-            def _executar_troca_sync():
-                novo_est = definir_visao_membro_atual(page, membro_id, membro_info)
+            def _aplicar_pos_troca(novo_est: dict):
                 _atualizar_rotulo()
                 if callable(on_change):
                     try:
                         on_change(novo_est.get("membro_id"))
                     except Exception as ex:
                         print(f"[SeletorPerfil] Erro no callback on_change: {ex}")
-                return novo_est
 
             loop_check = getattr(page, "loop", None)
             eh_loop_ativo = (
@@ -141,7 +171,10 @@ def criar_seletor_perfil(
                 async def _trocar_perfil_async():
                     nonlocal _trocando
                     try:
-                        await asyncio.to_thread(_executar_troca_sync)
+                        novo_est = await asyncio.to_thread(
+                            definir_visao_membro_atual, page, membro_id, membro_info
+                        )
+                        _aplicar_pos_troca(novo_est)
                     except Exception as ex:
                         print(f"[SeletorPerfil] Erro ao trocar perfil: {ex}")
                     finally:
@@ -149,7 +182,8 @@ def criar_seletor_perfil(
                 page.run_task(_trocar_perfil_async)
             else:
                 try:
-                    _executar_troca_sync()
+                    novo_est = definir_visao_membro_atual(page, membro_id, membro_info)
+                    _aplicar_pos_troca(novo_est)
                 finally:
                     _trocando = False
 
@@ -592,22 +626,29 @@ def criar_seletor_perfil(
     # Botão visual do seletor
     if is_mobile:
         return ft.Container(
+            data="topbar_seletor_perfil_mobile",
             content=ft.Row(
-                spacing=4,
+                spacing=3,
                 tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
-                    icone_vis,
                     txt_nome,
-                    ft.Icon(ft.Icons.KEYBOARD_ARROW_DOWN_ROUNDED, color=T.TEXT_MUTED, size=14),
+                    ft.Icon(
+                        ft.Icons.KEYBOARD_ARROW_DOWN_ROUNDED,
+                        color=tk_sessao["TEXT_MUTED"],
+                        size=15,
+                    ),
                 ],
             ),
-            padding=pad(h=8, v=5),
-            bgcolor=T.SURFACE_ALT,
-            border_radius=18,
-            border=borda(1, T.cor_com_opacidade(estado_vis['cor'], 0.31)),
+            height=36,
+            padding=pad(h=10, v=0),
+            alignment=ft.Alignment(0, 0),
+            bgcolor=tk_sessao["SURFACE"],
+            border_radius=T.RADIUS_FULL,
+            border=borda(1, tk_sessao["BORDER"]),
             on_click=_abrir_modal_perfis,
             ink=True,
-            tooltip="Alternar perfil familiar",
+            tooltip="Selecionar perfil financeiro",
         )
 
     # Layout Desktop: pílula elegante padronizada com o seletor de mês

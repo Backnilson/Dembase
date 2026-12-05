@@ -339,6 +339,10 @@ async def _trigger_event_guardado(self, event_name, event_data, e=None):
                     _mostrar_overlay(page, est)
 
             timer_async = loop.call_later(_ATRASO_ASYNC_S, _mostrar_tardio)
+        elif bypass:
+            # Controles instantâneos de UI (ex.: abrir/fechar Drawer, X/Cancelar):
+            # não piscam a rodinha global nem atrasam o clique em 30ms.
+            pass
         else:
             # Handler síncrono pode congelar o loop: rodinha + flush AGORA.
             overlay_ativo = True

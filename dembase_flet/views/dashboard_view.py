@@ -47,9 +47,13 @@ from core.nav import (
 
     ir_cartoes,
 
+    ir_cartao,
+
     ir_hub_relatorios,
 
     ir_relatorio_lancamentos,
+
+    ir_relatorio_categoria,
 
 )
 
@@ -188,6 +192,507 @@ CATALOGO_KPIS_DASHBOARD = [
 ]
 
 
+# =============================================================================
+# HELPERS PUROS DE MAPEAMENTO DE DADOS REAIS — HOME MOBILE (MODO ESSENCIAL)
+# =============================================================================
+def _data_no_periodo(
+    data_str: str | None,
+    mes: int | None = None,
+    ano: int | None = None,
+    data_ini: str | None = None,
+    data_fim: str | None = None,
+) -> bool:
+    if not data_str:
+        return True
+    s = str(data_str)[:10]
+    if data_ini and data_fim:
+        return str(data_ini)[:10] <= s <= str(data_fim)[:10]
+    if mes and ano and len(s) >= 7:
+        try:
+            a_d, m_d = int(s[:4]), int(s[5:7])
+            return a_d == int(ano) and m_d == int(mes)
+        except (TypeError, ValueError):
+            return True
+    return True
+
+
+def _formatar_prazo_data(data_str: str | None, hoje_dt, prefixo_pago: str | None = None) -> str:
+    if not data_str:
+        return prefixo_pago or "Pendente"
+    s = str(data_str)[:10]
+    try:
+        from datetime import date as _date
+        dt_l = _date.fromisoformat(s)
+        dm = f"{dt_l.day:02d}/{dt_l.month:02d}"
+        if prefixo_pago:
+            return f"{prefixo_pago} ({dm})"
+        diff = (dt_l - hoje_dt).days
+        if diff == 0:
+            return f"Vence hoje ({dm})"
+        if diff == 1:
+            return f"Vence amanhã ({dm})"
+        if diff > 1:
+            return f"Vence em {diff} dias ({dm})"
+        return f"Vencida ({dm})"
+    except Exception:
+        return prefixo_pago or f"Vence em {formatar_data_br(s)}"
+
+
+def calcular_total_faturas_mobile(
+    overview: dict | None,
+    r_cart_data: dict | list | None,
+    pacote_cal_data: dict | None,
+    mes: int | None = None,
+    ano: int | None = None,
+    data_ini: str | None = None,
+    data_fim: str | None = None,
+) -> float:
+    """
+    Resolve o valor real de faturas do período para o mini-card 'Faturas' da Home Mobile,
+    evitando zeramento por divergência de nome de chave ou faturas fechadas/pagas do período.
+    """
+    ov = overview if isinstance(overview, dict) else {}
+    faturas_ov = float(ov.get("total_faturas", 0.0) or 0.0)
+    if faturas_ov > 0.005:
+        return round(faturas_ov, 2)
+
+    if isinstance(r_cart_data, dict):
+        tot_rc = float(r_cart_data.get("total_faturas", 0.0) or 0.0)
+        if tot_rc > 0.005:
+            return round(tot_rc, 2)
+
+    cartoes_lista = (
+        (r_cart_data.get("cartoes") or r_cart_data.get("itens") or [])
+        if isinstance(r_cart_data, dict)
+        else (r_cart_data if isinstance(r_cart_data, list) else [])
+    )
+
+    soma_aberta = 0.0
+    soma_total_mes = 0.0
+    vistos: set[str] = set()
+
+    for c in cartoes_lista:
+        if not isinstance(c, dict):
+            continue
+        val_tot = float(
+            c.get("fatura_valor")
+            if c.get("fatura_valor") is not None
+            else (
+                c.get("fatura_atual")
+                if c.get("fatura_atual") is not None
+                else (
+                    c.get("valor_fatura")
+                    if c.get("valor_fatura") is not None
+                    else (c.get("total_fatura") if c.get("total_fatura") is not None else c.get("valor_total", 0))
+                )
+            )
+            or 0.0
+        )
+        val_pg = float(c.get("fatura_pago", c.get("valor_pago", 0.0)) or 0.0)
+        st = str(c.get("fatura_status") or c.get("status") or "").strip().lower()
+        chave = str(c.get("fatura_id") or c.get("id") or c.get("nome") or "")
+        if chave:
+            vistos.add(chave)
+        if val_tot > 0.005:
+            soma_total_mes += val_tot
+            if st != "paga":
+                soma_aberta += max(0.0, val_tot - val_pg)
+
+    if isinstance(pacote_cal_data, dict):
+        for cf in (pacote_cal_data.get("cartoes_faturas") or []):
+            if not isinstance(cf, dict):
+                continue
+            dt_v = str(cf.get("data_vencimento_original") or cf.get("data_vencimento") or "")[:10]
+            f_m = cf.get("fatura_mes")
+            f_a = cf.get("fatura_ano")
+            no_per = (
+                (mes and ano and f_m is not None and f_a is not None and int(f_m) == int(mes) and int(f_a) == int(ano))
+                or _data_no_periodo(dt_v, mes=mes, ano=ano, data_ini=data_ini, data_fim=data_fim)
+            )
+            if not no_per:
+                continue
+            chave = str(cf.get("fatura_id") or cf.get("cartao_id") or cf.get("cartao_nome") or "")
+            if chave and chave in vistos:
+                continue
+            if chave:
+                vistos.add(chave)
+            val_tot = float(cf.get("valor_total", cf.get("fatura_valor", 0.0)) or 0.0)
+            val_pg = float(cf.get("valor_pago", cf.get("fatura_pago", 0.0)) or 0.0)
+            st = str(cf.get("status") or "").strip().lower()
+            if val_tot > 0.005:
+                soma_total_mes += val_tot
+                if st != "paga":
+                    soma_aberta += max(0.0, val_tot - val_pg)
+
+    if soma_aberta > 0.005:
+        return round(soma_aberta, 2)
+    if soma_total_mes > 0.005:
+        return round(soma_total_mes, 2)
+
+    if isinstance(pacote_cal_data, dict):
+        kpis_cal = pacote_cal_data.get("kpis") or {}
+        desp_cart = float(kpis_cal.get("despesas_cartao_mes", 0.0) or 0.0)
+        if desp_cart > 0.005:
+            return round(desp_cart, 2)
+
+    return 0.0
+
+
+def extrair_proximos_vencimentos_mobile(
+    r_cart_data,
+    pacote_cal_data,
+    mes: int | None = None,
+    ano: int | None = None,
+    data_ini: str | None = None,
+    data_fim: str | None = None,
+    on_tap_fatura=None,
+    on_tap_conta=None,
+) -> list[dict]:
+    """
+    Extrai os 2 próximos vencimentos reais (faturas abertas/fechadas de cartões e
+    contas fixas/pendentes do período), tratando os nomes reais de chaves retornados
+    por `get_resumo_cartoes` (`fatura_valor`, `fatura_pago`, `fatura_status`) e
+    `get_calendario_financeiro_mes` (`dias` como list[dict] e `cartoes_faturas`).
+    """
+    itens: list[dict] = []
+    hoje_dt = hoje()
+    faturas_vistas: set[str] = set()
+
+    def _prazo_cartao(dia_fech: int, dia_venc: int, dt_venc_str: str | None, st_f: str) -> str:
+        if st_f == "paga":
+            return _formatar_prazo_data(dt_venc_str, hoje_dt, prefixo_pago="Fatura paga")
+        if dt_venc_str:
+            return _formatar_prazo_data(dt_venc_str, hoje_dt)
+        if dia_fech > 0:
+            diff = dia_fech - hoje_dt.day
+            if diff == 0:
+                return "Fecha hoje"
+            if diff == 1:
+                return "Fecha amanhã"
+            if diff > 1:
+                return f"Fecha em {diff} dias"
+        return f"Vence dia {dia_venc:02d}" if dia_venc > 0 else "Fatura aberta"
+
+    cartoes_lista = []
+    if isinstance(r_cart_data, dict):
+        cartoes_lista = r_cart_data.get("cartoes") or r_cart_data.get("itens") or []
+    elif isinstance(r_cart_data, list):
+        cartoes_lista = r_cart_data
+
+    for c in cartoes_lista:
+        if not isinstance(c, dict):
+            continue
+        val_tot = float(
+            c.get("fatura_valor")
+            if c.get("fatura_valor") is not None
+            else (
+                c.get("fatura_atual")
+                if c.get("fatura_atual") is not None
+                else (
+                    c.get("valor_fatura")
+                    if c.get("valor_fatura") is not None
+                    else (c.get("total_fatura") if c.get("total_fatura") is not None else c.get("valor_total", 0))
+                )
+            )
+            or 0.0
+        )
+        val_pg = float(c.get("fatura_pago", c.get("valor_pago", 0.0)) or 0.0)
+        st_f = str(c.get("fatura_status") or c.get("status") or "").strip().lower()
+        val_pend = max(0.0, val_tot - val_pg) if st_f != "paga" else 0.0
+        val_exibir = val_pend if val_pend > 0.005 else (val_tot if val_tot > 0.005 else 0.0)
+        if val_exibir <= 0.005:
+            continue
+        cid = str(c.get("id") or c.get("cartao_id") or "")
+        fid = str(c.get("fatura_id") or "")
+        chave_f = fid or cid or str(c.get("nome") or "")
+        if chave_f:
+            faturas_vistas.add(chave_f)
+            if cid:
+                faturas_vistas.add(cid)
+        nome_c = str(c.get("nome") or c.get("cartao_nome") or "Cartão")
+        dia_fech = int(c.get("dia_fechamento", 0) or 0)
+        dia_venc = int(c.get("dia_vencimento", 0) or 0)
+        dt_venc_str = str(c.get("data_vencimento") or "")[:10] or None
+        prazo = _prazo_cartao(dia_fech, dia_venc, dt_venc_str, st_f)
+        itens.append({
+            "tipo": "fatura",
+            "cartao_id": cid or None,
+            "fatura_id": fid or None,
+            "titulo": nome_c if "cartão" in nome_c.lower() else f"Cartão {nome_c}",
+            "prazo": prazo,
+            "valor": round(val_exibir, 2),
+            "data_ordenacao": dt_venc_str or "9999-12-31",
+            "prioridade": 0 if st_f != "paga" else 2,
+            "on_click": (lambda _, _cid=cid: on_tap_fatura(_cid)) if callable(on_tap_fatura) else None,
+        })
+
+    if isinstance(pacote_cal_data, dict):
+        for cf in (pacote_cal_data.get("cartoes_faturas") or []):
+            if not isinstance(cf, dict):
+                continue
+            dt_v = str(cf.get("data_vencimento_original") or cf.get("data_vencimento") or "")[:10]
+            f_m = cf.get("fatura_mes")
+            f_a = cf.get("fatura_ano")
+            no_per = (
+                (mes and ano and f_m is not None and f_a is not None and int(f_m) == int(mes) and int(f_a) == int(ano))
+                or _data_no_periodo(dt_v, mes=mes, ano=ano, data_ini=data_ini, data_fim=data_fim)
+            )
+            if not no_per:
+                continue
+            cid = str(cf.get("cartao_id") or "")
+            fid = str(cf.get("fatura_id") or "")
+            if (fid and fid in faturas_vistas) or (cid and cid in faturas_vistas):
+                continue
+            val_tot = float(cf.get("valor_total", cf.get("fatura_valor", 0.0)) or 0.0)
+            val_pg = float(cf.get("valor_pago", cf.get("fatura_pago", 0.0)) or 0.0)
+            st_f = str(cf.get("status") or "").strip().lower()
+            val_pend = max(0.0, val_tot - val_pg) if st_f != "paga" else 0.0
+            val_exibir = val_pend if val_pend > 0.005 else (val_tot if val_tot > 0.005 else 0.0)
+            if val_exibir <= 0.005:
+                continue
+            if fid:
+                faturas_vistas.add(fid)
+            if cid:
+                faturas_vistas.add(cid)
+            nome_c = str(cf.get("cartao_nome") or cf.get("nome") or "Cartão")
+            dia_fech = int(cf.get("dia_fechamento", 0) or 0)
+            dia_venc = int(cf.get("dia_vencimento", 0) or 0)
+            prazo = _prazo_cartao(dia_fech, dia_venc, dt_v or None, st_f)
+            itens.append({
+                "tipo": "fatura",
+                "cartao_id": cid or None,
+                "fatura_id": fid or None,
+                "titulo": nome_c if "cartão" in nome_c.lower() else f"Cartão {nome_c}",
+                "prazo": prazo,
+                "valor": round(val_exibir, 2),
+                "data_ordenacao": dt_v or "9999-12-31",
+                "prioridade": 0 if st_f != "paga" else 2,
+                "on_click": (lambda _, _cid=cid: on_tap_fatura(_cid)) if callable(on_tap_fatura) else None,
+            })
+
+    dias_cal = pacote_cal_data.get("dias") if isinstance(pacote_cal_data, dict) else []
+    dias_iter: list[tuple[str, dict]] = []
+    if isinstance(dias_cal, list):
+        for info_dia in dias_cal:
+            if isinstance(info_dia, dict):
+                dt_k = str(info_dia.get("data") or "")[:10]
+                if info_dia.get("no_periodo_filtro") is False:
+                    continue
+                if dt_k and not _data_no_periodo(dt_k, mes=mes, ano=ano, data_ini=data_ini, data_fim=data_fim):
+                    continue
+                dias_iter.append((dt_k, info_dia))
+    elif isinstance(dias_cal, dict):
+        for dia_k, info_dia in sorted(dias_cal.items()):
+            if isinstance(info_dia, dict):
+                dias_iter.append((str(dia_k)[:10], info_dia))
+
+    contas_pendentes: list[dict] = []
+    contas_fixas_pagas: list[dict] = []
+
+    for dia_k, info_dia in sorted(dias_iter, key=lambda pair: pair[0]):
+        lancs = info_dia.get("lancamentos") or []
+        for l in lancs:
+            if not isinstance(l, dict):
+                continue
+            if str(l.get("tipo") or "").strip().lower() != "despesa":
+                continue
+            if l.get("neutro_caixinha"):
+                continue
+            if l.get("cartao_id"):
+                continue
+            val_l = float(l.get("valor", 0.0) or 0.0)
+            if val_l <= 0.005:
+                continue
+            st_l = str(l.get("status") or "").strip().lower()
+            data_str = str(l.get("data_vencimento") or l.get("data") or dia_k or "")[:10]
+            titulo_l = str(
+                l.get("descricao")
+                or l.get("categoria_nome")
+                or l.get("categoria")
+                or l.get("pote_nome")
+                or "Conta"
+            ).strip()
+
+            if st_l != "pago":
+                contas_pendentes.append({
+                    "tipo": "conta",
+                    "titulo": titulo_l,
+                    "prazo": _formatar_prazo_data(data_str, hoje_dt),
+                    "valor": round(val_l, 2),
+                    "data_ordenacao": data_str or "9999-12-31",
+                    "prioridade": 1,
+                    "on_click": on_tap_conta,
+                })
+            else:
+                pote_pos = l.get("pote_posicao")
+                regra_l = str(l.get("regra") or "").strip().lower()
+                eh_fixa = (pote_pos == 1) or (str(pote_pos) == "1") or (regra_l == "essencial")
+                if eh_fixa:
+                    contas_fixas_pagas.append({
+                        "tipo": "conta",
+                        "titulo": titulo_l,
+                        "prazo": _formatar_prazo_data(data_str, hoje_dt, prefixo_pago="Conta fixa · Pago"),
+                        "valor": round(val_l, 2),
+                        "data_ordenacao": data_str or "9999-12-31",
+                        "prioridade": 3,
+                        "on_click": on_tap_conta,
+                    })
+
+    faturas_abertas = sorted([it for it in itens if it["prioridade"] == 0], key=lambda x: (x["data_ordenacao"], -x["valor"]))
+    contas_pendentes.sort(key=lambda x: (x["data_ordenacao"], -x["valor"]))
+    faturas_pagas = sorted([it for it in itens if it["prioridade"] == 2], key=lambda x: (-x["valor"], x["data_ordenacao"]))
+    contas_fixas_pagas.sort(key=lambda x: (-x["valor"], x["data_ordenacao"]))
+
+    selecionados: list[dict] = []
+    if faturas_abertas and contas_pendentes:
+        selecionados.append(faturas_abertas[0])
+        selecionados.append(contas_pendentes[0])
+    else:
+        for grupo in (faturas_abertas, contas_pendentes, faturas_pagas, contas_fixas_pagas):
+            for it in grupo:
+                if len(selecionados) >= 2:
+                    break
+                selecionados.append(it)
+            if len(selecionados) >= 2:
+                break
+
+    return selecionados[:2]
+
+
+def montar_estado_home_mobile(
+    *,
+    rec: float,
+    desp: float,
+    overview: dict | None,
+    dados_sobra: dict | None,
+    r_potes_ui: dict | None,
+    ultimo_pacote: dict | None,
+    r_cart: dict | list | None,
+    pacote_cal: dict | None,
+    r_caixinhas: dict | None,
+    mes: int | None = None,
+    ano: int | None = None,
+    data_ini: str | None = None,
+    data_fim: str | None = None,
+    on_tap_fatura=None,
+    on_tap_conta=None,
+) -> dict:
+    """
+    Consolida o snapshot de dados reais para a Home Mobile (Modo Essencial),
+    mapeando exatamente as chaves oficiais retornadas por Supabase/serviços.
+    """
+    from views.widgets.home_mobile_cards import calcular_percentual_pote, extrair_lista_categorias
+
+    sobra_d = dados_sobra if isinstance(dados_sobra, dict) else {}
+    caix_d = r_caixinhas if isinstance(r_caixinhas, dict) else {}
+    cal_d = pacote_cal if isinstance(pacote_cal, dict) else {}
+    pac_d = ultimo_pacote if isinstance(ultimo_pacote, dict) else {}
+    potes_raw = list((r_potes_ui or {}).get("potes") or []) if isinstance(r_potes_ui, dict) else []
+
+    if sobra_d.get("em_deficit"):
+        def_v = float(sobra_d.get("deficit", 0.0) or 0.0)
+        livre_m = -abs(def_v) if def_v > 0.005 else round(rec - desp, 2)
+    elif "valor_livre_culpa" in sobra_d:
+        livre_m = float(sobra_d.get("valor_livre_culpa") or 0.0)
+    elif "livre_gastar" in sobra_d:
+        livre_m = float(sobra_d.get("livre_gastar") or 0.0)
+    else:
+        livre_m = round(max(0.0, rec - desp), 2)
+
+    faturas_m = calcular_total_faturas_mobile(
+        overview, r_cart, cal_d, mes=mes, ano=ano, data_ini=data_ini, data_fim=data_fim
+    )
+    proximos_m = extrair_proximos_vencimentos_mobile(
+        r_cart,
+        cal_d,
+        mes=mes,
+        ano=ano,
+        data_ini=data_ini,
+        data_fim=data_fim,
+        on_tap_fatura=on_tap_fatura,
+        on_tap_conta=on_tap_conta,
+    )
+
+    potes_m: list[dict] = []
+    gasto_pote6 = 0.0
+    prev_pote6 = 0.0
+    for p in potes_raw:
+        if not isinstance(p, dict):
+            continue
+        p_copia = dict(p)
+        p_copia["percentual_usado"] = calcular_percentual_pote(p_copia)
+        potes_m.append(p_copia)
+        try:
+            if int(p_copia.get("posicao") or 0) == 6:
+                gasto_pote6 = float(p_copia.get("gasto", 0.0) or 0.0)
+                prev_pote6 = float(p_copia.get("previsto", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            pass
+
+    desp_cat_m = extrair_lista_categorias(pac_d.get("despesas_por_categoria"))
+    if not desp_cat_m:
+        desp_cat_m = extrair_lista_categorias(cal_d.get("despesas_por_categoria"))
+
+    rec_cat_m = extrair_lista_categorias(pac_d.get("receitas_por_categoria"))
+    if not rec_cat_m:
+        rec_cat_m = extrair_lista_categorias(cal_d.get("receitas_por_categoria"))
+
+    gasto_inv_sobra = float(sobra_d.get("gasto_investimento", 0.0) or 0.0)
+    inv_cal = float((cal_d.get("kpis") or {}).get("investimentos_mes", 0.0) or 0.0)
+    guardado_invest = max(gasto_inv_sobra, inv_cal, gasto_pote6)
+
+    demboxes_tot_m = float(
+        caix_d.get("total_saldo")
+        if caix_d.get("total_saldo") is not None
+        else (
+            caix_d.get("total_guardado")
+            if caix_d.get("total_guardado") is not None
+            else (
+                caix_d.get("saldo_total")
+                if caix_d.get("saldo_total") is not None
+                else caix_d.get("total_acumulado", 0.0)
+            )
+        )
+        or 0.0
+    )
+    demboxes_guardado_m = float(caix_d.get("total_guardado", max(0.0, demboxes_tot_m)) or 0.0)
+    demboxes_meta_m = float(
+        caix_d.get("total_meta")
+        if caix_d.get("total_meta") is not None
+        else caix_d.get("meta_total", 0.0)
+        or 0.0
+    )
+    dividas_tot_m = float(caix_d.get("total_dividas_meta", 0.0) or 0.0)
+    dividas_pago_m = float(caix_d.get("total_dividas_guardado", 0.0) or 0.0)
+
+    guardar_m = guardado_invest if guardado_invest > 0.005 else max(0.0, demboxes_guardado_m)
+
+    teto_inv_sobra = float(sobra_d.get("teto_investimento", 0.0) or 0.0)
+    alvo_guardar_m = (
+        teto_inv_sobra
+        if teto_inv_sobra > 0.005
+        else (prev_pote6 if prev_pote6 > 0.005 else (round(rec * 0.20, 2) if rec > 0 else 0.0))
+    )
+
+    return {
+        "carregando": False,
+        "livre_gastar": round(livre_m, 2),
+        "receitas": round(float(rec or 0.0), 2),
+        "despesas": round(float(desp or 0.0), 2),
+        "faturas": round(faturas_m, 2),
+        "proximos_vencimentos": proximos_m,
+        "potes": potes_m,
+        "despesas_por_categoria": desp_cat_m,
+        "receitas_por_categoria": rec_cat_m,
+        "meta_guardar_atual": round(guardar_m, 2),
+        "meta_guardar_alvo": round(alvo_guardar_m, 2),
+        "demboxes_total": round(demboxes_tot_m, 2),
+        "demboxes_meta": round(demboxes_meta_m, 2),
+        "dividas_total": round(dividas_tot_m, 2),
+        "dividas_pago": round(dividas_pago_m, 2),
+    }
+
+
 
 
 
@@ -263,6 +768,10 @@ def criar_view_dashboard(
     )
 
     home_mobile_container = ft.Column(spacing=12, controls=[])
+    home_mobile_wrapper = ft.Container(
+        padding=pad(bottom=104),
+        content=home_mobile_container,
+    )
     estado_home_mobile: dict = {
         "carregando": True,
         "livre_gastar": 0.0,
@@ -284,89 +793,24 @@ def criar_view_dashboard(
         "dividas_pago": 0.0,
     }
 
-    def _extrair_proximos_vencimentos_mobile(r_cart_data, pacote_cal_data) -> list[dict]:
-        """Extrai os 2 próximos vencimentos reais (faturas de cartão ou contas fixas)."""
-        itens: list[dict] = []
-        hoje_dt = hoje()
+    def _abrir_fatura_mobile(cartao_id: str | None = None):
+        if cartao_id:
+            ir_cartao(page, str(cartao_id))
+        else:
+            ir_cartoes(page)
 
-        cartoes_lista = []
-        if isinstance(r_cart_data, dict):
-            cartoes_lista = r_cart_data.get("cartoes") or r_cart_data.get("itens") or []
-        elif isinstance(r_cart_data, list):
-            cartoes_lista = r_cart_data
-
-        for c in cartoes_lista:
-            if not isinstance(c, dict):
-                continue
-            val_fat = float(c.get("fatura_atual", c.get("valor_fatura", c.get("total_fatura", 0))) or 0)
-            if val_fat <= 0.005:
-                continue
-            nome_c = str(c.get("nome") or "Cartão")
-            dia_fech = int(c.get("dia_fechamento", 0) or 0)
-            dia_venc = int(c.get("dia_vencimento", 0) or 0)
-            if dia_fech > 0:
-                diff = dia_fech - hoje_dt.day
-                if diff == 0:
-                    prazo = "Fecha hoje"
-                elif diff == 1:
-                    prazo = "Fecha amanhã"
-                elif diff > 1:
-                    prazo = f"Fecha em {diff} dias"
-                else:
-                    prazo = f"Vence dia {dia_venc:02d}" if dia_venc > 0 else "Fatura aberta"
-            else:
-                prazo = f"Vence dia {dia_venc:02d}" if dia_venc > 0 else "Fatura aberta"
-            itens.append({
-                "tipo": "fatura",
-                "titulo": nome_c if "cartão" in nome_c.lower() else f"Cartão {nome_c}",
-                "prazo": prazo,
-                "valor": val_fat,
-                "prioridade": 0,
-            })
-
-        dias_cal = pacote_cal_data.get("dias") if isinstance(pacote_cal_data, dict) else {}
-        if isinstance(dias_cal, dict):
-            for dia_k, info_dia in sorted(dias_cal.items()):
-                lancs = info_dia.get("lancamentos") if isinstance(info_dia, dict) else []
-                for l in (lancs or []):
-                    if not isinstance(l, dict):
-                        continue
-                    if str(l.get("tipo") or "").lower() != "despesa":
-                        continue
-                    if str(l.get("status") or "").lower() == "pago":
-                        continue
-                    val_l = float(l.get("valor", 0) or 0)
-                    if val_l <= 0.005:
-                        continue
-                    data_str = str(l.get("data") or dia_k or "")[:10]
-                    prazo = f"Vence em {formatar_data_br(data_str)}" if data_str else "Pendente"
-                    try:
-                        from datetime import date as _date
-                        dt_l = _date.fromisoformat(data_str)
-                        diff = (dt_l - hoje_dt).days
-                        if diff == 0:
-                            prazo = f"Vence hoje ({dt_l.day:02d}/{dt_l.month:02d})"
-                        elif diff == 1:
-                            prazo = f"Vence amanhã ({dt_l.day:02d}/{dt_l.month:02d})"
-                        elif diff > 1:
-                            prazo = f"Vence em {diff} dias ({dt_l.day:02d}/{dt_l.month:02d})"
-                        else:
-                            prazo = f"Vencida ({dt_l.day:02d}/{dt_l.month:02d})"
-                    except Exception:
-                        pass
-                    itens.append({
-                        "tipo": "conta",
-                        "titulo": str(l.get("descricao") or l.get("categoria") or "Conta"),
-                        "prazo": prazo,
-                        "valor": val_l,
-                        "prioridade": 1,
-                    })
-                    if len(itens) >= 4:
-                        break
-                if len(itens) >= 4:
-                    break
-
-        return itens[:2]
+    def _abrir_categoria_mobile(cat: dict, aba: str):
+        tipo_cat = "Receita" if str(aba).lower() == "receitas" else "Despesa"
+        cid = cat.get("categoria_id") or cat.get("id") if isinstance(cat, dict) else None
+        if cid:
+            ctx_cat = ReportContext.from_query(page).com(
+                tipo=tipo_cat,
+                categoria_id=str(cid),
+                origem="dashboard",
+            )
+            ir_relatorio_categoria(page, str(cid), ctx_cat)
+        else:
+            ir_relatorio_lancamentos(page, tipo=tipo_cat, origem="dashboard")
 
     def _renderizar_home_mobile():
         if not mobile:
@@ -397,12 +841,14 @@ def criar_view_dashboard(
             "on_toggle_privacidade": _toggle_priv,
             "on_open_manager": _abrir_mgr,
             "on_tap_protegido": lambda _: ir_hub_relatorios(page),
-            "on_tap_entradas": lambda _: ir_relatorio_lancamentos(page, tipo="Receita"),
-            "on_tap_saidas": lambda _: ir_relatorio_lancamentos(page, tipo="Despesa"),
+            "on_tap_entradas": lambda _: ir_relatorio_lancamentos(page, tipo="Receita", origem="dashboard"),
+            "on_tap_saidas": lambda _: ir_relatorio_lancamentos(page, tipo="Despesa", origem="dashboard"),
             "on_tap_faturas": lambda _: ir_cartoes(page),
             "on_ver_faturas_contas": lambda _: navegar(page, "/calendario"),
-            "on_ver_potes": lambda _: navegar(page, "/configuracoes"),
+            "on_ver_potes": lambda _: navegar(page, "/configuracoes?aba=potes"),
+            "on_tap_pote": _abrir_extrato_pote,
             "on_change_categorias_aba": _trocar_aba_cat,
+            "on_tap_categoria": _abrir_categoria_mobile,
             "on_ver_relatorios": lambda _: ir_hub_relatorios(page),
             "on_toggle_foco": _alternar_foco,
             "on_acao_meta_guardar": lambda _: navegar(page, "/caixinhas"),
@@ -987,6 +1433,10 @@ def criar_view_dashboard(
 
             spinner.visible = True
 
+            if mobile:
+                estado_home_mobile["carregando"] = True
+                _renderizar_home_mobile()
+
             try:
 
                 page.update()
@@ -1227,9 +1677,16 @@ def criar_view_dashboard(
                             p_mesclado["qtd_transacoes"] = int(pef.get("qtd_transacoes", 0) or 0)
                             prev = float(p_mesclado.get("previsto", 0) or 0)
                             p_mesclado["restante"] = round(prev - p_mesclado["gasto"], 2)
-                            p_mesclado["percentual_usado"] = round((p_mesclado["gasto"] / prev * 100), 2) if prev > 0 else 0
                         elif "qtd_transacoes" not in p_mesclado and "qtd_transacoes" in pef:
                             p_mesclado["qtd_transacoes"] = int(pef.get("qtd_transacoes", 0) or 0)
+                        gasto_f = float(p_mesclado.get("gasto", 0) or 0)
+                        prev_f = float(p_mesclado.get("previsto", 0) or 0)
+                        if prev_f > 0.005:
+                            p_mesclado["percentual_usado"] = round((gasto_f / prev_f) * 100.0, 2)
+                        elif gasto_f > 0.005:
+                            p_mesclado["percentual_usado"] = 100.0
+                        else:
+                            p_mesclado["percentual_usado"] = 0.0
                         potes_finais.append(p_mesclado)
                     r_potes_ui["potes"] = potes_finais
             except Exception as ex_pot:
@@ -1262,29 +1719,24 @@ def criar_view_dashboard(
                     dados_sobra_m = painel_sobra.obter_dados_atuais() or {}
                 except Exception:
                     dados_sobra_m = {}
-                livre_m = float(dados_sobra_m.get("livre_gastar", max(0.0, rec - desp)) or 0.0)
-                guardar_m = float(dados_sobra_m.get("guardar", 0.0) or 0.0)
-                alvo_guardar_m = round(rec * 0.20, 2) if rec > 0 else 0.0
-                demboxes_tot_m = 0.0
-                demboxes_meta_m = 0.0
-                if isinstance(r_caixinhas, dict):
-                    demboxes_tot_m = float(r_caixinhas.get("saldo_total", r_caixinhas.get("total_acumulado", 0.0)) or 0.0)
-                    demboxes_meta_m = float(r_caixinhas.get("meta_total", 0.0) or 0.0)
-                estado_home_mobile.update({
-                    "carregando": False,
-                    "livre_gastar": livre_m,
-                    "receitas": rec,
-                    "despesas": desp,
-                    "faturas": faturas_ab,
-                    "proximos_vencimentos": _extrair_proximos_vencimentos_mobile(r_cart, pacote_cal_efetivo),
-                    "potes": list(r_potes_ui.get("potes") or []),
-                    "despesas_por_categoria": list(ultimo_pacote.get("despesas_por_categoria") or []),
-                    "receitas_por_categoria": list(ultimo_pacote.get("receitas_por_categoria") or []),
-                    "meta_guardar_atual": guardar_m,
-                    "meta_guardar_alvo": alvo_guardar_m,
-                    "demboxes_total": demboxes_tot_m,
-                    "demboxes_meta": demboxes_meta_m,
-                })
+                novo_estado_m = montar_estado_home_mobile(
+                    rec=rec,
+                    desp=desp,
+                    overview=overview,
+                    dados_sobra=dados_sobra_m,
+                    r_potes_ui=r_potes_ui,
+                    ultimo_pacote=ultimo_pacote,
+                    r_cart=r_cart,
+                    pacote_cal=pacote_cal_efetivo,
+                    r_caixinhas=r_caixinhas,
+                    mes=m,
+                    ano=a,
+                    data_ini=di,
+                    data_fim=df,
+                    on_tap_fatura=_abrir_fatura_mobile,
+                    on_tap_conta=lambda _: navegar(page, "/calendario"),
+                )
+                estado_home_mobile.update(novo_estado_m)
                 _renderizar_home_mobile()
 
             area_potes.controls = [secao_potes(
@@ -1397,7 +1849,9 @@ def criar_view_dashboard(
                 r_trab = _buscar_resumo_trabalho_sync(di, df)
                 _aplicar_dados(p_periodo, r_caix, b_6m, r_cart, r_potes, r_cal, r_trab)
             except Exception:
-                pass
+                if mobile and estado_home_mobile.get("carregando"):
+                    estado_home_mobile["carregando"] = False
+                    _renderizar_home_mobile()
             finally:
                 spinner.visible = False
         else:
@@ -1483,6 +1937,10 @@ def criar_view_dashboard(
                     finalizar_placeholders(txt_caixa_livre, txt_receitas, txt_despesas, txt_faturas)
 
                     spinner.visible = False
+
+                    if mobile and estado_home_mobile.get("carregando"):
+                        estado_home_mobile["carregando"] = False
+                        _renderizar_home_mobile()
 
                     try:
 
@@ -1589,6 +2047,10 @@ def criar_view_dashboard(
     def on_mes_ano(m: int, a: int):
 
         carregar(mes=m, ano=a, inicial=False)
+
+    def on_perfil_change(_novo_membro_id=None):
+
+        carregar(inicial=False)
 
 
 
@@ -2904,13 +3366,15 @@ def criar_view_dashboard(
 
         rota_ativa=ROTA_DASHBOARD,
 
-        conteudo=home_mobile_container if mobile else conteudo,
+        conteudo=home_mobile_wrapper if mobile else conteudo,
 
         on_mes_ano_change=on_mes_ano,
 
         on_periodo_change=on_periodo,
 
         on_lancamento_saved=lambda: carregar(inicial=False),
+
+        on_perfil_change=on_perfil_change,
 
     )
 

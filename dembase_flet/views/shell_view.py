@@ -198,6 +198,10 @@ def criar_shell(
 
     mobile = is_mobile(page)
     extra_large = is_extra_large(page)
+    tokens_m = T.obter_tokens_tema(page) if mobile else None
+
+    from views.widgets.mobile_drawer import limpar_drawers_mobile_overlay
+    limpar_drawers_mobile_overlay(page)
 
 
 
@@ -275,15 +279,22 @@ def criar_shell(
 
         return f"{d_ini.day:02d}/{d_ini.month:02d}/{d_ini.year % 100:02d} → {d_fim.day:02d}/{d_fim.month:02d}/{d_fim.year % 100:02d}"
 
+    _label_periodo_inicial = _formatar_label_periodo()
     txt_mes_ano = ft.Text(
 
-        _formatar_label_periodo(),
+        _label_periodo_inicial,
 
-        color=T.TEXT_PRIMARY,
+        color=tokens_m["TEXT_PRIMARY"] if mobile else T.TEXT_PRIMARY,
 
-        size=12.5 if mobile else 14,
+        size=12 if mobile else 14,
 
         weight=ft.FontWeight.W_600,
+
+        max_lines=1,
+
+        overflow=ft.TextOverflow.ELLIPSIS,
+
+        width=(76 if (mobile and len(_label_periodo_inicial) > 9) else None),
 
     )
 
@@ -295,7 +306,10 @@ def criar_shell(
 
         estado_p.update(est_atual)
 
-        txt_mes_ano.value = _formatar_label_periodo()
+        novo_lbl = _formatar_label_periodo()
+        txt_mes_ano.value = novo_lbl
+        if mobile:
+            txt_mes_ano.width = 76 if len(novo_lbl) > 9 else None
 
         try:
 
@@ -321,7 +335,10 @@ def criar_shell(
 
         _persistir_estado_periodo(page, estado_p)
 
-        txt_mes_ano.value = _formatar_label_periodo()
+        novo_lbl = _formatar_label_periodo()
+        txt_mes_ano.value = novo_lbl
+        if mobile:
+            txt_mes_ano.width = 76 if len(novo_lbl) > 9 else None
 
         page.update()
 
@@ -568,17 +585,25 @@ def criar_shell(
         if pt_id:
             ir_trabalho(page, pt_id)
 
-    seletor_perfil = criar_seletor_perfil(
-        page,
-        on_change=_ao_mudar_perfil,
-        is_mobile=False,
-        on_trabalho_select=_ao_selecionar_trabalho,
+    seletor_perfil = (
+        None
+        if mobile
+        else criar_seletor_perfil(
+            page,
+            on_change=_ao_mudar_perfil,
+            is_mobile=False,
+            on_trabalho_select=_ao_selecionar_trabalho,
+        )
     )
-    seletor_perfil_mobile = criar_seletor_perfil(
-        page,
-        on_change=_ao_mudar_perfil,
-        is_mobile=True,
-        on_trabalho_select=_ao_selecionar_trabalho,
+    seletor_perfil_mobile = (
+        criar_seletor_perfil(
+            page,
+            on_change=_ao_mudar_perfil,
+            is_mobile=True,
+            on_trabalho_select=_ao_selecionar_trabalho,
+        )
+        if mobile
+        else None
     )
 
 
@@ -634,18 +659,28 @@ def criar_shell(
         "0",
         size=9.5,
         weight=ft.FontWeight.BOLD,
-        color="#FFFFFF",
+        color=tokens_m["ON_SECONDARY"] if mobile else "#FFFFFF",
         text_align=ft.TextAlign.CENTER,
     )
     badge_inbox = ft.Container(
         content=txt_badge_inbox,
-        bgcolor=T.DESPESA,
+        bgcolor=tokens_m["SECONDARY"] if mobile else T.DESPESA,
         border_radius=10,
         padding=pad(h=4, v=1),
         alignment=ft.Alignment(0, 0),
-        right=1 if mobile else 3,
-        top=1 if mobile else 3,
+        right=-3 if mobile else 3,
+        top=-3 if mobile else 3,
         visible=False,
+    )
+
+    icon_bell_mobile = (
+        ft.Icon(
+            ft.Icons.NOTIFICATIONS_NONE_ROUNDED,
+            color=tokens_m["TEXT_MUTED"],
+            size=20,
+        )
+        if mobile
+        else None
     )
 
     def _aplicar_contagem_inbox(qtd: int) -> None:
@@ -653,13 +688,21 @@ def criar_shell(
         if qtd_int > 0:
             txt_badge_inbox.value = "99+" if qtd_int > 99 else str(qtd_int)
             badge_inbox.visible = True
-            btn_bell_icon.icon = ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED
-            btn_bell_icon.icon_color = T.PRIMARY
+            if mobile and icon_bell_mobile is not None:
+                icon_bell_mobile.icon = ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED
+                icon_bell_mobile.color = tokens_m["PRIMARY"]
+            else:
+                btn_bell_icon.icon = ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED
+                btn_bell_icon.icon_color = T.PRIMARY
         else:
             txt_badge_inbox.value = "0"
             badge_inbox.visible = False
-            btn_bell_icon.icon = ft.Icons.NOTIFICATIONS_NONE_ROUNDED
-            btn_bell_icon.icon_color = T.TEXT_MUTED
+            if mobile and icon_bell_mobile is not None:
+                icon_bell_mobile.icon = ft.Icons.NOTIFICATIONS_NONE_ROUNDED
+                icon_bell_mobile.color = tokens_m["TEXT_MUTED"]
+            else:
+                btn_bell_icon.icon = ft.Icons.NOTIFICATIONS_NONE_ROUNDED
+                btn_bell_icon.icon_color = T.TEXT_MUTED
         try:
             btn_sininho.update()
         except Exception:
@@ -790,21 +833,28 @@ def criar_shell(
     if mobile:
 
         # ================== LAYOUT MOBILE (STITCH MODO ESSENCIAL) ==================
-        tokens_m = T.obter_tokens_tema(page)
         from views.widgets.mobile_drawer import criar_drawer_mobile_stitch
         from views.widgets.dashboard_widgets import abrir_gerenciar_home
 
-        # Subtítulo do perfil ativo para o cabeçalho do Drawer
-        try:
-            visao_m = obter_visao_membro_atual(page)
-            nome_perfil_ativo = str(visao_m.get("nome") or "Casa (Todos)") if isinstance(visao_m, dict) else "Casa (Todos)"
-        except Exception:
-            nome_perfil_ativo = "Casa (Todos)"
+        # Subtítulo dinâmico do perfil ativo para o cabeçalho do Drawer
+        def _obter_subtitulo_perfil_drawer() -> str:
+            try:
+                visao_m = obter_visao_membro_atual(page)
+                nome_p = (
+                    str(visao_m.get("nome") or "Casa (Todos)")
+                    if isinstance(visao_m, dict)
+                    else "Casa (Todos)"
+                )
+            except Exception:
+                nome_p = "Casa (Todos)"
+            return f"Perfil: {nome_p}"
 
         async def _fazer_logout_mobile():
+            limpar_drawers_mobile_overlay(page)
             try:
                 db.fazer_logout()
                 await storage.limpar_sessao_autenticada(page)
+                await storage.salvar_ultima_rota(page, ROTA_AUTH)
                 session_clear(page)
             except Exception:
                 pass
@@ -812,44 +862,67 @@ def criar_shell(
             navegar(page, ROTA_AUTH)
 
         def _abrir_gerenciar_home_drawer():
-            on_saved_cb = getattr(page, "_home_mobile_on_widgets_saved", None)
+            on_saved_cb = (
+                getattr(page, "_home_mobile_on_widgets_saved", None)
+                if rota_ativa == ROTA_DASHBOARD
+                else None
+            )
             abrir_gerenciar_home(page, on_saved=on_saved_cb)
+
+        def _ao_navegar_drawer(rota_destino: str):
+            if rota_destino == "/trabalho":
+                from core.nav import ir_trabalho
+                from core.membro_state import obter_trabalho_ativo_id
+
+                pt_id = obter_trabalho_ativo_id(page)
+                if not pt_id:
+                    try:
+                        from services.trabalho_service import listar_perfis_trabalho
+                        perfis_t = listar_perfis_trabalho(apenas_ativos=True) or []
+                        if perfis_t and isinstance(perfis_t[0], dict):
+                            pt_id = str(perfis_t[0].get("id") or "")
+                    except Exception:
+                        pt_id = ""
+                if pt_id:
+                    ir_trabalho(page, pt_id)
+                    return
+                try:
+                    from views.widgets.perfil_trabalho_modal import abrir_modal_perfil_trabalho
+
+                    def _ao_salvar_pt(pt_salvo=None):
+                        if isinstance(pt_salvo, dict) and pt_salvo.get("id"):
+                            ir_trabalho(page, str(pt_salvo["id"]))
+
+                    abrir_modal_perfil_trabalho(page, on_salvo=_ao_salvar_pt)
+                    return
+                except Exception:
+                    T.mostrar_feedback(
+                        page,
+                        "Nenhum perfil de trabalho ativo. Crie um no seletor de perfis.",
+                        "info",
+                    )
+                    return
+            navegar(page, rota_destino)
 
         drawer = criar_drawer_mobile_stitch(
             page=page,
             nome_usuario=nome_completo,
-            subtitulo_perfil=f"Perfil: {nome_perfil_ativo}",
+            subtitulo_perfil=_obter_subtitulo_perfil_drawer(),
             on_toggle_tema=lambda: T.alternar_tema_sessao(page),
-            on_navegar_rota=lambda r: navegar(page, r),
+            on_navegar_rota=_ao_navegar_drawer,
             on_abrir_gerenciar_home=_abrir_gerenciar_home_drawer,
             on_logout=_fazer_logout_mobile,
             tokens=tokens_m,
+            obter_subtitulo_perfil=_obter_subtitulo_perfil_drawer,
         )
+        page._dembase_mobile_drawer = drawer
 
         def _abrir_drawer_mobile(_=None):
-            try:
-                view_atual = page.views[-1] if getattr(page, "views", None) else None
-                if view_atual is not None and getattr(view_atual, "drawer", None) is not None:
-                    view_atual.drawer.open = True
-                    view_atual.drawer.update()
-                    return
-            except Exception:
-                pass
-            try:
-                drawer.open = True
-                drawer.update()
-            except Exception:
-                try:
-                    page.update()
-                except Exception:
-                    pass
-
-        # Estilo Stitch para badge do sininho no Mobile (âmbar secondary)
-        badge_inbox.bgcolor = tokens_m["SECONDARY"]
-        txt_badge_inbox.color = tokens_m["ON_SECONDARY"]
+            drawer.abrir()
 
         btn_hamburguer_ou_voltar = (
             ft.Container(
+                data="topbar_btn_voltar",
                 width=36,
                 height=36,
                 border_radius=T.RADIUS_MD,
@@ -863,6 +936,7 @@ def criar_shell(
             )
             if mostrar_voltar
             else ft.Container(
+                data="topbar_btn_menu",
                 width=36,
                 height=36,
                 border_radius=T.RADIUS_MD,
@@ -875,8 +949,37 @@ def criar_shell(
                 content=ft.Icon(ft.Icons.MENU_ROUNDED, size=20, color=tokens_m["TEXT_PRIMARY"]),
             )
         )
+        btn_hamburguer_ou_voltar._dembase_bypass_guard = True
+
+        # Seletor compacto de mês Mobile (fiel ao Stitch: sem setas < > e sem ícone de calendário)
+        seletor_mes_mobile = ft.Container(
+            data="topbar_seletor_mes_mobile",
+            height=36,
+            padding=pad(h=10, v=0),
+            alignment=ft.Alignment(0, 0),
+            bgcolor=tokens_m["SURFACE"],
+            border_radius=T.RADIUS_FULL,
+            border=borda(1, tokens_m["BORDER"]),
+            on_click=_abrir_modal_periodo,
+            ink=True,
+            tooltip="Selecionar mês ou período",
+            content=ft.Row(
+                spacing=3,
+                tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    txt_mes_ano,
+                    ft.Icon(
+                        ft.Icons.KEYBOARD_ARROW_DOWN_ROUNDED,
+                        color=tokens_m["TEXT_MUTED"],
+                        size=15,
+                    ),
+                ],
+            ),
+        )
 
         btn_mic_stitch = ft.Container(
+            data="topbar_btn_mic",
             width=36,
             height=36,
             border_radius=T.RADIUS_MD,
@@ -889,37 +992,47 @@ def criar_shell(
             content=ft.Icon(ft.Icons.MIC_NONE_ROUNDED, size=20, color=tokens_m["TEXT_MUTED"]),
         )
 
-        btn_sininho_stitch = ft.Container(
+        btn_sininho_box_mobile = ft.Container(
+            data="topbar_btn_sininho",
             width=36,
             height=36,
             border_radius=T.RADIUS_MD,
             bgcolor=tokens_m["SURFACE"],
             border=borda(1, tokens_m["BORDER"]),
             alignment=ft.Alignment(0, 0),
-            content=btn_sininho,
+            ink=True,
+            tooltip="Central de Notificações (Para Aprovar e Avisos)",
+            on_click=_abrir_inbox,
+            content=icon_bell_mobile,
         )
+        btn_sininho.width = 36
+        btn_sininho.height = 36
+        btn_sininho.clip_behavior = ft.ClipBehavior.NONE
+        btn_sininho.controls = [btn_sininho_box_mobile, badge_inbox]
 
+        # Top Bar Mobile compacta: exatamente os 5 elementos em 1 linha sem overflow (360px+)
         top_bar_mobile = ft.Container(
+            data="topbar_mobile",
             bgcolor=tokens_m["BG"],
             border=ft.Border(bottom=ft.BorderSide(1, T.cor_com_opacidade(tokens_m["BORDER"], 0.6))),
-            padding=pad(h=16, v=10),
+            padding=pad(h=12, v=10),
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=8,
+                spacing=6,
                 controls=[
                     ft.Row(
-                        spacing=8,
+                        spacing=6,
                         tight=True,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[btn_hamburguer_ou_voltar, seletor_perfil_mobile],
                     ),
-                    seletor_mes,
+                    seletor_mes_mobile,
                     ft.Row(
-                        spacing=8,
+                        spacing=6,
                         tight=True,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        controls=[btn_mic_stitch, btn_sininho_stitch],
+                        controls=[btn_mic_stitch, btn_sininho],
                     ),
                 ],
             ),
@@ -927,6 +1040,7 @@ def criar_shell(
 
         # 3. Bottom Navigation Bar Stitch (4 abas + FAB central circular verde)
         fab = ft.FloatingActionButton(
+            data="bottom_fab_novo_lancamento",
             icon=ft.Icons.ADD_ROUNDED,
             foreground_color=tokens_m["ON_PRIMARY"],
             bgcolor=tokens_m["PRIMARY"],
@@ -938,14 +1052,17 @@ def criar_shell(
         notch_shape = ft.CircularRectangleNotchShape()
 
         def _tab_bottom(rota: str, icone_ativo, icone_inativo, label: str) -> ft.Container:
-            ativo = rota_ativa == rota
+            ativo = (rota_ativa == rota) or (
+                rota != ROTA_DASHBOARD and str(rota_efetiva or "").startswith(rota + "/")
+            )
             cor = tokens_m["PRIMARY"] if ativo else tokens_m["TEXT_MUTED"]
             return ft.Container(
+                data=f"bottom_tab_{label.lower()}",
                 expand=1,
                 padding=pad(v=4),
                 ink=True,
                 border_radius=T.RADIUS_SM,
-                on_click=lambda _, r=rota: navegar(page, r) if rota_ativa != r else None,
+                on_click=lambda _, r=rota: navegar(page, r) if rota_efetiva != r else None,
                 content=ft.Column(
                     spacing=2,
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -983,19 +1100,21 @@ def criar_shell(
         )
 
         area_conteudo.bgcolor = tokens_m["BG"]
-        area_conteudo.padding = pad(h=16, v=12)
+        area_conteudo.padding = pad(left=16, right=16, top=12, bottom=0)
+        if isinstance(area_conteudo.content, ft.Column):
+            area_conteudo.content.controls.append(ft.Container(height=96))
 
         controles_mobile: list[ft.Control] = [top_bar_mobile]
         if barra_demo_mobile is not None:
             controles_mobile.append(barra_demo_mobile)
         controles_mobile.append(area_conteudo)
 
-        return ft.View(
+        view_mobile = ft.View(
             route=rota_efetiva,
             can_pop=pode_voltar,
             bgcolor=tokens_m["BG"],
             padding=0,
-            drawer=None if mostrar_voltar else drawer,
+            drawer=None,
             bottom_appbar=bottom_appbar,
             floating_action_button=fab,
             floating_action_button_location=ft.FloatingActionButtonLocation.CENTER_DOCKED,
@@ -1007,6 +1126,8 @@ def criar_shell(
                 )
             ],
         )
+        view_mobile._dembase_mobile_drawer = drawer
+        return view_mobile
 
 
 

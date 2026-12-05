@@ -250,6 +250,16 @@ def abrir_gerenciar_home(
     estado = [carregar_config_widgets_usuario(page, user_id=user_id)]
     lista_col = ft.Column(spacing=8, tight=True)
 
+    def _atualizar_ui_modal():
+        try:
+            lista_col.update()
+        except Exception:
+            pass
+        try:
+            page.update()
+        except Exception:
+            pass
+
     def _reconstruir_lista():
         itens_editaveis = [
             it for it in estado[0]
@@ -263,26 +273,17 @@ def abrir_gerenciar_home(
             def _on_switch(e, _wid=wid):
                 estado[0] = alternar_widget_visivel(estado[0], _wid, bool(e.control.value))
                 _reconstruir_lista()
-                try:
-                    lista_col.update()
-                except Exception:
-                    pass
+                _atualizar_ui_modal()
 
             def _on_up(_, _wid=wid):
                 estado[0] = mover_widget(estado[0], _wid, -1)
                 _reconstruir_lista()
-                try:
-                    lista_col.update()
-                except Exception:
-                    pass
+                _atualizar_ui_modal()
 
             def _on_down(_, _wid=wid):
                 estado[0] = mover_widget(estado[0], _wid, +1)
                 _reconstruir_lista()
-                try:
-                    lista_col.update()
-                except Exception:
-                    pass
+                _atualizar_ui_modal()
 
             controles.append(
                 ft.Container(
@@ -354,12 +355,15 @@ def abrir_gerenciar_home(
         T.fechar_dialogo(page, dlg)
 
     def _restaurar(_=None):
-        estado[0] = obter_config_padrao_widgets()
+        salvo = restaurar_padrao_widgets(page, user_id=user_id)
+        estado[0] = list(salvo)
         _reconstruir_lista()
-        try:
-            lista_col.update()
-        except Exception:
-            pass
+        if callable(on_saved):
+            try:
+                on_saved(salvo)
+            except Exception:
+                pass
+        _atualizar_ui_modal()
 
     def _salvar(_=None):
         salvo = salvar_config_widgets_usuario(page, estado[0], user_id=user_id)
@@ -372,6 +376,8 @@ def abrir_gerenciar_home(
         else:
             from core.router import reconstruir_rota_atual
             reconstruir_rota_atual(page)
+
+    largura_modal = min(360, max(280, int((getattr(page, "width", 390) or 390) - 48)))
 
     dlg = ft.AlertDialog(
         modal=True,
@@ -396,7 +402,7 @@ def abrir_gerenciar_home(
             ],
         ),
         content=ft.Container(
-            width=360,
+            width=largura_modal,
             content=ft.Column(
                 tight=True,
                 spacing=12,
@@ -429,7 +435,7 @@ def abrir_gerenciar_home(
                 on_click=_fechar,
             ),
             ft.FilledButton(
-                content=ft.Text("Salvar", color=tokens["ON_PRIMARY"], weight=ft.FontWeight.W_600),
+                content=ft.Text("Salvar", color="#FFFFFF", weight=ft.FontWeight.W_600),
                 on_click=_salvar,
                 style=ft.ButtonStyle(
                     bgcolor=tokens["PRIMARY"],

@@ -71,6 +71,41 @@ def _formatar_moeda_compacta(valor: float) -> str:
     return f"{sinal}R$ {inteiro:,}".replace(",", ".")
 
 
+def calcular_percentual_pote(pote: dict[str, Any]) -> float:
+    """
+    Calcula o percentual real usado/alocado de um pote a partir do payload do motor
+    dos 6 Potes (`gasto`, `previsto`, `percentual_usado`).
+    Nunca retorna 0% quando há gasto real no período.
+    """
+    if not isinstance(pote, dict):
+        return 0.0
+    gasto = float(pote.get("gasto", 0.0) or 0.0)
+    previsto = float(pote.get("previsto", 0.0) or 0.0)
+    pct_raw = pote.get("percentual_usado")
+
+    if previsto > 0.005:
+        return round((gasto / previsto) * 100.0, 1)
+    if gasto > 0.005:
+        return 100.0
+    if pct_raw is not None:
+        return round(float(pct_raw or 0.0), 1)
+    return 0.0
+
+
+def extrair_lista_categorias(raw: Any) -> list[dict[str, Any]]:
+    """
+    Normaliza o payload de categorias vindo da RPC `get_dashboard_periodo`
+    (`{"total": X, "categorias": [...]}`) ou lista direta (`[...]`).
+    """
+    if isinstance(raw, dict):
+        itens = raw.get("categorias") or raw.get("itens") or raw.get("items") or []
+    elif isinstance(raw, list):
+        itens = raw
+    else:
+        return []
+    return [c for c in itens if isinstance(c, dict)]
+
+
 # =============================================================================
 # 1. CARD HERO — LIVRE PARA GASTAR + FAIXA DE 3 MINI-CARDS
 # =============================================================================
@@ -199,7 +234,11 @@ def construir_card_hero_e_resumo(ctx: dict[str, Any], tokens: dict[str, Any]) ->
                     txt_hero_valor,
                     size=26 if carregando else 32,
                     weight=ft.FontWeight.BOLD,
-                    color=tokens["TEXT_MUTED"] if carregando else tokens["TEXT_PRIMARY"],
+                    color=(
+                        tokens["TEXT_MUTED"]
+                        if carregando
+                        else (tokens["ERROR"] if livre < -0.005 else tokens["TEXT_PRIMARY"])
+                    ),
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
                 ),
@@ -437,12 +476,40 @@ _CORES_POTES_PADRAO = [
     "POT_AMBER",   # 6. Evolução
 ]
 
+# Ordem e paleta oficial dos 6 Potes no Stitch (grade 2x3):
+# Linha 1: Contas Fixas (1) | Dia a Dia (2)
+# Linha 2: Prazeres (4)     | Metas (3)
+# Linha 3: Liberdade (6)    | Evolução (5)
+_ORDEM_STITCH_POR_POSICAO = {1: 0, 2: 1, 4: 2, 3: 3, 6: 4, 5: 5}
+_COR_STITCH_POR_POSICAO = {
+    1: "POT_BLUE",
+    2: "POT_GREEN",
+    4: "POT_PURPLE",
+    3: "POT_GREEN",
+    6: "POT_CYAN",
+    5: "POT_AMBER",
+}
+
+
+def _ordenar_potes_stitch(potes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ordena os 6 potes na disposição exata 2×3 do Stitch quando `posicao` está presente."""
+    if not potes:
+        return []
+    tem_posicao = any(isinstance(p, dict) and p.get("posicao") is not None for p in potes)
+    if not tem_posicao:
+        return list(potes)[:6]
+    return sorted(
+        [p for p in potes if isinstance(p, dict)],
+        key=lambda p: _ORDEM_STITCH_POR_POSICAO.get(int(p.get("posicao") or 99), int(p.get("posicao") or 99)),
+    )[:6]
+
 
 def construir_card_seis_potes(ctx: dict[str, Any], tokens: dict[str, Any]) -> ft.Container:
     """Grade compacta 2 colunas x 3 linhas com os 6 Potes reais do usuário."""
     carregando = bool(ctx.get("carregando", False))
-    potes = list(ctx.get("potes") or [])[:6]
+    potes = _ordenar_potes_stitch(list(ctx.get("potes") or []))
     on_ver_detalhes = ctx.get("on_ver_potes")
+    on_tap_pote = ctx.get("on_tap_pote")
     trilho = tokens["BG"] if tokens.get("IS_DARK", True) else tokens["BORDER"]
 
     cabecalho = ft.Row(
@@ -497,16 +564,31 @@ def construir_card_seis_potes(ctx: dict[str, Any], tokens: dict[str, Any]) -> ft
     else:
         def _celula_pote(pote: dict[str, Any], idx: int) -> ft.Container:
             nome = str(pote.get("nome_curto") or pote.get("nome") or f"Pote {idx + 1}")
-            pct = float(pote.get("percentual_usado", 0.0) or 0.0)
-            cor_token = _CORES_POTES_PADRAO[idx % len(_CORES_POTES_PADRAO)]
-            cor_barra = tokens["ERROR"] if pct > 100.0 else tokens.get(cor_token, tokens["PRIMARY"])
+            pct = calcular_percentual_pote(pote)
+            excedido = (pct > 100.0) or bool(pote.get("excedido"))
+            pos_raw = pote.get("posicao")
+            try:
+                pos_int = int(pos_raw) if pos_raw is not None else None
+            except (TypeError, ValueError):
+                pos_int = None
+            cor_token = (
+                _COR_STITCH_POR_POSICAO.get(pos_int, _CORES_POTES_PADRAO[idx % len(_CORES_POTES_PADRAO)])
+                if pos_int is not None
+                else _CORES_POTES_PADRAO[idx % len(_CORES_POTES_PADRAO)]
+            )
+            cor_barra = tokens["ERROR"] if excedido else tokens.get(cor_token, tokens["PRIMARY"])
+            pote_id = pote.get("id")
+            if callable(on_tap_pote) and pote_id and not str(pote_id).startswith("pote-padrao-"):
+                handler_celula = lambda _, pid=str(pote_id): on_tap_pote(pid)
+            else:
+                handler_celula = on_ver_detalhes
             return ft.Container(
                 expand=1,
                 bgcolor=tokens["SURFACE_ALT"],
                 border_radius=RADIUS_MD,
                 padding=pad(h=GUTTER_MD, v=8),
                 ink=True,
-                on_click=on_ver_detalhes,
+                on_click=handler_celula,
                 content=ft.Column(
                     spacing=6,
                     controls=[
@@ -528,7 +610,7 @@ def construir_card_seis_potes(ctx: dict[str, Any], tokens: dict[str, Any]) -> ft
                                     f"{int(round(pct))}%",
                                     size=11,
                                     weight=ft.FontWeight.W_600,
-                                    color=tokens["ERROR"] if pct > 100.0 else tokens["TEXT_MUTED"],
+                                    color=tokens["ERROR"] if excedido else tokens["TEXT_MUTED"],
                                 ),
                             ],
                         ),
@@ -571,15 +653,22 @@ def construir_card_categorias_mes(ctx: dict[str, Any], tokens: dict[str, Any]) -
 
     on_change_aba = ctx.get("on_change_categorias_aba")
     on_ver_relatorios = ctx.get("on_ver_relatorios")
+    on_tap_categoria = ctx.get("on_tap_categoria")
 
-    lista_raw = (
+    def _valor_cat(c: dict[str, Any]) -> float:
+        raw_v = c.get("total")
+        if raw_v is None:
+            raw_v = c.get("valor", 0)
+        return float(raw_v or 0.0)
+
+    lista_raw = extrair_lista_categorias(
         ctx.get("despesas_por_categoria")
         if aba == "despesas"
         else ctx.get("receitas_por_categoria")
-    ) or []
+    )
     top3 = sorted(
-        [c for c in lista_raw if isinstance(c, dict) and float(c.get("total", c.get("valor", 0)) or 0) > 0],
-        key=lambda c: float(c.get("total", c.get("valor", 0)) or 0),
+        [c for c in lista_raw if _valor_cat(c) > 0.005],
+        key=_valor_cat,
         reverse=True,
     )[:3]
 
@@ -595,7 +684,7 @@ def construir_card_categorias_mes(ctx: dict[str, Any], tokens: dict[str, Any]) -
                 label,
                 size=11,
                 weight=ft.FontWeight.W_600,
-                color=tokens["ON_PRIMARY"] if ativo else tokens["TEXT_MUTED"],
+                color="#FFFFFF" if ativo else tokens["TEXT_MUTED"],
             ),
         )
 
@@ -646,41 +735,51 @@ def construir_card_categorias_mes(ctx: dict[str, Any], tokens: dict[str, Any]) -
             )
         ]
     else:
-        max_val = max(float(c.get("total", c.get("valor", 0)) or 0) for c in top3) or 1.0
+        max_val = max(_valor_cat(c) for c in top3) or 1.0
         linhas_cat = []
         for idx, cat in enumerate(top3):
-            nome = str(cat.get("categoria") or cat.get("nome") or "Outros")
-            val = float(cat.get("total", cat.get("valor", 0)) or 0)
+            nome = str(cat.get("categoria") or cat.get("nome") or cat.get("categoria_nome") or "Outros")
+            val = _valor_cat(cat)
             pct = max(8.0, min(100.0, (val / max_val) * 100.0))
             cor_b = cores_desp[idx % len(cores_desp)] if aba == "despesas" else tokens["PRIMARY"]
             cor_txt_val = tokens["TEXT_PRIMARY"] if aba == "despesas" else tokens["PRIMARY"]
             val_fmt = mascarar_valor(_formatar_moeda_compacta(val), oculto, curto=True)
+            click_cat = (
+                (lambda _, c_obj=dict(cat), a_val=aba: on_tap_categoria(c_obj, a_val))
+                if callable(on_tap_categoria)
+                else on_ver_relatorios
+            )
             linhas_cat.append(
-                ft.Column(
-                    spacing=6,
-                    controls=[
-                        ft.Row(
-                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                            controls=[
-                                ft.Text(
-                                    nome,
-                                    size=14,
-                                    color=tokens["TEXT_PRIMARY"],
-                                    max_lines=1,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
-                                    expand=True,
-                                ),
-                                ft.Text(
-                                    val_fmt,
-                                    size=14,
-                                    weight=ft.FontWeight.W_600,
-                                    color=cor_txt_val,
-                                ),
-                            ],
-                        ),
-                        _barra_progresso(pct, cor_b, tokens["SURFACE_ALT"], altura=6),
-                    ],
+                ft.Container(
+                    border_radius=RADIUS_SM,
+                    ink=True,
+                    on_click=click_cat,
+                    content=ft.Column(
+                        spacing=6,
+                        controls=[
+                            ft.Row(
+                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    ft.Text(
+                                        nome,
+                                        size=14,
+                                        color=tokens["TEXT_PRIMARY"],
+                                        max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS,
+                                        expand=True,
+                                    ),
+                                    ft.Text(
+                                        val_fmt,
+                                        size=14,
+                                        weight=ft.FontWeight.W_600,
+                                        color=cor_txt_val,
+                                    ),
+                                ],
+                            ),
+                            _barra_progresso(pct, cor_b, tokens["SURFACE_ALT"], altura=6),
+                        ],
+                    ),
                 )
             )
 
@@ -842,6 +941,8 @@ def construir_card_foco_dinamico(ctx: dict[str, Any], tokens: dict[str, Any]) ->
         ]
     elif foco["id"] == "demboxes":
         atual_fmt = mascarar_valor(formatar_moeda(atual), oculto, curto=False)
+        dem_meta = float(ctx.get("demboxes_meta", 0.0) or 0.0)
+        pct_dem = min(100.0, (atual / dem_meta * 100.0)) if dem_meta > 0.005 else (100.0 if atual > 0.005 else 0.0)
         corpo_foco = [
             ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -851,7 +952,7 @@ def construir_card_foco_dinamico(ctx: dict[str, Any], tokens: dict[str, Any]) ->
                     ft.Text(atual_fmt, size=16, weight=ft.FontWeight.W_600, color=tokens["PRIMARY"]),
                 ],
             ),
-            _barra_progresso(pct if alvo > 0 else 60.0, tokens["PRIMARY"], tokens["SURFACE_ALT"], altura=8),
+            _barra_progresso(pct_dem, tokens["PRIMARY"], tokens["SURFACE_ALT"], altura=8),
         ]
     else:
         atual_fmt = mascarar_valor(formatar_moeda(atual), oculto, curto=False)
@@ -904,7 +1005,7 @@ def construir_rodape_gerenciar_home(
     """Link/botão discreto ao final da rolagem da Home para abrir o gerenciador de cards."""
     return ft.Container(
         alignment=ft.Alignment(0, 0),
-        padding=pad(top=4, bottom=16),
+        padding=pad(top=4, bottom=24),
         content=ft.Container(
             border_radius=RADIUS_FULL,
             padding=pad(h=14, v=8),
