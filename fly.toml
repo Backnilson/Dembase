@@ -13,6 +13,7 @@ primary_region = "iad"
   PORT = "8080"
   FLET_FORCE_WEB_SERVER = "true"
   PYTHONUNBUFFERED = "1"
+  DEMBASE_ALLOW_PUBLIC_SIGNUP = "false"
 
 [http_service]
   internal_port = 8080

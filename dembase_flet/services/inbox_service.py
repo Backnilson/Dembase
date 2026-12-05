@@ -19,32 +19,33 @@ Regras invioláveis:
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import contextvars
 import re
 import time
 import unicodedata
 from datetime import date
 from typing import Any, Callable, Optional
 
+from core import security as _sec
 from services import supabase_client as db
 from services.voice_ai.base import VoiceParseResult, VoiceUserContext
 
-# Cache local leve em RAM (evita poluir supabase_client.py)
+# Cache local leve em RAM (isolado por sessão Flet via core/security.py)
 _INBOX_CACHE_TTL = 15.0  # segundos
-_INBOX_CACHE: dict[str, Any] = {
-    "pendentes": None,
-    "pendentes_expira": 0.0,
-    "contagem": None,
-    "contagem_expira": 0.0,
-    "user_id": None,
-}
+_INBOX_CACHE: dict[str, Any] = _sec.SessionDictProxy("inbox_cache")
+
+
+def _inbox_cache() -> dict[str, Any]:
+    return _INBOX_CACHE
 
 
 def invalidar_cache_inbox() -> None:
-    """Invalida o cache local da Caixa de Entrada (Sininho)."""
-    _INBOX_CACHE["pendentes"] = None
-    _INBOX_CACHE["pendentes_expira"] = 0.0
-    _INBOX_CACHE["contagem"] = None
-    _INBOX_CACHE["contagem_expira"] = 0.0
+    """Invalida o cache local da Caixa de Entrada (Sininho) da sessão ativa."""
+    c = _inbox_cache()
+    c["pendentes"] = None
+    c["pendentes_expira"] = 0.0
+    c["contagem"] = None
+    c["contagem_expira"] = 0.0
 
 
 def _obter_user_id() -> Optional[str]:
@@ -58,9 +59,10 @@ def _obter_user_id() -> Optional[str]:
 
 
 def _garantir_cache_do_usuario(uid: Optional[str]) -> None:
-    if _INBOX_CACHE.get("user_id") != uid:
+    c = _inbox_cache()
+    if c.get("user_id") != uid:
         invalidar_cache_inbox()
-        _INBOX_CACHE["user_id"] = uid
+        c["user_id"] = uid
 
 
 def _norm_chave(texto: Any) -> str:
@@ -127,7 +129,12 @@ def _carregar_fontes_dos_perfis(perfis_trabalho: list[dict[str, Any]]) -> list[d
 
     with ThreadPoolExecutor(max_workers=min(4, len(ids_perfis))) as pool:
         futs = [
-            pool.submit(_chamar_seguro, lambda pid=pid: trab_svc.listar_fontes_trabalho(pid, apenas_ativos=True), [])
+            pool.submit(
+                contextvars.copy_context().run,
+                _chamar_seguro,
+                lambda pid=pid: trab_svc.listar_fontes_trabalho(pid, apenas_ativos=True),
+                [],
+            )
             for pid in ids_perfis
         ]
         for fut in futs:
@@ -157,7 +164,10 @@ def carregar_contexto_leve_voz() -> VoiceUserContext:
 
     resultados: dict[str, list[dict[str, Any]]] = {}
     with ThreadPoolExecutor(max_workers=6) as pool:
-        futuros = {nome: pool.submit(_chamar_seguro, fn, []) for nome, fn in tarefas.items()}
+        futuros = {
+            nome: pool.submit(contextvars.copy_context().run, _chamar_seguro, fn, [])
+            for nome, fn in tarefas.items()
+        }
         for nome, fut in futuros.items():
             resultados[nome] = list(fut.result() or [])
 
@@ -268,13 +278,14 @@ def listar_inbox_pendentes(forcar_atualizacao: bool = False) -> list[dict]:
         return []
 
     _garantir_cache_do_usuario(uid)
+    c = _inbox_cache()
     agora = time.monotonic()
     if (
         not forcar_atualizacao
-        and _INBOX_CACHE["pendentes"] is not None
-        and agora < _INBOX_CACHE["pendentes_expira"]
+        and c["pendentes"] is not None
+        and agora < c["pendentes_expira"]
     ):
-        return [dict(item) for item in _INBOX_CACHE["pendentes"]]
+        return [dict(item) for item in c["pendentes"]]
 
     try:
         resp = (
@@ -286,13 +297,13 @@ def listar_inbox_pendentes(forcar_atualizacao: bool = False) -> list[dict]:
             .execute()
         )
         itens = list(resp.data or [])
-        _INBOX_CACHE["pendentes"] = itens
-        _INBOX_CACHE["pendentes_expira"] = agora + _INBOX_CACHE_TTL
-        _INBOX_CACHE["contagem"] = len(itens)
-        _INBOX_CACHE["contagem_expira"] = agora + _INBOX_CACHE_TTL
+        c["pendentes"] = itens
+        c["pendentes_expira"] = agora + _INBOX_CACHE_TTL
+        c["contagem"] = len(itens)
+        c["contagem_expira"] = agora + _INBOX_CACHE_TTL
         return [dict(item) for item in itens]
     except Exception as ex:
-        print(f"[InboxService] Aviso ao listar inbox pendente: {ex}")
+        print(f"[InboxService] Aviso ao listar inbox pendente: {_sec.sanitizar_mensagem_log(ex)}")
         return []
 
 
@@ -306,13 +317,14 @@ def contar_inbox_pendentes(forcar_atualizacao: bool = False) -> int:
         return 0
 
     _garantir_cache_do_usuario(uid)
+    c = _inbox_cache()
     agora = time.monotonic()
     if (
         not forcar_atualizacao
-        and _INBOX_CACHE["contagem"] is not None
-        and agora < _INBOX_CACHE["contagem_expira"]
+        and c["contagem"] is not None
+        and agora < c["contagem_expira"]
     ):
-        return int(_INBOX_CACHE["contagem"])
+        return int(c["contagem"])
 
     try:
         resp = (
@@ -324,11 +336,11 @@ def contar_inbox_pendentes(forcar_atualizacao: bool = False) -> int:
         )
         total = resp.count if getattr(resp, "count", None) is not None else len(resp.data or [])
         total_int = max(0, int(total or 0))
-        _INBOX_CACHE["contagem"] = total_int
-        _INBOX_CACHE["contagem_expira"] = agora + _INBOX_CACHE_TTL
+        c["contagem"] = total_int
+        c["contagem_expira"] = agora + _INBOX_CACHE_TTL
         return total_int
     except Exception as ex:
-        print(f"[InboxService] Aviso ao contar inbox pendente: {ex}")
+        print(f"[InboxService] Aviso ao contar inbox pendente: {_sec.sanitizar_mensagem_log(ex)}")
         return 0
 
 

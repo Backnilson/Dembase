@@ -11,6 +11,7 @@ Suporta:
 """
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from datetime import date, datetime
@@ -119,12 +120,20 @@ def _primeiro_dia_mes_anterior(ref: date) -> str:
     return date(ref.year, ref.month - 1, 1).isoformat()
 
 
+_MAX_VALOR_LANCAMENTO = 1_000_000_000.0
+_MAX_PARCELAS = 240
+_MAX_DESCRICAO_CHARS = 180
+_MAX_ITENS_LOTE = 25
+
+
 def _parse_valor(valor: Any) -> Optional[float]:
     if valor is None or isinstance(valor, bool):
         return None
     if isinstance(valor, (int, float)):
         v = float(valor)
-        return round(v, 2) if v > 0 else None
+        if math.isnan(v) or math.isinf(v) or v <= 0 or v > _MAX_VALOR_LANCAMENTO:
+            return None
+        return round(v, 2)
     s = str(valor).strip()
     if not s:
         return None
@@ -138,7 +147,9 @@ def _parse_valor(valor: Any) -> Optional[float]:
         s = s.replace(",", ".")
     try:
         v = float(s)
-        return round(v, 2) if v > 0 else None
+        if math.isnan(v) or math.isinf(v) or v <= 0 or v > _MAX_VALOR_LANCAMENTO:
+            return None
+        return round(v, 2)
     except ValueError:
         return None
 
@@ -395,13 +406,14 @@ def validar_e_normalizar_rascunho(
     data_trabalho_raw = raw.get("data_trabalho")
 
     tipo = _normalizar_tipo(raw.get("tipo"))
-    descricao = re.sub(r"\s+", " ", str(raw.get("descricao") or "")).strip()
+    desc_limpa = re.sub(r"[\x00-\x1f\x7f]+", " ", str(raw.get("descricao") or ""))
+    descricao = re.sub(r"\s+", " ", desc_limpa).strip()[:_MAX_DESCRICAO_CHARS]
     valor = _parse_valor(raw.get("valor"))
     forma = _normalizar_forma(raw.get("forma_movimentacao"))
     status_bruto = _normalizar_status(raw.get("status"))
 
     try:
-        total_parcelas = max(1, int(raw.get("total_parcelas") or 1))
+        total_parcelas = min(_MAX_PARCELAS, max(1, int(raw.get("total_parcelas") or 1)))
     except (TypeError, ValueError):
         total_parcelas = 1
 
@@ -797,7 +809,7 @@ def validar_e_normalizar_lote(
 
     brutos = raw.get("lancamentos")
     if isinstance(brutos, list):
-        lista_itens_raw = [it for it in brutos if isinstance(it, dict)]
+        lista_itens_raw = [it for it in brutos if isinstance(it, dict)][:_MAX_ITENS_LOTE]
     else:
         lista_itens_raw = [raw]
 

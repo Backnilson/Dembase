@@ -13,6 +13,7 @@ from core.router import ROTA_DASHBOARD, navegar
 from core.window_manager import ajustar_janela_principal
 from core.constants import ROTA_VOZ, session_clear, session_pop
 from core import storage
+from core import security
 import services.supabase_client as db
 
 from views.widgets.auth.logo import criar_logo
@@ -22,6 +23,7 @@ from views.widgets.auth.social_buttons import criar_botoes_sociais
 
 
 def criar_view_auth(page: ft.Page) -> ft.View:
+    cadastro_publico_ativo = security.allow_public_signup()
     modo_login = [True]
     loading = [False]
 
@@ -107,9 +109,9 @@ def criar_view_auth(page: ft.Page) -> ft.View:
             try:
                 db.recuperar_senha(email)
                 page.pop_dialog()
-                mostrar_feedback(page, "Link de recuperação enviado para seu e-mail!", "sucesso")
+                mostrar_feedback(page, "Se o e-mail estiver cadastrado, enviaremos as instruções de recuperação.", "sucesso")
             except Exception as ex:
-                txt_email_recup.error_text = str(ex)
+                txt_email_recup.error_text = traduzir_erro_auth(str(ex))
                 dlg.update()
 
         dlg = ft.AlertDialog(
@@ -262,6 +264,8 @@ def criar_view_auth(page: ft.Page) -> ft.View:
 
     # ---- Sincronização do Toggle e Transição ----
     def on_toggle_change(is_login: bool):
+        if not cadastro_publico_ativo and not is_login:
+            is_login = True
         modo_login[0] = is_login
         conteudo_form.content = col_login if is_login else col_cadastro
         txt_rodape_prefixo.value = "Não tem uma conta? " if is_login else "Já tem uma conta? "
@@ -274,8 +278,10 @@ def criar_view_auth(page: ft.Page) -> ft.View:
 
     toggle_widget, alternar_modo = criar_auth_toggle(on_toggle_change, login_inicial=True)
 
-    # Suporte a Gestos de Deslize (Swipe)
+    # Suporte a Gestos de Deslize (Swipe) — desativado quando signup público está bloqueado
     def on_drag_end(e: ft.DragEndEvent):
+        if not cadastro_publico_ativo:
+            return
         vel = getattr(e, "primary_velocity", 0) or 0
         if vel < -120 and modo_login[0]:
             alternar_modo(False)
@@ -347,9 +353,14 @@ def criar_view_auth(page: ft.Page) -> ft.View:
             return
         set_loading(True)
         try:
+            security.ativar_sessao_pagina(page)
             email = txt_email_login.value.strip()
             senha = txt_senha_login.value
-            resp = db.fazer_login(email, senha)
+            resp = db.fazer_login(
+                email,
+                senha,
+                client_id=security.obter_identificador_cliente(page),
+            )
 
             sess = getattr(resp, "session", None)
             if sess:
@@ -376,6 +387,9 @@ def criar_view_auth(page: ft.Page) -> ft.View:
             set_loading(False)
 
     async def on_submit_cadastro(_):
+        if not security.allow_public_signup():
+            mostrar_feedback(page, "Cadastro público desativado temporariamente.", "alerta")
+            return
         if not validar_cadastro() or loading[0]:
             return
         set_loading(True)
@@ -404,16 +418,28 @@ def criar_view_auth(page: ft.Page) -> ft.View:
         margin=pad(bottom=10),
     )
 
+    controles_card = [logo_mobile]
+    if cadastro_publico_ativo:
+        controles_card.append(toggle_widget)
+    else:
+        controles_card.append(
+            ft.Text(
+                "Acesso à conta",
+                color=T.TEXT_PRIMARY,
+                size=20,
+                weight=ft.FontWeight.W_700,
+                text_align=ft.TextAlign.CENTER,
+            )
+        )
+    controles_card.append(conteudo_form)
+    if cadastro_publico_ativo:
+        controles_card.append(botoes_sociais)
+        controles_card.append(linha_rodape)
+
     card_conteudo = ft.Column(
         spacing=24,
         horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-        controls=[
-            logo_mobile,
-            toggle_widget,
-            conteudo_form,
-            botoes_sociais,
-            linha_rodape,
-        ],
+        controls=controles_card,
     )
 
     # GestureDetector para captura de gestos de swipe

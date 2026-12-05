@@ -1646,6 +1646,9 @@ def resetar_conta_demo(
     - Bloqueia execuções simultâneas via trava `_DEMO_OP_LOCK`.
     """
     uid_ok = _validar_sessao_demo_ativa(user_id=user_id, contexto="resetar_conta_demo")
+    from core import security as _sec
+    if _sec.eh_modo_web():
+        _sec.DEMO_RATE_LIMITER.consumir(f"demo:reset:{uid_ok}")
 
     if not _DEMO_OP_LOCK.acquire(blocking=False):
         raise DemoOperationInProgressError(
@@ -1682,6 +1685,9 @@ def avancar_datas_demo(
         raise ValueError("Informe um deslocamento de meses diferente de zero.")
 
     uid_ok = _validar_sessao_demo_ativa(user_id=user_id, contexto="avancar_datas_demo")
+    from core import security as _sec
+    if _sec.eh_modo_web():
+        _sec.DEMO_RATE_LIMITER.consumir(f"demo:avancar:{uid_ok}")
 
     if not _DEMO_OP_LOCK.acquire(blocking=False):
         raise DemoOperationInProgressError(

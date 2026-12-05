@@ -357,11 +357,25 @@ def fechar_dialogo(page: ft.Page, dialog: ft.Control = None):
 # TRADUÇÃO DE ERROS AUTH
 # =============================================================================
 def traduzir_erro_auth(msg: str) -> str:
-    m = str(msg).lower()
-    if "invalid login credentials" in m: return "E-mail ou senha incorretos."
-    if "user already registered" in m:   return "Este e-mail já está cadastrado."
-    if "password should be at least" in m: return "Senha: mínimo 6 caracteres."
-    if "valid email" in m or "invalid email" in m: return "Informe um e-mail válido."
-    if "email not confirmed" in m: return "Confirme seu e-mail antes de entrar."
-    if "network" in m or "connection" in m: return "Sem conexão. Verifique a internet."
-    return f"Erro: {msg}"
+    from core import security as _sec
+    m = str(msg or "").lower()
+    if "cadastro público desativado" in m:
+        return "Cadastro público desativado temporariamente."
+    if "muitas tentativas" in m or "rate limit" in m or "too many requests" in m:
+        return str(msg) if "muitas tentativas" in m else "Muitas tentativas em sequência. Aguarde alguns instantes."
+    if "invalid login credentials" in m:
+        return "E-mail ou senha incorretos."
+    if "user already registered" in m:
+        return "Não foi possível concluir o cadastro com este e-mail."
+    if "password should be at least" in m:
+        return "Senha: mínimo 6 caracteres."
+    if "valid email" in m or "invalid email" in m:
+        return "Informe um e-mail válido."
+    if "email not confirmed" in m:
+        return "Confirme seu e-mail antes de entrar."
+    if "network" in m or "connection" in m or "timeout" in m:
+        return "Sem conexão. Verifique a internet."
+    return _sec.mensagem_erro_amigavel(
+        msg,
+        fallback="Não foi possível autenticar agora. Tente novamente em instantes.",
+    )

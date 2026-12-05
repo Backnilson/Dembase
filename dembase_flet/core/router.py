@@ -32,6 +32,8 @@ from core.constants import ROTA_NOTIFICACOES, ROTA_VOZ, session_get, session_set
 
 from core import storage
 
+from core import security
+
 from core.report_context import ReportContext
 
 from services import supabase_client as db
@@ -705,7 +707,17 @@ def resolver_rota(rota_completa: str | None, logado: bool = False) -> tuple[Rota
 
     rota_norm = normalizar_rota_completa(rota_completa)
 
-
+    # Anti-/admin, anti-signup/register e rotas proibidas ou malformadas
+    if security.eh_rota_proibida(path) or path == "/login":
+        destino = ROTA_DASHBOARD if (logado and path != "/login") else ROTA_AUTH
+        fb = RouteMatch(
+            path=destino,
+            params_path={},
+            query={},
+            rota_completa=destino,
+            template=destino,
+        )
+        return None, fb
 
     # Tratamento da rota raiz "/"
 
@@ -918,21 +930,27 @@ def configurar_rotas(page: ft.Page):
         try:
             return defn.builder(page, match)
         except Exception as ex:
-            # Fallback: nunca deixa a tela em branco; oferece "Tentar novamente"
-            print(f"[Router] Falha ao construir {rota_str}: {ex}")
+            # Fallback: nunca deixa a tela em branco e nunca expõe detalhes técnicos ao usuário
+            print(f"[Router] Falha ao construir {rota_str}: {security.sanitizar_mensagem_log(ex)}")
             from core.guard import view_erro_retry
 
             def _retry(_=None):
                 try:
                     page._reconstruir_rota(forcar_rebuild=True)
                 except Exception as ex2:
-                    print(f"[Router] Retry falhou: {ex2}")
+                    print(f"[Router] Retry falhou: {security.sanitizar_mensagem_log(ex2)}")
 
-            return view_erro_retry(rota_str, str(ex) or "Falha de rede ou tempo esgotado.", _retry)
+            msg_segura = security.mensagem_erro_amigavel(
+                ex,
+                fallback="Não foi possível carregar esta tela. Verifique sua conexão e tente novamente.",
+            )
+            return view_erro_retry(rota_str, msg_segura, _retry)
 
 
 
     def on_route_change(e: ft.RouteChangeEvent | None = None, forcar_rebuild: bool = False):
+        # Garante isolamento multi-sessão antes de qualquer consulta de sessão/dados
+        security.ativar_sessao_pagina(page)
         # Sinaliza ao click_guard o fim da navegação (sucesso ou erro) para a
         # "rodinha" só sumir depois do rebuild das views.
         try:
@@ -963,6 +981,13 @@ def configurar_rotas(page: ft.Page):
 
 
 
+        # Bloqueia rotas administrativas/proibidas (/admin, /register, /signup, ..) mesmo se logado
+        if security.eh_rota_proibida(path_atual):
+            destino_seguro = ROTA_DASHBOARD if logado else ROTA_AUTH
+            page.route = destino_seguro
+            rota = destino_seguro
+            path_atual = destino_seguro
+
         # ── GUARDA DE SEGURANÇA ──────────────────────────────────────────────
 
         # Bloqueia qualquer rota se o usuário não realizou login
@@ -984,11 +1009,9 @@ def configurar_rotas(page: ft.Page):
 
             return
 
+        # Redireciona usuário já logado que tenta acessar /auth ou /login
 
-
-        # Redireciona usuário já logado que tenta acessar /auth
-
-        if logado and path_atual == ROTA_AUTH:
+        if logado and path_atual in (ROTA_AUTH, "/login"):
 
             page.route = ROTA_DASHBOARD
 
@@ -1133,7 +1156,7 @@ def configurar_rotas(page: ft.Page):
 
 
     def on_view_pop(e: ft.ViewPopEvent):
-
+        security.ativar_sessao_pagina(page)
         if len(page.views) > 1:
 
             page.views.pop()

@@ -13,19 +13,24 @@ import time
 from decimal import Decimal
 
 from core import potes as P
+from core import security as _sec
 from services import supabase_client as db
 
-_CACHE_POTES_UI_MES: dict[str, dict] = {}
 _TTL_POTES_UI_MES = 300.0
+_CACHE_POTES_UI_MES: dict[str, dict] = _sec.SessionDictProxy("potes_ui_cache")
+
+
+def _cache_potes_ui_mes() -> dict[str, dict]:
+    return _CACHE_POTES_UI_MES
 
 
 def registrar_resumo_potes_ui_mes(ano: int, mes: int, resumo_ui: dict | None) -> None:
-    """Registra em RAM o resumo final dos 6 Potes (já mesclado com o motor dinâmico) para o mês."""
+    """Registra em RAM (isolado por sessão) o resumo final dos 6 Potes para o mês."""
     if not isinstance(resumo_ui, dict) or not resumo_ui.get("potes"):
         return
     try:
         chave = f"{int(ano):04d}-{int(mes):02d}"
-        _CACHE_POTES_UI_MES[chave] = {
+        _cache_potes_ui_mes()[chave] = {
             "dados": dict(resumo_ui),
             "expira_em": time.monotonic() + _TTL_POTES_UI_MES,
         }
@@ -35,18 +40,19 @@ def registrar_resumo_potes_ui_mes(ano: int, mes: int, resumo_ui: dict | None) ->
 
 def obter_resumo_potes_cache_mes(ano: int, mes: int) -> dict | None:
     """
-    Lê o resumo dos 6 Potes EXCLUSIVAMENTE da memória RAM (0 requisições HTTP).
-    Prioriza o snapshot mesclado do Dashboard (`_CACHE_POTES_UI_MES`) e faz fallback
+    Lê o resumo dos 6 Potes EXCLUSIVAMENTE da memória RAM da sessão ativa (0 requisições HTTP).
+    Prioriza o snapshot mesclado do Dashboard (`potes_ui_cache`) e faz fallback
     para o cache `potes_resumo` do `supabase_client`.
     """
     agora = time.monotonic()
+    cache_ui = _cache_potes_ui_mes()
     # Se o cache central de potes_resumo foi invalidado (ex: após salvar lançamento), limpa o espelho UI
     cache_central = getattr(db, "_CACHE_RAM", {}).get("potes_resumo")
-    if isinstance(cache_central, dict) and not cache_central and _CACHE_POTES_UI_MES:
-        _CACHE_POTES_UI_MES.clear()
+    if isinstance(cache_central, dict) and not cache_central and cache_ui:
+        cache_ui.clear()
 
     chave = f"{int(ano):04d}-{int(mes):02d}"
-    entrada = _CACHE_POTES_UI_MES.get(chave)
+    entrada = cache_ui.get(chave)
     if entrada and agora < float(entrada.get("expira_em") or 0.0):
         dados = entrada.get("dados")
         if isinstance(dados, dict) and dados.get("potes"):

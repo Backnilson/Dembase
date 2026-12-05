@@ -40,6 +40,25 @@ from services.voice_ai.validator import (
 )
 
 
+def verificar_cota_voz(user_id: Optional[str]) -> None:
+    """
+    Exige usuário autenticado e aplica rate limiting por minuto antes de invocar
+    provedores de IA (Gemini / Groq), protegendo contra abuso de cota.
+    """
+    from core import security as _sec
+
+    uid = str(user_id or "").strip()
+    if not uid:
+        raise VoiceAIError(
+            "Faça login para utilizar o lançamento por voz.",
+            codigo="nao_autenticado",
+        )
+    try:
+        _sec.VOICE_RATE_LIMITER.consumir(f"voz:{uid}")
+    except _sec.RateLimitExceededError as exc:
+        raise VoiceAIError(exc.message, codigo="rate_limit") from exc
+
+
 def criar_provedor_voz(nome_provedor: Optional[str] = None) -> VoiceProvider:
     """Instancia o provedor de Voz/IA a partir de `VOICE_AI_PROVIDER` (default: gemini)."""
     escolha = (nome_provedor or os.getenv("VOICE_AI_PROVIDER") or "gemini").strip().lower()
@@ -160,6 +179,7 @@ def obter_voice_service(provider: Optional[VoiceProvider] = None) -> VoiceServic
 
 __all__ = [
     "VoiceService",
+    "verificar_cota_voz",
     "criar_provedor_voz",
     "obter_voice_service",
     "VoiceUserContext",

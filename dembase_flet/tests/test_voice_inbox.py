@@ -1006,7 +1006,8 @@ class TestCapturaMicrofoneWebEDesktop:
                  mock.patch.object(rec, "start_recording", new=mock.AsyncMock(return_value=True)) as m_start, \
                  mock.patch.object(rec, "stop_recording", new=mock.AsyncMock(return_value=None)) as m_stop, \
                  mock.patch.object(voz_view, "carregar_contexto_leve_voz", return_value=contexto_real), \
-                 mock.patch.object(voz_view, "obter_voice_service", return_value=svc_mock):
+                 mock.patch.object(voz_view, "obter_voice_service", return_value=svc_mock), \
+                 mock.patch("services.supabase_client.usuario_atual", return_value=SimpleNamespace(id="user-voz-test")):
                 # 1º toque: inicia gravação via streaming (sem output_path)
                 btn_mic = self._encontrar_por_tooltip(view, "Toque para iniciar gravação")
                 assert btn_mic is not None

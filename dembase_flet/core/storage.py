@@ -13,15 +13,28 @@ from pathlib import Path
 from typing import Optional, Tuple
 import flet as ft
 from core.constants import session_set, session_get, session_clear, session_remove
+from core import security as _sec
 
-# Diretório local seguro para fallback de persistência no computador do usuário
+# Diretório local seguro para fallback de persistência EXCLUSIVAMENTE no modo Desktop
 _LOCAL_DIR = Path.home() / ".dembase"
 _LOCAL_FILE = _LOCAL_DIR / "auth_prefs.json"
 _LOCAL_JSON_CACHE: Optional[dict] = None
 
 
-def _ler_local_json() -> dict:
+def _permitir_arquivo_local(page: Optional[ft.Page] = None) -> bool:
+    """
+    No modo servidor Web (Fly.io / Flet Web), o filesystem e `_LOCAL_JSON_CACHE`
+    são compartilhados entre todos os usuários conectados. Portanto, o fallback em
+    arquivo local DEVE ser estritamente proibido no modo Web para evitar vazamento
+    de tokens (Account Takeover) e preferências entre sessões.
+    """
+    return not _sec.eh_modo_web(page)
+
+
+def _ler_local_json(page: Optional[ft.Page] = None) -> dict:
     global _LOCAL_JSON_CACHE
+    if not _permitir_arquivo_local(page):
+        return {}
     if isinstance(_LOCAL_JSON_CACHE, dict):
         return dict(_LOCAL_JSON_CACHE)
     try:
@@ -37,8 +50,10 @@ def _ler_local_json() -> dict:
     return {}
 
 
-def _salvar_local_json(dados: dict) -> None:
+def _salvar_local_json(dados: dict, page: Optional[ft.Page] = None) -> None:
     global _LOCAL_JSON_CACHE
+    if not _permitir_arquivo_local(page):
+        return
     if isinstance(dados, dict):
         _LOCAL_JSON_CACHE = dict(dados)
     try:

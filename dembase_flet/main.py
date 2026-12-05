@@ -13,6 +13,7 @@ from core.router import configurar_rotas, navegar, separar_rota, ROTA_AUTH, ROTA
 from core.window_manager import ajustar_janela_login, ajustar_janela_principal
 from core import storage
 from core import click_guard
+from core import security
 from views.widgets.auth.logo import criar_logo
 import services.supabase_client as db
 
@@ -49,6 +50,20 @@ def _criar_view_splash() -> ft.View:
 
 
 async def main(page: ft.Page):
+    # 0. Isolamento multi-sessão Web: cria e ativa contexto dedicado desta conexão Flet
+    security.ativar_sessao_pagina(page)
+
+    def _on_disconnect(_=None):
+        try:
+            security.encerrar_sessao_pagina(page)
+        except Exception:
+            pass
+
+    try:
+        page.on_disconnect = _on_disconnect
+    except Exception:
+        pass
+
     page.title   = "DemBase Finanças"
     page.padding = 0
 
@@ -57,10 +72,10 @@ async def main(page: ft.Page):
     _path_inicial, _ = separar_rota(_rota_inicial_raw)
     _eh_rota_voz_inicial = (_path_inicial == ROTA_VOZ)
 
-    # 1. Configuração do Tema - Modo Escuro Padrão Absoluto DemBase
+    # 1. Configuração do Tema - Modo Escuro Padrão Absoluto DemBase (evita flash claro)
     page.theme_mode = ft.ThemeMode.DARK
     T.aplicar_paleta(True)
-    page.bgcolor = T.BG
+    page.bgcolor = "#0B0F17"
 
     # 2. Inicializa SharedPreferences e carrega tema
     storage._obter_sp(page)
@@ -79,6 +94,7 @@ async def main(page: ft.Page):
     # 5. Registra listener de rotação de tokens do Supabase (TOKEN_REFRESHED / SIGNED_IN)
     def _on_tokens_atualizados(acc: str, ref: str, email: str):
         try:
+            security.ativar_sessao_pagina(page)
             storage.salvar_sessao_autenticada_sync(page, acc, ref, email=email, persistir=None)
         except Exception:
             pass
@@ -145,9 +161,11 @@ async def main(page: ft.Page):
 
     # 7. Renovação Silenciosa de Sessão Durante Uso Prolongado (> 1 hora)
     async def _loop_renovacao_silenciosa():
+        security.ativar_sessao_pagina(page)
         while True:
             await asyncio.sleep(300)  # Verifica a cada 5 minutos
             try:
+                security.ativar_sessao_pagina(page)
                 sess = db.sessao_atual()
                 if not sess or not getattr(sess, "user", None):
                     continue
@@ -170,6 +188,7 @@ async def main(page: ft.Page):
 
     # 8. Gerenciamento de Ciclo de Vida (Mobile Background / Foreground)
     async def on_app_lifecycle(e: ft.AppLifecycleStateChangeEvent):
+        security.ativar_sessao_pagina(page)
         estado = str(getattr(e, "state", "") or "").lower()
         if estado in ("resume", "show"):
             sess = db.sessao_atual()
@@ -204,10 +223,10 @@ if __name__ == "__main__":
 
     _porta_raw = (os.environ.get("PORT") or "").strip()
     _forcar_web = (os.environ.get("FLET_FORCE_WEB_SERVER") or "").strip().lower() in ("1", "true", "yes")
+    _assets = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
     if _porta_raw or _forcar_web:
         os.environ.setdefault("FLET_FORCE_WEB_SERVER", "true")
         _porta = int(_porta_raw) if _porta_raw else 8080
-        _assets = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
         ft.run(
             main,
             host="0.0.0.0",
@@ -216,4 +235,4 @@ if __name__ == "__main__":
             assets_dir=_assets,
         )
     else:
-        ft.run(main, assets_dir="assets")
+        ft.run(main, assets_dir=_assets)

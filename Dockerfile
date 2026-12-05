@@ -15,7 +15,12 @@ WORKDIR /app
 COPY dembase_flet/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY dembase_flet/ /app/
+# Hardening: cria usuário non-root dedicado para executar o servidor Flet
+RUN adduser --disabled-password --gecos "" --uid 10001 appuser
+
+COPY --chown=appuser:appuser dembase_flet/ /app/
+
+USER appuser
 
 EXPOSE 8080
 

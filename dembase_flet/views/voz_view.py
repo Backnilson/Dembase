@@ -837,12 +837,23 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         estado["fase"] = "preview"
 
     # ── Pipeline IA em Lote (Áudio ou Texto) -> Preview Empilhado ────────────
+    def _garantir_usuario_e_cota_voz() -> None:
+        from core import security as _sec
+        from services import supabase_client as db
+        from services.voice_ai import verificar_cota_voz
+
+        _sec.ativar_sessao_pagina(page)
+        u = db.usuario_atual()
+        uid = str(u.id) if (u and getattr(u, "id", None)) else None
+        verificar_cota_voz(uid)
+
     async def _processar_bytes_audio(audio_bytes: bytes, mime_type: str):
         estado["fase"] = "processing"
         estado["origem_atual"] = "voz"
         estado["erro_msg"] = ""
         _renderizar_palco()
         try:
+            _garantir_usuario_e_cota_voz()
             contexto = await _garantir_contexto()
             svc = obter_voice_service()
             lote = await asyncio.to_thread(
@@ -853,9 +864,11 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             estado["erro_msg"] = str(exc)
             estado["fase"] = "error"
         except Exception as exc:
-            estado["erro_msg"] = (
-                f"Não consegui entender o áudio agora ({exc}). "
-                "Verifique sua conexão e tente novamente."
+            from core import security as _sec
+            print(f"[VozView] Erro ao processar áudio: {_sec.sanitizar_mensagem_log(exc)}")
+            estado["erro_msg"] = _sec.mensagem_erro_amigavel(
+                exc,
+                fallback="Não consegui entender o áudio agora. Verifique sua conexão e tente novamente.",
             )
             estado["fase"] = "error"
         _renderizar_palco()
@@ -871,6 +884,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
         estado["erro_msg"] = ""
         _renderizar_palco()
         try:
+            _garantir_usuario_e_cota_voz()
             contexto = await _garantir_contexto()
             svc = obter_voice_service()
             lote = await asyncio.to_thread(svc.processar_texto_lote, texto, contexto)
@@ -880,8 +894,11 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             estado["erro_msg"] = str(exc)
             estado["fase"] = "error"
         except Exception as exc:
-            estado["erro_msg"] = (
-                f"Não foi possível processar o texto agora ({exc}). Tente novamente."
+            from core import security as _sec
+            print(f"[VozView] Erro ao processar texto: {_sec.sanitizar_mensagem_log(exc)}")
+            estado["erro_msg"] = _sec.mensagem_erro_amigavel(
+                exc,
+                fallback="Não foi possível processar o texto agora. Tente novamente.",
             )
             estado["fase"] = "error"
         _renderizar_palco()

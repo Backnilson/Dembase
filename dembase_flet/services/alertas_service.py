@@ -21,6 +21,7 @@ import time
 from datetime import date, timedelta
 from typing import Any, Optional
 
+from core import security as _sec
 from core import storage
 from core.alertas import (
     JANELA_DIAS_PROXIMO,
@@ -37,17 +38,18 @@ from services import supabase_client as db
 from services import trabalho_service
 
 _ALERTAS_CACHE_TTL = 15.0  # segundos
-_ALERTAS_CACHE: dict[str, Any] = {
-    "brutos": None,
-    "expira": 0.0,
-    "user_id": None,
-}
+_ALERTAS_CACHE: dict[str, Any] = _sec.SessionDictProxy("alertas_cache")
+
+
+def _alertas_cache() -> dict[str, Any]:
+    return _ALERTAS_CACHE
 
 
 def invalidar_cache_alertas() -> None:
-    """Invalida o cache local em RAM dos avisos financeiros."""
-    _ALERTAS_CACHE["brutos"] = None
-    _ALERTAS_CACHE["expira"] = 0.0
+    """Invalida o cache local em RAM dos avisos financeiros da sessão ativa."""
+    c = _alertas_cache()
+    c["brutos"] = None
+    c["expira"] = 0.0
 
 
 def _obter_user_id(user_id: Optional[str] = None) -> Optional[str]:
@@ -63,9 +65,10 @@ def _obter_user_id(user_id: Optional[str] = None) -> Optional[str]:
 
 
 def _garantir_cache_do_usuario(uid: Optional[str]) -> None:
-    if _ALERTAS_CACHE.get("user_id") != uid:
+    c = _alertas_cache()
+    if c.get("user_id") != uid:
         invalidar_cache_alertas()
-        _ALERTAS_CACHE["user_id"] = uid
+        c["user_id"] = uid
 
 
 # =============================================================================
@@ -197,14 +200,15 @@ def _coletar_alertas_brutos(
     forcar: bool = False,
 ) -> list[AlertaFinanceiro]:
     _garantir_cache_do_usuario(uid)
+    c = _alertas_cache()
     agora = time.monotonic()
     if (
         not forcar
         and hoje is None
-        and _ALERTAS_CACHE["brutos"] is not None
-        and agora < _ALERTAS_CACHE["expira"]
+        and c["brutos"] is not None
+        and agora < c["expira"]
     ):
-        return list(_ALERTAS_CACHE["brutos"])
+        return list(c["brutos"])
 
     ref = hoje or date.today()
     houve_erro = False
@@ -232,8 +236,8 @@ def _coletar_alertas_brutos(
 
     # Anti-cache poisoning: só grava em RAM se todas as fontes responderam sem exceção
     if not houve_erro and hoje is None:
-        _ALERTAS_CACHE["brutos"] = list(todos)
-        _ALERTAS_CACHE["expira"] = agora + _ALERTAS_CACHE_TTL
+        c["brutos"] = list(todos)
+        c["expira"] = agora + _ALERTAS_CACHE_TTL
 
     return todos
 

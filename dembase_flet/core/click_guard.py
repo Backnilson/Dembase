@@ -88,7 +88,8 @@ def _estado(page: ft.Page) -> _Estado:
 
 def _log(msg: str) -> None:
     if _PERF:
-        print(f"[ClickGuard] {msg}")
+        from core import security as _sec
+        print(f"[ClickGuard] {_sec.sanitizar_mensagem_log(msg)}")
 
 
 # ── Instrumentação HTTP (diagnóstico do gargalo real) ─────────────────────────
@@ -280,6 +281,11 @@ async def _trigger_event_guardado(self, event_name, event_data, e=None):
     if page is None:
         _log(f"evento {event_name} descartado em {type(self).__name__}: controle desanexado da página")
         return None
+
+    # Isolamento multi-sessão Web: garante que TODO evento desta page execute
+    # com o ContextVar (Supabase Client + Caches) exclusivo desta sessão Flet.
+    from core import security as _sec
+    _sec.ativar_sessao_pagina(page)
 
     if event_name not in _EVENTOS_GUARDADOS:
         try:

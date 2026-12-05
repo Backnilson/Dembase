@@ -732,7 +732,107 @@ if not _URL or not _KEY:
 
 
 
-supabase: Client = create_client(_URL, _KEY)
+from core import security as _sec
+
+
+def _criar_cliente_supabase_isolado() -> Client:
+    """Cria uma instância dedicada de Supabase Client (JWT/GoTrue isolados por sessão)."""
+    return create_client(_URL, _KEY)
+
+
+_sec.registrar_client_factory(_criar_cliente_supabase_isolado)
+
+
+class _SessionAwareSupabaseProxy:
+    """
+    Proxy transparente que roteia todas as operações para o `Client` Supabase
+    isolado da sessão Flet ativa (`ContextVar`), eliminando compartilhamento
+    de JWT/sessão entre usuários simultâneos no modo web (Fly.io).
+    """
+
+    def _client(self) -> Client:
+        return _sec.obter_sessao_ativa().supabase_client
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._client(), name)
+
+    def __repr__(self) -> str:
+        return f"<SessionAwareSupabaseProxy session={_sec.obter_sessao_ativa().session_id}>"
+
+
+class _SessionAwareCacheProxy(dict):
+    """
+    Proxy de dicionário que roteia o cache em RAM para `obter_sessao_ativa().cache_ram`,
+    mantendo 100% de compatibilidade com `isinstance(_CACHE_RAM, dict)` e isolando
+    completamente os dados em memória entre sessões simultâneas.
+    """
+
+    def _backing(self) -> dict[str, Any]:
+        return _sec.obter_sessao_ativa().cache_ram
+
+    def __getitem__(self, key):
+        return self._backing()[key]
+
+    def __setitem__(self, key, value):
+        self._backing()[key] = value
+
+    def __delitem__(self, key):
+        del self._backing()[key]
+
+    def __contains__(self, key):
+        return key in self._backing()
+
+    def __iter__(self):
+        return iter(self._backing())
+
+    def __len__(self):
+        return len(self._backing())
+
+    def __bool__(self):
+        return bool(self._backing())
+
+    def get(self, key, default=None):
+        return self._backing().get(key, default)
+
+    def pop(self, key, *args):
+        return self._backing().pop(key, *args)
+
+    def keys(self):
+        return self._backing().keys()
+
+    def values(self):
+        return self._backing().values()
+
+    def items(self):
+        return self._backing().items()
+
+    def clear(self):
+        self._backing().clear()
+
+    def update(self, *args, **kwargs):
+        self._backing().update(*args, **kwargs)
+
+    def setdefault(self, key, default=None):
+        return self._backing().setdefault(key, default)
+
+
+def _sanitizar_payload_update(dados: dict) -> dict:
+    """Remove chaves de ownership imutáveis (`id`, `user_id`) para defesa Anti-IDOR."""
+    payload = dict(dados or {})
+    payload.pop("user_id", None)
+    payload.pop("id", None)
+    return payload
+
+
+def _aplicar_filtro_dono(query):
+    """Adiciona `.eq('user_id', uid)` como defesa em profundidade (além do RLS)."""
+    user = usuario_atual()
+    if user and getattr(user, "id", None):
+        return query.eq("user_id", str(user.id))
+    return query
+
+
+supabase: Client = _SessionAwareSupabaseProxy()  # type: ignore[assignment]
 
 
 
@@ -812,159 +912,7 @@ supabase: Client = create_client(_URL, _KEY)
 
 
 
-_CACHE_RAM: dict[str, Any] = {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    "potes": {"dados": None, "expira_em": 0.0},
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    "potes_resumo": {},          # chave (data_inicio_data_fim) -> {"dados": dict, "expira_em": float}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    "categorias": {"dados": None, "expira_em": 0.0},
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    "categorias_por_tipo": {},  # tipo -> {"dados": list, "expira_em": float}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    "subcategorias": {},        # cat_id -> {"dados": list, "expira_em": float}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    "contas": {"dados": None, "expira_em": 0.0},
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    "cartoes": {"dados": None, "expira_em": 0.0},
-
-
-
-
-
-
-
-    "caixinhas": {"dados": None, "expira_em": 0.0},
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    "perfil": {"dados": None, "expira_em": 0.0},
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-}
+_CACHE_RAM: dict[str, Any] = _SessionAwareCacheProxy()
 
 
 
@@ -2028,8 +1976,11 @@ def invalidar_cache(tipo: str | None = None) -> None:
 
 def aquecer_cache() -> None:
     """Pré-carrega todos os cadastros base (incluindo os do modal Novo Lançamento) em paralelo sem travar a interface."""
+    import contextvars
     import threading
     from concurrent.futures import ThreadPoolExecutor
+
+    sess_ctx = contextvars.copy_context()
 
     def _exec(fn):
         try:
@@ -2051,7 +2002,10 @@ def aquecer_cache() -> None:
         ]
         try:
             with ThreadPoolExecutor(max_workers=4) as pool:
-                futs = [pool.submit(_exec, fn) for fn in tarefas]
+                futs = [
+                    pool.submit(contextvars.copy_context().run, _exec, fn)
+                    for fn in tarefas
+                ]
                 for f in futs:
                     try:
                         f.result(timeout=10)
@@ -2061,7 +2015,7 @@ def aquecer_cache() -> None:
             for fn in tarefas:
                 _exec(fn)
 
-    t = threading.Thread(target=_worker, daemon=True, name="dembase_cache_warmup")
+    t = threading.Thread(target=sess_ctx.run, args=(_worker,), daemon=True, name="dembase_cache_warmup")
     t.start()
 
 
@@ -4527,218 +4481,51 @@ def obter_ou_criar_fatura_por_mes_ano(cartao_id: str, mes: int, ano: int) -> dic
 
 
 
-def cadastrar_usuario(email: str, password: str, nome: str):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    """Cadastra novo usuário. O trigger no banco cria o perfil automaticamente."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def cadastrar_usuario(email: str, password: str, nome: str, *, permitir_privado: bool = False):
+    """
+    Cadastra novo usuário. O trigger no banco cria o perfil automaticamente.
+    Bloqueado programaticamente quando `ALLOW_PUBLIC_SIGNUP` for False, exceto
+    provisionamento privado explícito (`permitir_privado=True` via CLI/admin local).
+    """
+    if not permitir_privado and not _sec.allow_public_signup():
+        raise _sec.PublicSignupDisabledError("Cadastro público desativado temporariamente.")
     return supabase.auth.sign_up({
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        "email": email,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        "email": (email or "").strip(),
         "password": password,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        "options": {"data": {"full_name": nome}},
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        "options": {"data": {"full_name": (nome or "").strip()}},
     })
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def fazer_login(email: str, password: str):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.auth.sign_in_with_password({"email": email, "password": password})
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def fazer_login(email: str, password: str, *, client_id: str | None = None):
+    """Autentica usuário com proteção anti-força-bruta (rate limit com cooldown progressivo)."""
+    em_norm = (email or "").strip().lower()
+    chave_email = f"email:{em_norm}" if em_norm else "email:vazio"
+    chave_client = f"cli:{client_id}" if client_id else f"cli:{_sec.obter_identificador_cliente()}"
+
+    _sec.LOGIN_RATE_LIMITER.verificar(chave_email)
+    _sec.LOGIN_RATE_LIMITER.verificar(chave_client)
+
+    try:
+        resp = supabase.auth.sign_in_with_password({"email": (email or "").strip(), "password": password})
+    except Exception:
+        _sec.LOGIN_RATE_LIMITER.registrar_falha(chave_email)
+        _sec.LOGIN_RATE_LIMITER.registrar_falha(chave_client)
+        raise
+
+    if not resp or not getattr(resp, "session", None):
+        _sec.LOGIN_RATE_LIMITER.registrar_falha(chave_email)
+        _sec.LOGIN_RATE_LIMITER.registrar_falha(chave_client)
+        return resp
+
+    _sec.LOGIN_RATE_LIMITER.registrar_sucesso(chave_email)
+    _sec.LOGIN_RATE_LIMITER.registrar_sucesso(chave_client)
+    return resp
 
 
 def fazer_logout():
     """
     Executa logout definitivo no Supabase (tolerante a falhas de rede) e limpa
-    todos os caches em memória para evitar vazamento de dados entre contas.
+    todos os caches em memória da sessão ativa para evitar vazamento de dados entre contas.
     """
     try:
         supabase.auth.sign_out()
@@ -4750,6 +4537,10 @@ def fazer_logout():
         pass
     try:
         limpar_memoria_evolutiva_lancamentos()
+    except Exception:
+        pass
+    try:
+        _sec.obter_sessao_ativa().limpar_caches()
     except Exception:
         pass
 
@@ -5239,17 +5030,17 @@ def _extrair_tokens_sessao(sessao) -> Optional[dict]:
 
 def registrar_listener_sessao(callback: Callable[[str, str, str], None]) -> None:
     """
-    Registra listener de mudança de estado de autenticação do Supabase.
+    Registra listener de mudança de estado de autenticação do Supabase isolado na sessão ativa.
     Sempre que o token for renovado (TOKEN_REFRESHED) ou um login ocorrer (SIGNED_IN),
     invoca callback(access_token, refresh_token, email) para persistir os tokens rotacionados.
     """
-    global _AUTH_LISTENER_SUB
-    if _AUTH_LISTENER_SUB is not None:
+    sess_ctx = _sec.obter_sessao_ativa()
+    if sess_ctx.auth_listener_sub is not None:
         try:
-            _AUTH_LISTENER_SUB.unsubscribe()
+            sess_ctx.auth_listener_sub.unsubscribe()
         except Exception:
             pass
-        _AUTH_LISTENER_SUB = None
+        sess_ctx.auth_listener_sub = None
 
     def _on_auth_change(event, session):
         try:
@@ -5262,9 +5053,9 @@ def registrar_listener_sessao(callback: Callable[[str, str, str], None]) -> None
             pass
 
     try:
-        _AUTH_LISTENER_SUB = supabase.auth.on_auth_state_change(_on_auth_change)
+        sess_ctx.auth_listener_sub = supabase.auth.on_auth_state_change(_on_auth_change)
     except Exception:
-        _AUTH_LISTENER_SUB = None
+        sess_ctx.auth_listener_sub = None
 
 
 def restaurar_sessao(access_token: str, refresh_token: str) -> Optional[dict]:
@@ -5798,86 +5589,12 @@ def ler_perfil(forcar_atualizacao: bool = False) -> dict | None:
 
 
 def atualizar_perfil(dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     invalidar_cache('perfil')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     user = usuario_atual()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     if not user:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         return None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("perfis").update(dados).eq("id", user.id).execute()
+    payload = _sanitizar_payload_update(dados)
+    return supabase.table("perfis").update(payload).eq("id", user.id).execute()
 
 
 
@@ -7062,197 +6779,21 @@ def criar_conta(dados: dict):
 
 
 def recalcular_saldos_usuario(user_id: str = None) -> bool:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    """Invoca a RPC atômica fn_recalcular_saldos_usuario no PostgreSQL se disponível."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    """
+    Invoca a RPC atômica fn_recalcular_saldos_usuario no PostgreSQL (Anti-IDOR).
+    Jamais permite recalcular saldos de um `user_id` diferente do usuário autenticado.
+    """
+    u = usuario_atual()
+    uid_auth = str(u.id) if (u and getattr(u, "id", None)) else None
+    if user_id and uid_auth and str(user_id).strip() != uid_auth:
+        raise PermissionError("Acesso negado: não é permitido recalcular saldos de outro usuário.")
+    uid = uid_auth or (str(user_id).strip() if user_id else None)
+    if not uid:
+        return False
     try:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        uid = user_id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        if not uid:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            u = usuario_atual()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            uid = u.id if u else None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        if not uid:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            return False
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         supabase.rpc("fn_recalcular_saldos_usuario", {"p_user_id": str(uid)}).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         return True
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     except Exception:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         return False
 
 
@@ -7878,38 +7419,9 @@ def atualizar_conta(conta_id: str, dados: dict):
 
 
 def deletar_conta(conta_id: str):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    """Soft delete — preserva histórico de lançamentos."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("contas").update({"ativo": False}).eq("id", conta_id).execute()
+    """Soft delete — preserva histórico de lançamentos (com filtro de dono Anti-IDOR)."""
+    q = supabase.table("contas").update({"ativo": False}).eq("id", conta_id)
+    return _aplicar_filtro_dono(q).execute()
 
 
 
@@ -14942,7 +14454,9 @@ def atualizar_lancamento(lancamento_id: str, dados: dict):
         # Provisão de DemBox nunca pode perder o caixinha_id ao editar data, conta, forma ou status
         dados["caixinha_id"] = cid_anterior
     _sanitizar_dembox_lancamento(dados, subtipo_atual=subtipo_anterior)
-    resp = supabase.table("lancamentos").update(dados).eq("id", str(lancamento_id)).execute()
+    payload_upd = _sanitizar_payload_update(dados)
+    q_upd = supabase.table("lancamentos").update(payload_upd).eq("id", str(lancamento_id))
+    resp = _aplicar_filtro_dono(q_upd).execute()
     if cid_anterior and str(cid_anterior) != str(dados.get("caixinha_id") or ""):
         # Desvinculo/troca: estorna o consumo no saldo do DemBox de origem
         try:
@@ -15020,7 +14534,8 @@ def deletar_lancamento(lancamento_id: str):
     except Exception:
         cid_alvo = None
 
-    resp = supabase.table("lancamentos").delete().eq("id", lancamento_id).execute()
+    q_del = supabase.table("lancamentos").delete().eq("id", lancamento_id)
+    resp = _aplicar_filtro_dono(q_del).execute()
 
     if cid_alvo:
         try:
@@ -34152,24 +33667,30 @@ def obter_membro_principal() -> dict | None:
 def criar_membro(dados: dict) -> dict:
     invalidar_cache("membros")
     user = usuario_atual()
-    payload = dict(dados)
-    if user:
-        payload.setdefault("user_id", str(user.id))
+    payload = dict(dados or {})
+    if user and getattr(user, "id", None):
+        # Anti-IDOR: sempre força o user_id autenticado (nunca aceita override do caller)
+        payload["user_id"] = str(user.id)
+    else:
+        payload.pop("user_id", None)
     resp = supabase.table("membros").insert(payload).execute()
     return resp.data[0] if resp.data else {}
 
 def atualizar_membro(membro_id: str, dados: dict) -> dict:
     invalidar_cache("membros")
-    resp = supabase.table("membros").update(dados).eq("id", str(membro_id)).execute()
+    payload = _sanitizar_payload_update(dados)
+    q = supabase.table("membros").update(payload).eq("id", str(membro_id))
+    resp = _aplicar_filtro_dono(q).execute()
     return resp.data[0] if resp.data else {}
 
 def deletar_membro(membro_id: str) -> bool:
     invalidar_cache("membros")
     try:
-        resp = supabase.table("membros").update({"ativo": False}).eq("id", str(membro_id)).execute()
+        q = supabase.table("membros").update({"ativo": False}).eq("id", str(membro_id))
+        resp = _aplicar_filtro_dono(q).execute()
         return bool(resp.data)
     except Exception as ex:
-        print(f"[SupabaseClient] Erro ao deletar membro: {ex}")
+        print(f"[SupabaseClient] Erro ao deletar membro: {_sec.sanitizar_mensagem_log(ex)}")
         return False
 
 def definir_visao_membros(membro_ids: list[str] | None = None) -> dict:
@@ -34493,12 +34014,13 @@ async def reajustar_valor_fatura_async(
 # =============================================================================
 # MEMÓRIA EVOLUTIVA DE LANÇAMENTOS (SMART AUTO-FILL & RANKING VIVO)
 # =============================================================================
-_MEMORIA_EVOLUTIVA_SESSAO: list[dict] = []
+def _memoria_evolutiva_atual() -> list[dict]:
+    return _sec.obter_sessao_ativa().memoria_evolutiva
 
 
 def limpar_memoria_evolutiva_lancamentos() -> None:
-    """Limpa a memória evolutiva em RAM (usado em sessões/testes)."""
-    _MEMORIA_EVOLUTIVA_SESSAO.clear()
+    """Limpa a memória evolutiva em RAM da sessão ativa."""
+    _memoria_evolutiva_atual().clear()
     sub = _CACHE_RAM.get("lancamentos")
     if isinstance(sub, dict):
         sub.pop("__memoria_autofill__", None)
@@ -34508,7 +34030,7 @@ def _mesclar_e_ordenar_memoria(historico_base: list[dict] | None) -> list[dict]:
     """Mescla os lançamentos recém-salvos na sessão no topo do histórico do banco."""
     resultado: list[dict] = []
     ids_vistos: set[str] = set()
-    for item in _MEMORIA_EVOLUTIVA_SESSAO:
+    for item in _memoria_evolutiva_atual():
         if isinstance(item, dict):
             iid = str(item.get("id") or "")
             if iid:
@@ -34531,14 +34053,15 @@ def registrar_memoria_evolutiva_lancamento(
     lancamento_id: str | None = None,
     total_parcelas: int = 1,
 ) -> None:
-    """Registra imediatamente no topo da Memória Evolutiva a última configuração salva."""
+    """Registra imediatamente no topo da Memória Evolutiva da sessão ativa."""
     if not isinstance(dados, dict):
         return
+    mem = _memoria_evolutiva_atual()
     novo_item = dict(dados)
-    novo_item["id"] = str(lancamento_id or dados.get("id") or f"mem-{len(_MEMORIA_EVOLUTIVA_SESSAO) + 1}")
+    novo_item["id"] = str(lancamento_id or dados.get("id") or f"mem-{len(mem) + 1}")
     novo_item["tipo_recorrencia"] = str(modo or dados.get("tipo_recorrencia") or "unica")
     novo_item["total_parcelas"] = int(total_parcelas or dados.get("total_parcelas") or 1)
-    _MEMORIA_EVOLUTIVA_SESSAO.insert(0, novo_item)
+    mem.insert(0, novo_item)
 
 
 def obter_memoria_lancamentos(forcar_atualizacao: bool = False) -> list[dict]:
