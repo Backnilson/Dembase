@@ -27,6 +27,9 @@ import asyncio
 from calendar import monthrange
 
 import flet as ft
+from core import nav_guard
+from core import auth_flow
+from core.loading import PLACEHOLDER_CARREGANDO, finalizar_placeholders
 
 from core import theme as T
 
@@ -246,6 +249,182 @@ def criar_view_dashboard(
 
 
 
+    # =========================================================================
+    # MOTOR MODULAR DA HOME MOBILE (STITCH MODO ESSENCIAL)
+    # =========================================================================
+    from views.widgets.dashboard_widgets import (
+        carregar_config_widgets_usuario,
+        renderizar_widgets_home,
+        abrir_gerenciar_home,
+    )
+    from views.widgets.home_mobile_cards import (
+        construir_rodape_gerenciar_home,
+        obter_focos_disponiveis,
+    )
+
+    home_mobile_container = ft.Column(spacing=12, controls=[])
+    estado_home_mobile: dict = {
+        "carregando": True,
+        "livre_gastar": 0.0,
+        "receitas": 0.0,
+        "despesas": 0.0,
+        "faturas": 0.0,
+        "proximos_vencimentos": [],
+        "potes": [],
+        "despesas_por_categoria": [],
+        "receitas_por_categoria": [],
+        "categorias_aba": "despesas",
+        "foco_indice": 0,
+        "meta_guardar_pct": 20,
+        "meta_guardar_atual": 0.0,
+        "meta_guardar_alvo": 0.0,
+        "demboxes_total": 0.0,
+        "demboxes_meta": 0.0,
+        "dividas_total": 0.0,
+        "dividas_pago": 0.0,
+    }
+
+    def _extrair_proximos_vencimentos_mobile(r_cart_data, pacote_cal_data) -> list[dict]:
+        """Extrai os 2 próximos vencimentos reais (faturas de cartão ou contas fixas)."""
+        itens: list[dict] = []
+        hoje_dt = hoje()
+
+        cartoes_lista = []
+        if isinstance(r_cart_data, dict):
+            cartoes_lista = r_cart_data.get("cartoes") or r_cart_data.get("itens") or []
+        elif isinstance(r_cart_data, list):
+            cartoes_lista = r_cart_data
+
+        for c in cartoes_lista:
+            if not isinstance(c, dict):
+                continue
+            val_fat = float(c.get("fatura_atual", c.get("valor_fatura", c.get("total_fatura", 0))) or 0)
+            if val_fat <= 0.005:
+                continue
+            nome_c = str(c.get("nome") or "Cartão")
+            dia_fech = int(c.get("dia_fechamento", 0) or 0)
+            dia_venc = int(c.get("dia_vencimento", 0) or 0)
+            if dia_fech > 0:
+                diff = dia_fech - hoje_dt.day
+                if diff == 0:
+                    prazo = "Fecha hoje"
+                elif diff == 1:
+                    prazo = "Fecha amanhã"
+                elif diff > 1:
+                    prazo = f"Fecha em {diff} dias"
+                else:
+                    prazo = f"Vence dia {dia_venc:02d}" if dia_venc > 0 else "Fatura aberta"
+            else:
+                prazo = f"Vence dia {dia_venc:02d}" if dia_venc > 0 else "Fatura aberta"
+            itens.append({
+                "tipo": "fatura",
+                "titulo": nome_c if "cartão" in nome_c.lower() else f"Cartão {nome_c}",
+                "prazo": prazo,
+                "valor": val_fat,
+                "prioridade": 0,
+            })
+
+        dias_cal = pacote_cal_data.get("dias") if isinstance(pacote_cal_data, dict) else {}
+        if isinstance(dias_cal, dict):
+            for dia_k, info_dia in sorted(dias_cal.items()):
+                lancs = info_dia.get("lancamentos") if isinstance(info_dia, dict) else []
+                for l in (lancs or []):
+                    if not isinstance(l, dict):
+                        continue
+                    if str(l.get("tipo") or "").lower() != "despesa":
+                        continue
+                    if str(l.get("status") or "").lower() == "pago":
+                        continue
+                    val_l = float(l.get("valor", 0) or 0)
+                    if val_l <= 0.005:
+                        continue
+                    data_str = str(l.get("data") or dia_k or "")[:10]
+                    prazo = f"Vence em {formatar_data_br(data_str)}" if data_str else "Pendente"
+                    try:
+                        from datetime import date as _date
+                        dt_l = _date.fromisoformat(data_str)
+                        diff = (dt_l - hoje_dt).days
+                        if diff == 0:
+                            prazo = f"Vence hoje ({dt_l.day:02d}/{dt_l.month:02d})"
+                        elif diff == 1:
+                            prazo = f"Vence amanhã ({dt_l.day:02d}/{dt_l.month:02d})"
+                        elif diff > 1:
+                            prazo = f"Vence em {diff} dias ({dt_l.day:02d}/{dt_l.month:02d})"
+                        else:
+                            prazo = f"Vencida ({dt_l.day:02d}/{dt_l.month:02d})"
+                    except Exception:
+                        pass
+                    itens.append({
+                        "tipo": "conta",
+                        "titulo": str(l.get("descricao") or l.get("categoria") or "Conta"),
+                        "prazo": prazo,
+                        "valor": val_l,
+                        "prioridade": 1,
+                    })
+                    if len(itens) >= 4:
+                        break
+                if len(itens) >= 4:
+                    break
+
+        return itens[:2]
+
+    def _renderizar_home_mobile():
+        if not mobile:
+            return
+        tokens_m = T.obter_tokens_tema(page)
+        priv_oculta = storage.obter_modo_privacidade(page)
+        cfg_w = carregar_config_widgets_usuario(page)
+
+        def _toggle_priv(_=None):
+            storage.alternar_modo_privacidade(page)
+            _renderizar_home_mobile()
+
+        def _abrir_mgr(_=None):
+            abrir_gerenciar_home(page, on_saved=lambda _cfg: _renderizar_home_mobile())
+
+        def _trocar_aba_cat(nova_aba: str):
+            estado_home_mobile["categorias_aba"] = nova_aba
+            _renderizar_home_mobile()
+
+        def _alternar_foco(_=None):
+            focos = obter_focos_disponiveis(estado_home_mobile)
+            estado_home_mobile["foco_indice"] = (estado_home_mobile.get("foco_indice", 0) + 1) % max(1, len(focos))
+            _renderizar_home_mobile()
+
+        ctx_home = dict(estado_home_mobile)
+        ctx_home.update({
+            "privacidade_oculta": priv_oculta,
+            "on_toggle_privacidade": _toggle_priv,
+            "on_open_manager": _abrir_mgr,
+            "on_tap_protegido": lambda _: ir_hub_relatorios(page),
+            "on_tap_entradas": lambda _: ir_relatorio_lancamentos(page, tipo="Receita"),
+            "on_tap_saidas": lambda _: ir_relatorio_lancamentos(page, tipo="Despesa"),
+            "on_tap_faturas": lambda _: ir_cartoes(page),
+            "on_ver_faturas_contas": lambda _: navegar(page, "/calendario"),
+            "on_ver_potes": lambda _: navegar(page, "/configuracoes"),
+            "on_change_categorias_aba": _trocar_aba_cat,
+            "on_ver_relatorios": lambda _: ir_hub_relatorios(page),
+            "on_toggle_foco": _alternar_foco,
+            "on_acao_meta_guardar": lambda _: navegar(page, "/caixinhas"),
+            "on_acao_demboxes": lambda _: navegar(page, "/caixinhas"),
+            "on_acao_dividas": lambda _: navegar(page, "/caixinhas"),
+        })
+
+        cards = renderizar_widgets_home(cfg_w, ctx_home, tokens_m)
+        cards.append(construir_rodape_gerenciar_home(_abrir_mgr, tokens_m))
+        home_mobile_container.controls = cards
+        try:
+            home_mobile_container.update()
+        except Exception:
+            try:
+                page.update()
+            except Exception:
+                pass
+
+    if mobile:
+        page._home_mobile_on_widgets_saved = lambda _cfg: _renderizar_home_mobile()
+        _renderizar_home_mobile()
+
     # ── Referências mutáveis para KPIs ────────────────────────────────────────
 
     # No card "Caixa Livre", o valor grande em destaque é o valor LIVRE (para gastar sem culpa).
@@ -260,7 +439,7 @@ def criar_view_dashboard(
 
     txt_caixa_livre = ft.Text(
 
-        "R$ 0,00",
+        PLACEHOLDER_CARREGANDO,
 
         color=T.PRIMARY,
 
@@ -290,7 +469,7 @@ def criar_view_dashboard(
 
     txt_receitas = ft.Text(
 
-        "R$ 0,00",
+        PLACEHOLDER_CARREGANDO,
 
         color=T.RECEITA,
 
@@ -306,7 +485,7 @@ def criar_view_dashboard(
 
     txt_despesas = ft.Text(
 
-        "R$ 0,00",
+        PLACEHOLDER_CARREGANDO,
 
         color=T.DESPESA,
 
@@ -322,7 +501,7 @@ def criar_view_dashboard(
 
     txt_faturas = ft.Text(
 
-        "R$ 0,00",
+        PLACEHOLDER_CARREGANDO,
 
         color=T.WARNING,
 
@@ -1076,6 +1255,38 @@ def criar_view_dashboard(
 
 
 
+            # Atualiza a Nova Home Mobile (Modo Essencial) com os dados reais calculados
+            if mobile:
+                dados_sobra_m = {}
+                try:
+                    dados_sobra_m = painel_sobra.obter_dados_atuais() or {}
+                except Exception:
+                    dados_sobra_m = {}
+                livre_m = float(dados_sobra_m.get("livre_gastar", max(0.0, rec - desp)) or 0.0)
+                guardar_m = float(dados_sobra_m.get("guardar", 0.0) or 0.0)
+                alvo_guardar_m = round(rec * 0.20, 2) if rec > 0 else 0.0
+                demboxes_tot_m = 0.0
+                demboxes_meta_m = 0.0
+                if isinstance(r_caixinhas, dict):
+                    demboxes_tot_m = float(r_caixinhas.get("saldo_total", r_caixinhas.get("total_acumulado", 0.0)) or 0.0)
+                    demboxes_meta_m = float(r_caixinhas.get("meta_total", 0.0) or 0.0)
+                estado_home_mobile.update({
+                    "carregando": False,
+                    "livre_gastar": livre_m,
+                    "receitas": rec,
+                    "despesas": desp,
+                    "faturas": faturas_ab,
+                    "proximos_vencimentos": _extrair_proximos_vencimentos_mobile(r_cart, pacote_cal_efetivo),
+                    "potes": list(r_potes_ui.get("potes") or []),
+                    "despesas_por_categoria": list(ultimo_pacote.get("despesas_por_categoria") or []),
+                    "receitas_por_categoria": list(ultimo_pacote.get("receitas_por_categoria") or []),
+                    "meta_guardar_atual": guardar_m,
+                    "meta_guardar_alvo": alvo_guardar_m,
+                    "demboxes_total": demboxes_tot_m,
+                    "demboxes_meta": demboxes_meta_m,
+                })
+                _renderizar_home_mobile()
+
             area_potes.controls = [secao_potes(
 
                 r_potes_ui,
@@ -1202,9 +1413,19 @@ def criar_view_dashboard(
 
 
 
+            _tok_nav = nav_guard.capturar(page)
+
             async def _executar_async():
 
                 try:
+
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.to_thread(db.renovar_sessao_se_necessario, auth_flow.REFRESH_MARGEM_SEGUNDOS),
+                            timeout=10,
+                        )
+                    except Exception:
+                        pass
 
                     res = await asyncio.gather(
 
@@ -1226,6 +1447,9 @@ def criar_view_dashboard(
 
                     )
 
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return  # R8: resposta atrasada de tela anterior
+
                     p_periodo = res[0] if not isinstance(res[0], Exception) else {}
 
                     r_caix = res[1] if not isinstance(res[1], Exception) else {}
@@ -1246,9 +1470,17 @@ def criar_view_dashboard(
 
                 except Exception as ex:
 
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return
+
                     mostrar_feedback(page, f"Erro ao atualizar dashboard: {ex}", "erro")
 
                 finally:
+
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return
+
+                    finalizar_placeholders(txt_caixa_livre, txt_receitas, txt_despesas, txt_faturas)
 
                     spinner.visible = False
 
@@ -2672,7 +2904,7 @@ def criar_view_dashboard(
 
         rota_ativa=ROTA_DASHBOARD,
 
-        conteudo=conteudo,
+        conteudo=home_mobile_container if mobile else conteudo,
 
         on_mes_ano_change=on_mes_ano,
 

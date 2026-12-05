@@ -18,6 +18,7 @@ scripts
 *.bat
 backup_*.json
 **/Arquivos
+dembase_flet/Arquivos/
 dembase_flet/migrations
 dembase_flet/tests
 dembase_flet/test_*.py

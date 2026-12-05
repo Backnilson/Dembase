@@ -179,9 +179,9 @@ async def salvar_preferencia_tema(page: ft.Page, tema: str) -> None:
         except Exception:
             pass
 
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["preferencia_tema"] = tema_valido
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
     session_set(page, "preferencia_tema", tema_valido)
 
@@ -189,7 +189,7 @@ async def salvar_preferencia_tema(page: ft.Page, tema: str) -> None:
 async def carregar_preferencia_tema(page: ft.Page) -> str:
     """
     Recupera a preferência de tema ('system', 'dark' ou 'light').
-    Retorna 'system' por padrão se não configurado.
+    Retorna 'dark' por padrão se não configurado.
     """
     sp = _obter_sp(page)
     if sp:
@@ -201,7 +201,7 @@ async def carregar_preferencia_tema(page: ft.Page) -> str:
         except Exception:
             pass
 
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     val = local.get("preferencia_tema")
     if val in ("system", "dark", "light"):
         session_set(page, "preferencia_tema", val)
@@ -215,11 +215,11 @@ async def carregar_preferencia_tema(page: ft.Page) -> str:
 
 
 def obter_preferencia_tema_memoria(page: ft.Page) -> str:
-    """Retorna de forma síncrona a preferência atual da sessão ou arquivo local."""
+    """Retorna de forma síncrona a preferência atual da sessão ou arquivo local (apenas Desktop)."""
     val = session_get(page, "preferencia_tema")
     if val in ("system", "dark", "light"):
         return str(val)
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     return local.get("preferencia_tema", "dark")
 
 
@@ -1354,3 +1354,129 @@ def dispensar_alerta_ciclo(
             pass
 
     return dict(atual)
+
+
+# =============================================================================
+# MODO PRIVACIDADE DA HOME (OLHINHO) — ISOLADO POR SESSÃO
+# =============================================================================
+def obter_modo_privacidade(page: Optional[ft.Page]) -> bool:
+    """Retorna True se o modo privacidade (mascarar valores monetários) está ativo na sessão."""
+    if page is None:
+        return False
+    return bool(session_get(page, "home_privacidade_oculta", False))
+
+
+def salvar_modo_privacidade_sync(page: Optional[ft.Page], oculto: bool) -> bool:
+    """Define o estado do modo privacidade isoladamente na sessão do usuário."""
+    val = bool(oculto)
+    if page is not None:
+        session_set(page, "home_privacidade_oculta", val)
+    return val
+
+
+def alternar_modo_privacidade(page: Optional[ft.Page]) -> bool:
+    """Alterna o modo privacidade (olhinho) na sessão atual e retorna o novo estado."""
+    novo = not obter_modo_privacidade(page)
+    return salvar_modo_privacidade_sync(page, novo)
+
+
+# =============================================================================
+# CONFIGURAÇÃO MODULAR DA TELA INICIAL (DASHBOARD_WIDGET_REGISTRY)
+# Persistida por usuário em page.session + SharedPreferences (+ JSON local no Desktop).
+# =============================================================================
+def _chave_user_home_widgets(page: Optional[ft.Page], user_id: Optional[str] = None) -> str:
+    uid = str(user_id or "").strip()
+    if not uid and page is not None:
+        uid = str(session_get(page, "auth_user_id", "") or session_get(page, "auth_email", "") or "").strip()
+    return uid or "default"
+
+
+def obter_config_home_widgets(
+    page: Optional[ft.Page],
+    padrao: list[dict],
+    user_id: Optional[str] = None,
+) -> list[dict]:
+    """
+    Recupera a lista ordenada e visibilidade dos cards da Home para o usuário/sessão.
+    Cada item tem formato {'id': str, 'enabled': bool}.
+    """
+    uid = _chave_user_home_widgets(page, user_id)
+    sess_k = f"home_widgets_cfg_{uid}"
+
+    if page is not None:
+        val_s = session_get(page, sess_k)
+        if isinstance(val_s, list) and val_s:
+            return [dict(item) for item in val_s if isinstance(item, dict) and item.get("id")]
+
+    local = _ler_local_json(page)
+    mapa = local.get("home_widgets_por_user")
+    if isinstance(mapa, dict) and isinstance(mapa.get(uid), list) and mapa[uid]:
+        res = [dict(item) for item in mapa[uid] if isinstance(item, dict) and item.get("id")]
+        if page is not None and res:
+            session_set(page, sess_k, res)
+        if res:
+            return res
+
+    return [dict(item) for item in padrao]
+
+
+def salvar_config_home_widgets_sync(
+    page: Optional[ft.Page],
+    config: list[dict],
+    user_id: Optional[str] = None,
+) -> list[dict]:
+    """Salva de forma síncrona a configuração modular dos cards da Home isolada por usuário."""
+    uid = _chave_user_home_widgets(page, user_id)
+    sess_k = f"home_widgets_cfg_{uid}"
+    limpo = [
+        {"id": str(item["id"]), "enabled": bool(item.get("enabled", True))}
+        for item in (config or [])
+        if isinstance(item, dict) and item.get("id")
+    ]
+    if page is not None:
+        session_set(page, sess_k, limpo)
+
+    dados = _ler_local_json(page)
+    mapa = dados.get("home_widgets_por_user")
+    if not isinstance(mapa, dict):
+        mapa = {}
+    mapa[uid] = limpo
+    dados["home_widgets_por_user"] = mapa
+    _salvar_local_json(dados, page)
+
+    if page is not None:
+        async def _sync_sp():
+            sp = _obter_sp(page)
+            if sp:
+                try:
+                    await sp.set(sess_k, json.dumps(limpo))
+                except Exception:
+                    pass
+
+        try:
+            loop = getattr(page, "loop", None)
+            if isinstance(loop, asyncio.AbstractEventLoop) and loop.is_running() and hasattr(page, "run_task"):
+                page.run_task(_sync_sp)
+        except Exception:
+            pass
+
+    return limpo
+
+
+async def salvar_config_home_widgets(
+    page: Optional[ft.Page],
+    config: list[dict],
+    user_id: Optional[str] = None,
+) -> list[dict]:
+    """Salva a configuração modular dos cards da Home também de forma assíncrona no SharedPreferences."""
+    limpo = salvar_config_home_widgets_sync(page, config, user_id=user_id)
+    if page is not None:
+        uid = _chave_user_home_widgets(page, user_id)
+        sess_k = f"home_widgets_cfg_{uid}"
+        sp = _obter_sp(page)
+        if sp:
+            try:
+                await sp.set(sess_k, json.dumps(limpo))
+            except Exception:
+                pass
+    return limpo

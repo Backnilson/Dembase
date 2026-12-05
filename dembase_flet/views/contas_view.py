@@ -10,6 +10,9 @@ Gestão de Contas Bancárias e Carteiras com Drill-down para Extrato Analítico.
 from __future__ import annotations
 import asyncio
 import flet as ft
+from core import nav_guard
+from core import auth_flow
+from core.loading import PLACEHOLDER_CARREGANDO, finalizar_placeholders
 from core import theme as T
 from core.theme import pad, borda, mostrar_feedback, abrir_dialogo, fechar_dialogo
 from core.constants import (
@@ -60,9 +63,9 @@ def criar_view_contas(
     spinner = ft.ProgressRing(color=T.PRIMARY, width=20, height=20, stroke_width=2, visible=False)
 
     tam_kpi = 15 if mobile else 18
-    txt_total_atual    = ft.Text("R$ 0,00", color=T.PRIMARY, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-    txt_total_previsto = ft.Text("R$ 0,00", color=T.TEXT_MUTED, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-    txt_total_mov      = ft.Text("R$ 0,00", color=T.RECEITA, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    txt_total_atual    = ft.Text(PLACEHOLDER_CARREGANDO, color=T.PRIMARY, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    txt_total_previsto = ft.Text(PLACEHOLDER_CARREGANDO, color=T.TEXT_MUTED, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    txt_total_mov      = ft.Text(PLACEHOLDER_CARREGANDO, color=T.RECEITA, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
     txt_qtd_contas     = ft.Text("0 ativa(s)", color=T.INFO, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
     txt_sub_periodo    = ft.Text(
         f"Movimentação no período: {formatar_data_br(data_ini_sel[0])} a {formatar_data_br(data_fim_sel[0])}",
@@ -132,16 +135,24 @@ def criar_view_contas(
             if not inicial:
                 _safe_update()
 
+            _tok_nav = nav_guard.capturar(page)
+
             async def _carregar_contas_async():
                 try:
                     pacote = await asyncio.to_thread(db.obter_lista_contas_resumo, data_ini_sel[0], data_fim_sel[0])
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return  # R8: resposta atrasada de tela anterior
                     _aplicar_pacote_contas(pacote or {})
                 except Exception as ex:
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return
                     if not inicial:
                         mostrar_feedback(page, f"Erro ao listar contas: {ex}", "erro")
                 finally:
-                    spinner.visible = False
-                    _safe_update()
+                    if nav_guard.vigente(page, _tok_nav):
+                        spinner.visible = False
+                        finalizar_placeholders(txt_total_atual, txt_total_previsto, txt_total_mov)
+                        _safe_update()
 
             page.run_task(_carregar_contas_async)
             return

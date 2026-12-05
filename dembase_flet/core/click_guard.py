@@ -304,7 +304,8 @@ async def _trigger_event_guardado(self, event_name, event_data, e=None):
     chave = getattr(self, "_i", None) or id(self)
     agora = time.monotonic()
 
-    if chave in est.em_voo or agora < est.descartar_ate:
+    bypass = bool(getattr(self, "_dembase_bypass_guard", False))  # ex.: X/Cancelar de diálogos
+    if chave in est.em_voo or (agora < est.descartar_ate and not bypass):
         _log(f"clique descartado em {type(self).__name__} (ação em andamento)")
         return None
 

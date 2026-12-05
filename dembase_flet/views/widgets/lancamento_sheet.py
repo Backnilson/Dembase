@@ -367,21 +367,29 @@ def abrir_lancamento(
             pass
 
     def fechar_dialog(_=None):
+        """
+        Fecha ESTE painel por referência explícita (S5). `page.pop_dialog()` fecha o "último
+        diálogo aberto" da pilha, que pode ser outro (ex.: seletor de data/modal interno),
+        deixando o painel aberto. Usa pop_dialog apenas como fallback.
+        """
         nonlocal container_dialog
-        if ja_fechado[0]:
+        ainda_aberto = container_dialog is not None and bool(getattr(container_dialog, "open", False))
+        if ja_fechado[0] and not ainda_aberto:
             return
         ja_fechado[0] = True
         _restaurar_teclado()
 
-        try:
-            page.pop_dialog()
-        except Exception:
-            pass
-
+        fechou = False
         if container_dialog is not None:
-            container_dialog.open = False
             try:
+                container_dialog.open = False
                 container_dialog.update()
+                fechou = True
+            except Exception:
+                fechou = False
+        if not fechou:
+            try:
+                page.pop_dialog()
             except Exception:
                 pass
 
@@ -389,6 +397,9 @@ def abrir_lancamento(
             page.update()
         except Exception:
             pass
+
+    async def fechar_dialog_async(_=None):
+        fechar_dialog()
 
     def _ao_dispensar_dialog(_=None):
         ja_fechado[0] = True
@@ -439,10 +450,12 @@ def abrir_lancamento(
             padding=pad(h=16, v=10),
             shape=ft.RoundedRectangleBorder(radius=10),
         ),
-        on_click=fechar_dialog,
+        on_click=fechar_dialog_async,
     )
+    btn_cancelar._dembase_bypass_guard = True  # S5: nunca descartar clique de fechar
 
     salvando_lock = [False]
+
 
     def executar_salvamento(modo_serie: str = "individual", aplicar_cascata: bool = False, redimensionar: bool = False):
         if salvando_lock[0]:
@@ -1153,6 +1166,14 @@ def abrir_lancamento(
     titulo_texto = "Editar Lançamento" if is_edicao else "Novo Lançamento"
     icone_titulo = ft.Icons.EDIT_ROUNDED if is_edicao else ft.Icons.ADD_CIRCLE_OUTLINE_ROUNDED
 
+    btn_fechar_x = ft.IconButton(
+        icon=ft.Icons.CLOSE_ROUNDED,
+        icon_color=T.TEXT_MUTED,
+        tooltip="Fechar (ESC)",
+        on_click=fechar_dialog_async,
+    )
+    btn_fechar_x._dembase_bypass_guard = True  # S5
+
     header_row = ft.Row(
         controls=[
             ft.Row(
@@ -1163,12 +1184,7 @@ def abrir_lancamento(
                 spacing=8,
                 tight=True,
             ),
-            ft.IconButton(
-                icon=ft.Icons.CLOSE_ROUNDED,
-                icon_color=T.TEXT_MUTED,
-                tooltip="Fechar (ESC)",
-                on_click=fechar_dialog,
-            ),
+            btn_fechar_x,
         ],
         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,

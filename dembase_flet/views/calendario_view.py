@@ -21,6 +21,7 @@ import calendar
 import math
 from datetime import date, datetime, timedelta
 import flet as ft
+from core import nav_guard
 import flet.canvas as cv
 
 from core import theme as T
@@ -1890,6 +1891,8 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 except Exception:
                     pass
 
+            _tok_nav = nav_guard.capturar(page)
+
             async def _carregar_cal_async():
                 nonlocal pacote_calendario, todos_lancamentos
                 try:
@@ -1902,17 +1905,22 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                         modo_saldo[0],
                         aba_ativa[0],
                     )
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return  # R8: resposta atrasada de tela anterior
                     pacote_calendario = pac
                     todos_lancamentos = lancs
                     atualizar_visao()
                 except Exception as ex:
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return
                     mostrar_feedback(page, f"Erro ao carregar dados: {ex}", "erro")
                 finally:
-                    spinner.visible = False
-                    try:
-                        page.update()
-                    except Exception:
-                        pass
+                    if nav_guard.vigente(page, _tok_nav):
+                        spinner.visible = False
+                        try:
+                            page.update()
+                        except Exception:
+                            pass
 
             page.run_task(_carregar_cal_async)
             return

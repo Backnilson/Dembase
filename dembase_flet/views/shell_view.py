@@ -789,284 +789,223 @@ def criar_shell(
 
     if mobile:
 
-        # ================== LAYOUT MOBILE ==================
+        # ================== LAYOUT MOBILE (STITCH MODO ESSENCIAL) ==================
+        tokens_m = T.obter_tokens_tema(page)
+        from views.widgets.mobile_drawer import criar_drawer_mobile_stitch
+        from views.widgets.dashboard_widgets import abrir_gerenciar_home
 
-        titulo_rota = titulo or next((i["label"] for i in _NAV_ITEMS if i["rota"] == rota_ativa), "DemBase")
+        # Subtítulo do perfil ativo para o cabeçalho do Drawer
+        try:
+            visao_m = obter_visao_membro_atual(page)
+            nome_perfil_ativo = str(visao_m.get("nome") or "Casa (Todos)") if isinstance(visao_m, dict) else "Casa (Todos)"
+        except Exception:
+            nome_perfil_ativo = "Casa (Todos)"
 
+        async def _fazer_logout_mobile():
+            try:
+                db.fazer_logout()
+                await storage.limpar_sessao_autenticada(page)
+                session_clear(page)
+            except Exception:
+                pass
+            await ajustar_janela_login(page)
+            navegar(page, ROTA_AUTH)
 
+        def _abrir_gerenciar_home_drawer():
+            on_saved_cb = getattr(page, "_home_mobile_on_widgets_saved", None)
+            abrir_gerenciar_home(page, on_saved=on_saved_cb)
 
-        leading_ctrl = (
+        drawer = criar_drawer_mobile_stitch(
+            page=page,
+            nome_usuario=nome_completo,
+            subtitulo_perfil=f"Perfil: {nome_perfil_ativo}",
+            on_toggle_tema=lambda: T.alternar_tema_sessao(page),
+            on_navegar_rota=lambda r: navegar(page, r),
+            on_abrir_gerenciar_home=_abrir_gerenciar_home_drawer,
+            on_logout=_fazer_logout_mobile,
+            tokens=tokens_m,
+        )
 
-            ft.IconButton(
+        def _abrir_drawer_mobile(_=None):
+            try:
+                view_atual = page.views[-1] if getattr(page, "views", None) else None
+                if view_atual is not None and getattr(view_atual, "drawer", None) is not None:
+                    view_atual.drawer.open = True
+                    view_atual.drawer.update()
+                    return
+            except Exception:
+                pass
+            try:
+                drawer.open = True
+                drawer.update()
+            except Exception:
+                try:
+                    page.update()
+                except Exception:
+                    pass
 
-                icon=ft.Icons.ARROW_BACK_ROUNDED,
+        # Estilo Stitch para badge do sininho no Mobile (âmbar secondary)
+        badge_inbox.bgcolor = tokens_m["SECONDARY"]
+        txt_badge_inbox.color = tokens_m["ON_SECONDARY"]
 
-                icon_color=T.TEXT_PRIMARY,
-
+        btn_hamburguer_ou_voltar = (
+            ft.Container(
+                width=36,
+                height=36,
+                border_radius=T.RADIUS_MD,
+                bgcolor=tokens_m["SURFACE"],
+                border=borda(1, tokens_m["BORDER"]),
+                alignment=ft.Alignment(0, 0),
+                ink=True,
                 tooltip="Voltar",
-
                 on_click=lambda _: voltar(page),
-
+                content=ft.Icon(ft.Icons.ARROW_BACK_ROUNDED, size=20, color=tokens_m["TEXT_PRIMARY"]),
             )
-
             if mostrar_voltar
-
-            else None
-
+            else ft.Container(
+                width=36,
+                height=36,
+                border_radius=T.RADIUS_MD,
+                bgcolor=tokens_m["SURFACE"],
+                border=borda(1, tokens_m["BORDER"]),
+                alignment=ft.Alignment(0, 0),
+                ink=True,
+                tooltip="Abrir menu lateral",
+                on_click=_abrir_drawer_mobile,
+                content=ft.Icon(ft.Icons.MENU_ROUNDED, size=20, color=tokens_m["TEXT_PRIMARY"]),
+            )
         )
 
+        btn_mic_stitch = ft.Container(
+            width=36,
+            height=36,
+            border_radius=T.RADIUS_MD,
+            bgcolor=tokens_m["SURFACE"],
+            border=borda(1, tokens_m["BORDER"]),
+            alignment=ft.Alignment(0, 0),
+            ink=True,
+            tooltip="Lançamento por Voz (/voz)",
+            on_click=lambda _: ir_voz(page),
+            content=ft.Icon(ft.Icons.MIC_NONE_ROUNDED, size=20, color=tokens_m["TEXT_MUTED"]),
+        )
 
+        btn_sininho_stitch = ft.Container(
+            width=36,
+            height=36,
+            border_radius=T.RADIUS_MD,
+            bgcolor=tokens_m["SURFACE"],
+            border=borda(1, tokens_m["BORDER"]),
+            alignment=ft.Alignment(0, 0),
+            content=btn_sininho,
+        )
 
-        appbar = ft.AppBar(
-
-            bgcolor=T.SURFACE,
-
-            leading=leading_ctrl,
-
-            automatically_imply_leading=not mostrar_voltar,
-
-            title=ft.GestureDetector(
-
-                on_tap=lambda _: navegar(page, ROTA_DASHBOARD) if rota_ativa != ROTA_DASHBOARD else None,
-
-                content=ft.Row(
-
-                    spacing=6,
-
-                    tight=True,
-
-                    controls=[
-
-                        ft.Text(
-
-                            titulo_rota,
-
-                            size=15,
-
-                            weight=ft.FontWeight.BOLD,
-
-                            color=T.TEXT_PRIMARY,
-
-                            max_lines=1,
-
-                            overflow=ft.TextOverflow.ELLIPSIS,
-
-                        ),
-
-                    ],
-
-                ),
-
+        top_bar_mobile = ft.Container(
+            bgcolor=tokens_m["BG"],
+            border=ft.Border(bottom=ft.BorderSide(1, T.cor_com_opacidade(tokens_m["BORDER"], 0.6))),
+            padding=pad(h=16, v=10),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=8,
+                controls=[
+                    ft.Row(
+                        spacing=8,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[btn_hamburguer_ou_voltar, seletor_perfil_mobile],
+                    ),
+                    seletor_mes,
+                    ft.Row(
+                        spacing=8,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[btn_mic_stitch, btn_sininho_stitch],
+                    ),
+                ],
             ),
-
-            actions=[seletor_perfil_mobile, seletor_mes, btn_mic_voz, btn_sininho, ft.Container(width=2)],
-
         )
 
-
-
-        # 2. Drawer (Hambúrguer)
-        rotas_drawer = [
-            ROTA_DASHBOARD,
-            ROTA_INVESTIMENTOS,
-            ROTA_CAIXINHAS,
-            "/configuracoes?aba=categorias",
-            ROTA_CONFIG,
-            ROTA_AUTH,
-        ]
-
-        async def _drawer_change(e):
-            idx = e.control.selected_index
-            if idx is not None and 0 <= idx < len(rotas_drawer):
-                r = rotas_drawer[idx]
-                if r == ROTA_AUTH:
-                    try:
-                        db.fazer_logout()
-                        await storage.limpar_sessao_autenticada(page)
-                        session_clear(page)
-                    except Exception:
-                        pass
-                    await ajustar_janela_login(page)
-                navegar(page, r)
-
-        drawer_selected_idx = None
-        if rota_ativa == ROTA_DASHBOARD:
-            drawer_selected_idx = 0
-        elif rota_ativa in (ROTA_INVESTIMENTOS, "/investimentos", "/cofre"):
-            drawer_selected_idx = 1
-        elif rota_ativa in (ROTA_CAIXINHAS, "/caixinhas"):
-            drawer_selected_idx = 2
-        elif rota_ativa in (ROTA_CATEGORIAS, "/categorias", "/configuracoes?aba=categorias"):
-            drawer_selected_idx = 3
-        elif rota_ativa == ROTA_CONFIG or "/configuracoes" in rota_ativa:
-            drawer_selected_idx = 4
-
-        drawer = ft.NavigationDrawer(
-            bgcolor=T.SURFACE,
-            selected_index=drawer_selected_idx,
-            on_change=_drawer_change,
-            controls=[
-                ft.Container(
-                    padding=pad(h=20, v=20),
-                    content=ft.Column([
-                        ft.CircleAvatar(
-                            content=ft.Text(nome_curto[0], weight=ft.FontWeight.BOLD),
-                            bgcolor=T.PRIMARY,
-                            color=T.BG,
-                        ),
-                        ft.Text(nome_completo, weight=ft.FontWeight.BOLD, size=16),
-                        ft.Text("DemBase Controle Financeiro", color=T.TEXT_MUTED, size=12),
-                    ]),
-                ),
-                ft.Divider(color=T.BORDER),
-                ft.NavigationDrawerDestination(
-                    icon=ft.Icons.DASHBOARD_ROUNDED,
-                    label="Tela Inicial (Dashboard)",
-                ),
-                ft.NavigationDrawerDestination(
-                    icon=ft.Icons.SAVINGS_ROUNDED,
-                    label="Investimentos",
-                ),
-                ft.NavigationDrawerDestination(
-                    icon=ft.Icons.INVENTORY_2_ROUNDED,
-                    label="DemBoxes",
-                ),
-                ft.NavigationDrawerDestination(
-                    icon=ft.Icons.CATEGORY_ROUNDED,
-                    label="Categorias & Subcategorias",
-                ),
-                ft.NavigationDrawerDestination(
-                    icon=ft.Icons.SETTINGS_ROUNDED,
-                    label="Configurações & Gráficos",
-                ),
-                ft.Divider(color=T.BORDER),
-                ft.NavigationDrawerDestination(
-                    icon=ft.Icons.LOGOUT_ROUNDED,
-                    label="Sair",
-                ),
-            ],
-        )
-
-        # 3. Bottom App Bar & FAB (sem ícone redundante de Dashboard, foco 1 mão)
-
+        # 3. Bottom Navigation Bar Stitch (4 abas + FAB central circular verde)
         fab = ft.FloatingActionButton(
-
             icon=ft.Icons.ADD_ROUNDED,
-
-            bgcolor=T.PRIMARY,
-
+            foreground_color=tokens_m["ON_PRIMARY"],
+            bgcolor=tokens_m["PRIMARY"],
             shape=ft.CircleBorder(),
-
             tooltip="Novo Lançamento",
-
             on_click=_abrir_novo_lancamento,
-
         )
-
-
 
         notch_shape = ft.CircularRectangleNotchShape()
 
-
+        def _tab_bottom(rota: str, icone_ativo, icone_inativo, label: str) -> ft.Container:
+            ativo = rota_ativa == rota
+            cor = tokens_m["PRIMARY"] if ativo else tokens_m["TEXT_MUTED"]
+            return ft.Container(
+                expand=1,
+                padding=pad(v=4),
+                ink=True,
+                border_radius=T.RADIUS_SM,
+                on_click=lambda _, r=rota: navegar(page, r) if rota_ativa != r else None,
+                content=ft.Column(
+                    spacing=2,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    tight=True,
+                    controls=[
+                        ft.Icon(icone_ativo if ativo else icone_inativo, size=20, color=cor),
+                        ft.Text(
+                            label,
+                            size=10.5,
+                            weight=ft.FontWeight.W_600 if ativo else ft.FontWeight.W_500,
+                            color=cor,
+                            max_lines=1,
+                        ),
+                    ],
+                ),
+            )
 
         bottom_appbar = ft.BottomAppBar(
-
-            bgcolor=T.SURFACE,
-
+            bgcolor=tokens_m["SURFACE"],
             shape=notch_shape,
-
+            height=64,
+            padding=pad(h=6, v=4),
             content=ft.Row(
-
                 alignment=ft.MainAxisAlignment.SPACE_AROUND,
-
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
-
-                    ft.IconButton(
-
-                        icon=ft.Icons.ACCOUNT_BALANCE_ROUNDED,
-
-                        icon_color=T.PRIMARY if rota_ativa == ROTA_CONTAS else T.TEXT_MUTED,
-
-                        tooltip="Contas",
-
-                        on_click=lambda _: navegar(page, ROTA_CONTAS),
-
-                    ),
-
-                    ft.IconButton(
-
-                        icon=ft.Icons.CREDIT_CARD_ROUNDED,
-
-                        icon_color=T.PRIMARY if rota_ativa == ROTA_CARTOES else T.TEXT_MUTED,
-
-                        tooltip="Cartões",
-
-                        on_click=lambda _: navegar(page, ROTA_CARTOES),
-
-                    ),
-
-                    ft.Container(expand=True),  # Espaço centralizado para acomodar o FAB
-
-                    ft.IconButton(
-
-                        icon=ft.Icons.CALENDAR_MONTH_ROUNDED,
-
-                        icon_color=T.PRIMARY if rota_ativa == ROTA_CALENDARIO else T.TEXT_MUTED,
-
-                        tooltip="Calendário",
-
-                        on_click=lambda _: navegar(page, ROTA_CALENDARIO),
-
-                    ),
-
-                    ft.IconButton(
-
-                        icon=ft.Icons.BAR_CHART_ROUNDED,
-
-                        icon_color=T.PRIMARY if rota_ativa == ROTA_RELATORIOS else T.TEXT_MUTED,
-
-                        tooltip="Relatórios e Extrato",
-
-                        on_click=lambda _: navegar(page, ROTA_RELATORIOS),
-
-                    ),
-
+                    _tab_bottom(ROTA_DASHBOARD, ft.Icons.HOME_ROUNDED, ft.Icons.HOME_OUTLINED, "Início"),
+                    _tab_bottom(ROTA_CARTOES, ft.Icons.CREDIT_CARD_ROUNDED, ft.Icons.CREDIT_CARD_OUTLINED, "Cartões"),
+                    ft.Container(width=56),  # Espaço centralizado para o FAB elevado
+                    _tab_bottom(ROTA_CALENDARIO, ft.Icons.CALENDAR_TODAY_ROUNDED, ft.Icons.CALENDAR_TODAY_OUTLINED, "Calendário"),
+                    _tab_bottom(ROTA_RELATORIOS, ft.Icons.BAR_CHART_ROUNDED, ft.Icons.BAR_CHART_OUTLINED, "Relatórios"),
                 ],
-
             ),
-
         )
 
+        area_conteudo.bgcolor = tokens_m["BG"]
+        area_conteudo.padding = pad(h=16, v=12)
 
+        controles_mobile: list[ft.Control] = [top_bar_mobile]
+        if barra_demo_mobile is not None:
+            controles_mobile.append(barra_demo_mobile)
+        controles_mobile.append(area_conteudo)
 
         return ft.View(
-
             route=rota_efetiva,
-
             can_pop=pode_voltar,
-
-            bgcolor=T.BG,
-
+            bgcolor=tokens_m["BG"],
             padding=0,
-
-            appbar=appbar,
-
             drawer=None if mostrar_voltar else drawer,
-
             bottom_appbar=bottom_appbar,
-
             floating_action_button=fab,
-
             floating_action_button_location=ft.FloatingActionButtonLocation.CENTER_DOCKED,
-
             controls=[
                 ft.Column(
                     expand=True,
                     spacing=0,
-                    controls=[barra_demo_mobile, area_conteudo],
+                    controls=controles_mobile,
                 )
-            ] if barra_demo_mobile is not None else [area_conteudo],
-
+            ],
         )
 
 

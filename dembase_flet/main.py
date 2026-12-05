@@ -13,6 +13,7 @@ from core.router import configurar_rotas, navegar, separar_rota, ROTA_AUTH, ROTA
 from core.window_manager import ajustar_janela_login, ajustar_janela_principal
 from core import storage
 from core import click_guard
+from core import auth_flow
 from core import security
 from views.widgets.auth.logo import criar_logo
 import services.supabase_client as db
@@ -53,14 +54,59 @@ async def main(page: ft.Page):
     # 0. Isolamento multi-sessão Web: cria e ativa contexto dedicado desta conexão Flet
     security.ativar_sessao_pagina(page)
 
-    def _on_disconnect(_=None):
+    def _cancelar_descarte():
+        timer = getattr(page, "_dembase_timer_descarte", None)
+        if timer is not None:
+            try:
+                timer.cancel()
+            except Exception:
+                pass
         try:
-            security.encerrar_sessao_pagina(page)
+            page._dembase_timer_descarte = None
+            page._dembase_desconectado = False
+        except Exception:
+            pass
+
+    def _on_disconnect(_=None):
+        # S2: uma queda transitória do WebSocket (rede, cold start, heartbeat) NÃO pode
+        # destruir o cliente Supabase/JWT. Mantém a sessão por uma janela de graça e só
+        # a descarta se não houver reconexão (libera memória no Fly.io 512 MB).
+        try:
+            page._dembase_desconectado = True
+        except Exception:
+            pass
+        _cancelar_descarte()
+        try:
+            page._dembase_desconectado = True
+        except Exception:
+            pass
+
+        def _descartar():
+            if getattr(page, "_dembase_desconectado", False):
+                try:
+                    security.encerrar_sessao_pagina(page)
+                except Exception:
+                    pass
+
+        import threading
+        t = threading.Timer(auth_flow.DESCONEXAO_GRACE_SEGUNDOS, _descartar)
+        t.daemon = True
+        try:
+            page._dembase_timer_descarte = t
+        except Exception:
+            pass
+        t.start()
+
+    def _on_connect(_=None):
+        _cancelar_descarte()
+        try:
+            security.ativar_sessao_pagina(page)
         except Exception:
             pass
 
     try:
         page.on_disconnect = _on_disconnect
+        page.on_connect = _on_connect
     except Exception:
         pass
 
@@ -102,11 +148,27 @@ async def main(page: ft.Page):
     db.registrar_listener_sessao(_on_tokens_atualizados)
 
     # 6. Fluxo de Auto-Login Persistente (Restauração + Rotação de Refresh Token)
+    #    R4: falha TRANSITÓRIA (cold start/rede) não apaga o "Manter conectado".
     sessao_restaurada = False
+    aviso_login = None
     try:
         acc_salvo, ref_salvo, email_salvo = await storage.carregar_sessao_autenticada(page)
         if ref_salvo:
-            novos_tokens = await asyncio.to_thread(db.restaurar_sessao, acc_salvo, ref_salvo)
+            novos_tokens = None
+            transitorio = False
+            for tentativa in (1, 2):
+                try:
+                    novos_tokens = await asyncio.wait_for(
+                        asyncio.to_thread(db.restaurar_sessao_resiliente, acc_salvo, ref_salvo),
+                        timeout=auth_flow.LOGIN_TIMEOUT_PRIMEIRA_S,
+                    )
+                    transitorio = False
+                    break
+                except Exception as ex_rest:
+                    transitorio = auth_flow.eh_erro_transitorio(ex_rest)
+                    if not transitorio:
+                        break
+                    await asyncio.sleep(1.0)
             if novos_tokens and novos_tokens.get("access_token") and novos_tokens.get("refresh_token"):
                 # Regra Obrigatória de Rotação: salva imediatamente os novos tokens rotacionados
                 await storage.salvar_sessao_autenticada(
@@ -116,15 +178,17 @@ async def main(page: ft.Page):
                     email=novos_tokens.get("email") or email_salvo,
                     persistir=True,
                 )
+                session_set(page, "autenticado_antes", True)
                 sessao_restaurada = True
+            elif transitorio:
+                # Servidor indisponível: preserva tokens salvos e pede nova tentativa.
+                aviso_login = auth_flow.MSG_SERVICO_INDISPONIVEL
             else:
-                # Refresh token expirado ou revogado: limpa silenciosamente mantendo último e-mail
+                # Refresh token realmente inválido/revogado: limpa e avisa.
                 await storage.limpar_sessao_autenticada(page)
+                aviso_login = auth_flow.MSG_SESSAO_EXPIRADA
     except Exception:
-        try:
-            await storage.limpar_sessao_autenticada(page)
-        except Exception:
-            pass
+        pass
 
     if sessao_restaurada:
         await ajustar_janela_principal(page)
@@ -150,6 +214,8 @@ async def main(page: ft.Page):
             else:
                 navegar(page, ROTA_DASHBOARD)
     else:
+        if aviso_login:
+            session_set(page, "aviso_login", aviso_login)
         if _eh_rota_voz_inicial:
             session_set(page, "rota_pos_login", ROTA_VOZ)
         await ajustar_janela_login(page)
@@ -163,13 +229,21 @@ async def main(page: ft.Page):
     async def _loop_renovacao_silenciosa():
         security.ativar_sessao_pagina(page)
         while True:
-            await asyncio.sleep(300)  # Verifica a cada 5 minutos
+            await asyncio.sleep(auth_flow.REFRESH_LOOP_INTERVALO_SEGUNDOS)
             try:
+                # Página desconectada/encerrada: NÃO renova (evita rotacionar o refresh_token
+                # que o navegador já usou após F5 e causar revogação por reuso).
+                if getattr(page, "_dembase_desconectado", False):
+                    continue
+                if getattr(page, "_dembase_session_ctx", None) is None:
+                    break
                 security.ativar_sessao_pagina(page)
                 sess = db.sessao_atual()
                 if not sess or not getattr(sess, "user", None):
                     continue
-                novos = await asyncio.to_thread(db.renovar_sessao_se_necessario, 600)
+                novos = await asyncio.to_thread(
+                    db.renovar_sessao_se_necessario, auth_flow.REFRESH_MARGEM_SEGUNDOS
+                )
                 if novos and novos.get("access_token") and novos.get("refresh_token"):
                     persistir = storage.manter_conectado_ativo(page)
                     await storage.salvar_sessao_autenticada(

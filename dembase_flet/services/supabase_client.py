@@ -737,7 +737,44 @@ from core import security as _sec
 
 def _criar_cliente_supabase_isolado() -> Client:
     """Cria uma instância dedicada de Supabase Client (JWT/GoTrue isolados por sessão)."""
-    return create_client(_URL, _KEY)
+    cliente = create_client(_URL, _KEY)
+    _blindar_refresh_token(cliente)
+    return cliente
+
+
+def _blindar_refresh_token(cliente) -> None:
+    """
+    Serializa `_call_refresh_token` do GoTrue por cliente (= por sessão Flet).
+
+    CAUSA RAIZ S2: telas que disparam várias consultas paralelas (asyncio.gather +
+    to_thread: Cartões, Dashboard) chamam `get_session()` simultaneamente; com o JWT
+    expirado, cada thread tenta renovar com o MESMO refresh_token (uso único). A 1ª
+    vence; as demais recebem 'refresh token already used' e o GoTrue derruba a
+    sessão (SIGNED_OUT) -> `_logado()` False -> redirecionamento para /login.
+    Aqui as renovações são serializadas e a repetida reaproveita o resultado.
+    """
+    import threading as _th
+
+    try:
+        auth = cliente.auth
+        original = getattr(auth, "_call_refresh_token", None)
+        if original is None or getattr(original, "_dembase_blindado", False):
+            return
+        trava = _th.RLock()
+        ultimo: dict = {"entrada": None, "saida": None}
+
+        def _refresh_serializado(refresh_token):
+            with trava:
+                if refresh_token and refresh_token == ultimo["entrada"] and ultimo["saida"] is not None:
+                    return ultimo["saida"]
+                sessao = original(refresh_token)
+                ultimo["entrada"], ultimo["saida"] = refresh_token, sessao
+                return sessao
+
+        _refresh_serializado._dembase_blindado = True  # type: ignore[attr-defined]
+        auth._call_refresh_token = _refresh_serializado
+    except Exception:
+        pass
 
 
 _sec.registrar_client_factory(_criar_cliente_supabase_isolado)
@@ -4507,9 +4544,12 @@ def fazer_login(email: str, password: str, *, client_id: str | None = None):
 
     try:
         resp = supabase.auth.sign_in_with_password({"email": (email or "").strip(), "password": password})
-    except Exception:
-        _sec.LOGIN_RATE_LIMITER.registrar_falha(chave_email)
-        _sec.LOGIN_RATE_LIMITER.registrar_falha(chave_client)
+    except Exception as ex:
+        # Falha transitória (timeout/cold start) NÃO conta como tentativa de força bruta.
+        from core import auth_flow as _af
+        if not _af.eh_erro_transitorio(ex):
+            _sec.LOGIN_RATE_LIMITER.registrar_falha(chave_email)
+            _sec.LOGIN_RATE_LIMITER.registrar_falha(chave_client)
         raise
 
     if not resp or not getattr(resp, "session", None):
@@ -5091,6 +5131,42 @@ def restaurar_sessao(access_token: str, refresh_token: str) -> Optional[dict]:
     except Exception:
         pass
 
+    return None
+
+
+def restaurar_sessao_resiliente(access_token: str, refresh_token: str) -> Optional[dict]:
+    """
+    Como `restaurar_sessao`, mas distingue token inválido de falha transitória:
+    retorna None só quando o refresh_token foi realmente rejeitado; propaga a
+    exceção de rede/timeout para o chamador NÃO apagar o 'Manter conectado'.
+    """
+    from core import auth_flow as _af
+    if not refresh_token:
+        return None
+    ultimo_erro = None
+    if access_token:
+        try:
+            resp = supabase.auth.set_session(access_token, refresh_token)
+            sess = getattr(resp, "session", None) or supabase.auth.get_session()
+            user = getattr(resp, "user", None) or (getattr(sess, "user", None) if sess else None)
+            if sess and user:
+                dados = _extrair_tokens_sessao(sess)
+                if dados:
+                    return dados
+        except Exception as ex:
+            ultimo_erro = ex
+    try:
+        resp = supabase.auth.refresh_session(refresh_token)
+        sess = getattr(resp, "session", None) or supabase.auth.get_session()
+        user = getattr(resp, "user", None) or (getattr(sess, "user", None) if sess else None)
+        if sess and user:
+            dados = _extrair_tokens_sessao(sess)
+            if dados:
+                return dados
+    except Exception as ex:
+        ultimo_erro = ex
+    if ultimo_erro is not None and _af.eh_erro_transitorio(ultimo_erro):
+        raise ultimo_erro
     return None
 
 

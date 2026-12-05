@@ -7,47 +7,95 @@ Design tokens, paleta de cores dinâmica (Dark / Light) e estilos reutilizáveis
 import flet as ft
 
 # =============================================================================
-# DEFINIÇÃO DAS PALETAS (DARK & LIGHT)
+# DEFINIÇÃO DAS PALETAS (DARK & LIGHT) — TOKENS EXTRAÍDOS DO STITCH
 # =============================================================================
 _DARK = {
-    "BG": "#0B0F19",
-    "SURFACE": "#151D2C",
-    "SURFACE_ALT": "#1E293B",
-    "BORDER": "#334155",
-    "TEXT_PRIMARY": "#F8FAFC",
-    "TEXT_MUTED": "#94A3B8",
-    "TEXT_SECONDARY": "#94A3B8",
-    "PRIMARY": "#00E676",         # Verde Neon no tema escuro
-    "PRIMARY_DARK": "#00C853",
-    "PRIMARY_SOFT": "#69F0AE",
-    "RECEITA": "#00E676",
+    "BG": "#0B0F17",
+    "SURFACE": "#141B26",
+    "SURFACE_ALT": "#1C2534",
+    "BORDER": "#222D3D",
+    "OUTLINE_VARIANT": "#2E3B4E",
+    "TEXT_PRIMARY": "#F3F4F6",
+    "TEXT_MUTED": "#9CA3AF",
+    "TEXT_SECONDARY": "#9CA3AF",
+    "PRIMARY": "#10B981",          # Verde Esmeralda Stitch (Dark)
+    "PRIMARY_DARK": "#059669",
+    "PRIMARY_SOFT": "#34D399",
+    "PRIMARY_CONTAINER": "#0E2923",
+    "ON_PRIMARY_CONTAINER": "#34D399",
+    "SECONDARY": "#F59E0B",
+    "ON_SECONDARY": "#1F1402",
+    "SECONDARY_CONTAINER": "#2A1F0D",
+    "ON_SECONDARY_CONTAINER": "#FBBF24",
+    "RECEITA": "#10B981",
     "DESPESA": "#EF4444",
     "SALDO": "#6366F1",
     "ERROR": "#EF4444",
+    "ON_ERROR": "#1F0505",
+    "ERROR_CONTAINER": "#2B1418",
+    "ON_ERROR_CONTAINER": "#F87171",
     "WARNING": "#F59E0B",
     "INFO": "#3B82F6",
-    "ON_PRIMARY": "#04130B",       # Cor de contraste perfeita sobre PRIMARY no tema escuro (Neon)
+    "ON_PRIMARY": "#052E1E",       # Contraste sobre PRIMARY no tema escuro
+    # Cores dos 6 Potes (Stitch)
+    "POT_BLUE": "#3B82F6",
+    "POT_GREEN": "#10B981",
+    "POT_PURPLE": "#A855F7",
+    "POT_CYAN": "#06B6D4",
+    "POT_AMBER": "#F59E0B",
 }
 
 _LIGHT = {
-    "BG": "#F8FAFC",
+    "BG": "#F4F6F9",
     "SURFACE": "#FFFFFF",
     "SURFACE_ALT": "#F1F5F9",
-    "BORDER": "#E2E8F0",
+    "BORDER": "#E5E7EB",
+    "OUTLINE_VARIANT": "#CBD5E1",
     "TEXT_PRIMARY": "#0F172A",
-    "TEXT_MUTED": "#64748B",
+    "TEXT_MUTED": "#637289",
     "TEXT_SECONDARY": "#64748B",
-    "PRIMARY": "#00A152",         # Verde legível e de alto contraste sobre fundo claro
-    "PRIMARY_DARK": "#007A3D",
-    "PRIMARY_SOFT": "#00C853",
-    "RECEITA": "#00A152",
+    "PRIMARY": "#059669",          # Verde Esmeralda Stitch (Light)
+    "PRIMARY_DARK": "#047857",
+    "PRIMARY_SOFT": "#10B981",
+    "PRIMARY_CONTAINER": "#ECFDF5",
+    "ON_PRIMARY_CONTAINER": "#065F46",
+    "SECONDARY": "#D97706",
+    "ON_SECONDARY": "#271400",
+    "SECONDARY_CONTAINER": "#FEF3C7",
+    "ON_SECONDARY_CONTAINER": "#92400E",
+    "RECEITA": "#059669",
     "DESPESA": "#DC2626",
     "SALDO": "#4F46E5",
     "ERROR": "#DC2626",
+    "ON_ERROR": "#FFFFFF",
+    "ERROR_CONTAINER": "#FEE2E2",
+    "ON_ERROR_CONTAINER": "#991B1B",
     "WARNING": "#D97706",
     "INFO": "#2563EB",
-    "ON_PRIMARY": "#FFFFFF",       # Cor de contraste perfeita sobre PRIMARY no tema claro
+    "ON_PRIMARY": "#02211A",       # Contraste Stitch Light
+    # Cores dos 6 Potes (Stitch)
+    "POT_BLUE": "#3B82F6",
+    "POT_GREEN": "#059669",
+    "POT_PURPLE": "#A855F7",
+    "POT_CYAN": "#06B6D4",
+    "POT_AMBER": "#D97706",
 }
+
+PALETA_DARK: dict[str, str] = dict(_DARK)
+PALETA_LIGHT: dict[str, str] = dict(_LIGHT)
+
+# Tokens de geometria e tipografia extraídos do Stitch
+RADIUS_SM = 8
+RADIUS_MD = 12
+RADIUS_LG = 16
+RADIUS_XL = 20
+RADIUS_FULL = 9999
+
+GUTTER_XS = 4
+GUTTER_SM = 8
+GUTTER_MD = 12
+GUTTER_LG = 16
+GUTTER_XL = 24
 
 # =============================================================================
 # CORES DE DESTAQUE NEON (Constantes fixas para botões principais)
@@ -96,6 +144,49 @@ def aplicar_paleta(escuro: bool = True) -> None:
     globals()["IS_DARK"] = escuro
 
 
+def obter_tema_sessao(page: ft.Page | None = None) -> str:
+    """
+    Retorna 'dark' ou 'light' isoladamente para a sessão do usuário (page.session),
+    sem depender de variável global compartilhada entre usuários no servidor Web.
+    """
+    if page is not None:
+        from core import storage
+        pref = storage.obter_preferencia_tema_memoria(page)
+        if pref == "light":
+            return "light"
+        return "dark"
+    return "dark" if IS_DARK else "light"
+
+
+def obter_tokens_tema(page_ou_modo: ft.Page | str | None = None) -> dict[str, str]:
+    """
+    Retorna uma cópia da paleta de tokens ('dark' ou 'light') isolada para a
+    sessão informada ou modo explícito ('dark'/'light').
+    """
+    if isinstance(page_ou_modo, str):
+        modo = "light" if page_ou_modo.strip().lower() == "light" else "dark"
+    else:
+        modo = obter_tema_sessao(page_ou_modo)
+    base = PALETA_LIGHT if modo == "light" else PALETA_DARK
+    tokens = dict(base)
+    tokens["MODE"] = modo
+    tokens["IS_DARK"] = (modo == "dark")
+    return tokens
+
+
+async def alternar_tema_sessao(page: ft.Page) -> str:
+    """
+    Alterna instantaneamente entre 'dark' e 'light' apenas para a sessão atual,
+    persiste no storage da sessão/usuário e reconstrói a rota ativa.
+    """
+    from core import storage
+    atual = obter_tema_sessao(page)
+    novo = "light" if atual == "dark" else "dark"
+    await storage.salvar_preferencia_tema(page, novo)
+    aplicar_tema_app(page, novo)
+    return novo
+
+
 def aplicar_tema_app(page: ft.Page, preferencia: str = None) -> bool:
     """
     Aplica o tema à página e reconstrói as views em tempo real.
@@ -117,9 +208,10 @@ def aplicar_tema_app(page: ft.Page, preferencia: str = None) -> bool:
     globals()["PREFERENCIA_TEMA"] = pref
 
     aplicar_paleta(escuro)
-    page.bgcolor = BG
-    page.theme = ft.Theme(font_family="Inter", color_scheme_seed=PRIMARY)
-    page.dark_theme = ft.Theme(font_family="Inter", color_scheme_seed=NEON)
+    tokens = obter_tokens_tema(pref)
+    page.bgcolor = tokens["BG"]
+    page.theme = ft.Theme(font_family="Plus Jakarta Sans", color_scheme_seed=tokens["PRIMARY"])
+    page.dark_theme = ft.Theme(font_family="Plus Jakarta Sans", color_scheme_seed=PALETA_DARK["PRIMARY"])
     reconstruir_rota_atual(page)
     return escuro
 

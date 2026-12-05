@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 from datetime import date, datetime
 import flet as ft
+from core import nav_guard
 
 from core import theme as T
 from core.theme import pad, borda, mostrar_feedback, abrir_dialogo, fechar_dialogo
@@ -145,6 +146,8 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
             except Exception:
                 pass
 
+            _tok_nav = nav_guard.capturar(page)
+
             async def _carregar_inv_async():
                 try:
                     res = await asyncio.gather(
@@ -152,6 +155,8 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                         asyncio.to_thread(db.obter_cobertura_reserva, d_ini, d_fim),
                         return_exceptions=True,
                     )
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return  # R8: resposta atrasada de tela anterior
                     dados = res[0] if not isinstance(res[0], Exception) else {}
                     cob = res[1] if not isinstance(res[1], Exception) else {}
                     estado["resumo"] = dados

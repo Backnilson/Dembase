@@ -6,12 +6,15 @@ Design minimalista, moderno, com acento Verde Neon e 100% responsivo
 (Desktop maximizado em tela dividida / Mobile em coluna única fluida).
 =============================================================================
 """
+import asyncio
+
 import flet as ft
 from core import theme as T
+from core import auth_flow
 from core.theme import pad, borda, centro, mostrar_feedback, traduzir_erro_auth
 from core.router import ROTA_DASHBOARD, navegar
 from core.window_manager import ajustar_janela_principal
-from core.constants import ROTA_VOZ, session_clear, session_pop
+from core.constants import ROTA_VOZ, session_clear, session_pop, session_set
 from core import storage
 from core import security
 import services.supabase_client as db
@@ -77,6 +80,16 @@ def criar_view_auth(page: ft.Page) -> ft.View:
             weight=ft.FontWeight.W_500,
         ),
     )
+
+    # Aviso (ex.: sessão expirada) exibido acima do formulário
+    txt_aviso = ft.Text(
+        "", color=T.WARNING, size=13, weight=ft.FontWeight.W_600,
+        text_align=ft.TextAlign.CENTER, visible=False,
+    )
+    _aviso_inicial = session_pop(page, "aviso_login", None)
+    if _aviso_inicial:
+        txt_aviso.value = str(_aviso_inicial)
+        txt_aviso.visible = True
 
     # Carrega último e-mail usado de forma assíncrona (sem preencher senha)
     async def carregar_dados_iniciais():
@@ -348,43 +361,67 @@ def criar_view_auth(page: ft.Page) -> ft.View:
         page.update()
         return ok
 
+    def _aviso_login(texto: str | None):
+        txt_aviso.value = texto or ""
+        txt_aviso.visible = bool(texto)
+
     async def on_submit_login(_):
-        if not validar_login() or loading[0]:
+        if loading[0] or not validar_login():
             return
+        _aviso_login(None)
+        txt_btn_login.value = auth_flow.MSG_CONECTANDO
         set_loading(True)
         try:
             security.ativar_sessao_pagina(page)
             email = txt_email_login.value.strip()
             senha = txt_senha_login.value
-            resp = db.fazer_login(
-                email,
-                senha,
-                client_id=security.obter_identificador_cliente(page),
+            client_id = security.obter_identificador_cliente(page)
+
+            # R1/R3: fora do event loop, teto de 15 s e 1 retry silencioso (cold start).
+            resp = await auth_flow.executar_com_retry_unico(
+                lambda: db.fazer_login(email, senha, client_id=client_id),
             )
 
             sess = getattr(resp, "session", None)
-            if sess:
-                acc = getattr(sess, "access_token", "") or ""
-                ref = getattr(sess, "refresh_token", "") or ""
-                manter = bool(chk_lembrar.value)
-                # Salva último e-mail e persiste tokens apenas se "Manter conectado" estiver marcado
-                await storage.salvar_ultimo_email(page, email)
-                await storage.salvar_sessao_autenticada(page, acc, ref, email=email, persistir=manter)
+            if not sess:
+                raise RuntimeError("invalid login credentials")
+            acc = getattr(sess, "access_token", "") or ""
+            ref = getattr(sess, "refresh_token", "") or ""
+            manter = bool(chk_lembrar.value)
+            await storage.salvar_ultimo_email(page, email)
+            await storage.salvar_sessao_autenticada(page, acc, ref, email=email, persistir=manter)
+            session_set(page, "autenticado_antes", True)
 
             await ajustar_janela_principal(page)
-            rota_pos_login = session_pop(page, "rota_pos_login", None)
-            if rota_pos_login == ROTA_VOZ:
+            rota_pos_login = auth_flow.rota_pos_login_segura(session_pop(page, "rota_pos_login", None))
+            if rota_pos_login and rota_pos_login.split("?")[0] == ROTA_VOZ:
                 navegar(page, ROTA_VOZ)
             else:
-                db.aquecer_cache()
+                # Aquecimento é opcional e NUNCA pode travar/derrubar o login.
                 try:
-                    db.gerar_recorrentes_pendentes()
+                    await asyncio.wait_for(asyncio.to_thread(db.aquecer_cache), timeout=6)
+                except Exception:
+                    pass
+                try:
+                    await asyncio.wait_for(asyncio.to_thread(db.gerar_recorrentes_pendentes), timeout=6)
                 except Exception:
                     pass
                 navegar(page, rota_pos_login or ROTA_DASHBOARD)
         except Exception as ex:
-            mostrar_feedback(page, traduzir_erro_auth(str(ex)), "erro")
-            set_loading(False)
+            # R2: mensagem clara em português, sem stack/erro cru.
+            texto_erro = auth_flow.mapear_erro_login(ex)
+            _aviso_login(None)
+            try:
+                mostrar_feedback(page, texto_erro, "erro")
+            except Exception:
+                pass
+        finally:
+            # R1: destrava SEMPRE botão e spinner, qualquer que seja o desfecho.
+            txt_btn_login.value = "Entrar"
+            try:
+                set_loading(False)
+            except Exception:
+                pass
 
     async def on_submit_cadastro(_):
         if not security.allow_public_signup():
@@ -431,6 +468,7 @@ def criar_view_auth(page: ft.Page) -> ft.View:
                 text_align=ft.TextAlign.CENTER,
             )
         )
+    controles_card.append(txt_aviso)
     controles_card.append(conteudo_form)
     if cadastro_publico_ativo:
         controles_card.append(botoes_sociais)

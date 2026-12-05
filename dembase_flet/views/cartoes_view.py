@@ -23,6 +23,9 @@ import asyncio
 import calendar
 from datetime import date, datetime
 import flet as ft
+from core import nav_guard
+from core import auth_flow
+from core.loading import PLACEHOLDER_CARREGANDO, finalizar_placeholders
 
 from core import theme as T
 from core.guard import proteger_clique
@@ -232,10 +235,10 @@ def criar_view_cartoes(
     spinner = ft.ProgressRing(color=T.PRIMARY, width=20, height=20, stroke_width=2, visible=False)
 
     tam_kpi = 15 if mobile else 18
-    txt_total_limite     = ft.Text("R$ 0,00", color=T.TEXT_PRIMARY, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-    txt_total_disponivel = ft.Text("R$ 0,00", color=T.PRIMARY,      size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-    txt_total_faturas    = ft.Text("R$ 0,00", color=T.WARNING,      size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-    txt_faturas_filtro   = ft.Text("R$ 0,00", color=T.INFO,         size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    txt_total_limite     = ft.Text(PLACEHOLDER_CARREGANDO, color=T.TEXT_PRIMARY, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    txt_total_disponivel = ft.Text(PLACEHOLDER_CARREGANDO, color=T.PRIMARY,      size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    txt_total_faturas    = ft.Text(PLACEHOLDER_CARREGANDO, color=T.WARNING,      size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    txt_faturas_filtro   = ft.Text(PLACEHOLDER_CARREGANDO, color=T.INFO,         size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
 
     # Banner Inteligente de Destaque
     cnt_banner_melhor = ft.Container(visible=False)
@@ -426,8 +429,19 @@ def criar_view_cartoes(
             if not inicial:
                 _safe_update()
 
+            _tok_nav = nav_guard.capturar(page)
+
             async def _carregar_cartoes_async():
                 try:
+                    # S2: renova o JWT UMA vez (serializado) antes das 4 consultas paralelas,
+                    # evitando corrida de refresh_token que derrubava a sessão em Cartões.
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.to_thread(db.renovar_sessao_se_necessario, auth_flow.REFRESH_MARGEM_SEGUNDOS),
+                            timeout=10,
+                        )
+                    except Exception:
+                        pass
                     res = await asyncio.gather(
                         asyncio.to_thread(db.listar_cartoes, forcar),
                         asyncio.to_thread(db.listar_faturas, None, None, mes_atual, ano_atual),
@@ -435,17 +449,23 @@ def criar_view_cartoes(
                         asyncio.to_thread(db.obter_resumo_cartoes, mes_atual, ano_atual),
                         return_exceptions=True,
                     )
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return  # R8: resposta atrasada de tela anterior
                     c_l = res[0] if not isinstance(res[0], Exception) else []
                     f_b = res[1] if not isinstance(res[1], Exception) else []
                     f_p = res[2] if not isinstance(res[2], Exception) else []
                     r_p = res[3] if not isinstance(res[3], Exception) else {}
                     _aplicar_dados_cartoes(c_l, f_b, f_p, r_p)
                 except Exception as ex:
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return
                     if not inicial:
                         mostrar_feedback(page, f"Erro ao listar cartões e faturas: {ex}", "erro")
                 finally:
-                    spinner.visible = False
-                    _safe_update()
+                    if nav_guard.vigente(page, _tok_nav):
+                        spinner.visible = False
+                        finalizar_placeholders(txt_total_limite, txt_total_disponivel, txt_total_faturas, txt_faturas_filtro)
+                        _safe_update()
 
             page.run_task(_carregar_cartoes_async)
             return

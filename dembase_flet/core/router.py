@@ -948,9 +948,57 @@ def configurar_rotas(page: ft.Page):
 
 
 
+    def _tentar_recuperar_sessao() -> bool:
+        """
+        Recupera de forma transparente uma sessão que o servidor perdeu (ex.: queda
+        transitória) usando o refresh_token guardado desta página. No máximo 1 tentativa
+        a cada 20 s para não bloquear a navegação.
+        """
+        import time as _t
+        agora = _t.monotonic()
+        if agora - float(getattr(page, "_dembase_ult_recuperacao", 0.0) or 0.0) < 20.0:
+            return False
+        try:
+            page._dembase_ult_recuperacao = agora
+        except Exception:
+            pass
+        try:
+            acc, ref = storage.obter_tokens_sessao(page)
+            if not ref:
+                return False
+            novos = db.restaurar_sessao_resiliente(acc, ref)
+            if novos and novos.get("access_token") and novos.get("refresh_token"):
+                storage.salvar_sessao_autenticada_sync(
+                    page, novos["access_token"], novos["refresh_token"],
+                    email=novos.get("email") or "", persistir=None,
+                )
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _registrar_sessao_expirada(rota_atual: str):
+        """R6/R7: avisa o usuário e guarda (validada) a rota para retorno após novo login."""
+        from core import auth_flow
+        session_set(page, "aviso_login", auth_flow.MSG_SESSAO_EXPIRADA)
+        segura = auth_flow.rota_pos_login_segura(rota_atual)
+        if segura:
+            session_set(page, "rota_pos_login", segura)
+        session_set(page, "autenticado_antes", False)
+        for k in ("auth_access_token", "auth_refresh_token"):
+            try:
+                from core.constants import session_remove
+                session_remove(page, k)
+            except Exception:
+                pass
+
     def on_route_change(e: ft.RouteChangeEvent | None = None, forcar_rebuild: bool = False):
         # Garante isolamento multi-sessão antes de qualquer consulta de sessão/dados
         security.ativar_sessao_pagina(page)
+        # R8: invalida carregamentos assíncronos das telas anteriores e limpa overlays órfãos.
+        from core import nav_guard
+        nav_guard.nova_navegacao(page)
+        nav_guard.limpar_overlays_orfaos(page)
         # Sinaliza ao click_guard o fim da navegação (sucesso ou erro) para a
         # "rodinha" só sumir depois do rebuild das views.
         try:
@@ -962,6 +1010,14 @@ def configurar_rotas(page: ft.Page):
     def _on_route_change_impl(e: ft.RouteChangeEvent | None = None, forcar_rebuild: bool = False):
 
         logado = _logado()
+
+        if not logado and session_get(page, "autenticado_antes", False):
+            # A página estava autenticada e o servidor perdeu a sessão: tenta recuperar
+            # silenciosamente; se não der, avisa (não "chuta" sem explicação).
+            if _tentar_recuperar_sessao():
+                logado = _logado()
+            if not logado:
+                _registrar_sessao_expirada(page.route or ROTA_DASHBOARD)
 
         rota_default = ROTA_DASHBOARD if logado else ROTA_AUTH
 

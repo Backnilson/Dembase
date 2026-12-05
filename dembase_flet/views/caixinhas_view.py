@@ -23,6 +23,9 @@ import asyncio
 from datetime import date, datetime, timedelta
 from calendar import monthrange
 import flet as ft
+from core import nav_guard
+from core import auth_flow
+from core.loading import PLACEHOLDER_CARREGANDO, finalizar_placeholders
 
 from core import theme as T
 from core.theme import pad, borda, mostrar_feedback, abrir_dialogo, fechar_dialogo
@@ -103,16 +106,16 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
     # ── Controles de KPIs do Topo (4 Cards Separados: Guardado, Faturas, Provisões, Dívidas) ──
     tam_kpi = 15 if mobile else 18
     tam_sub = 10 if mobile else 11
-    txt_kpi_guardado = ft.Text("R$ 0,00", color=T.PRIMARY, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    txt_kpi_guardado = ft.Text(PLACEHOLDER_CARREGANDO, color=T.PRIMARY, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
     txt_sub_guardado = ft.Text("Prov: R$ 0 · Dív: R$ 0 · Fat: R$ 0", color=T.TEXT_MUTED, size=tam_sub, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
 
-    txt_kpi_fatura = ft.Text("R$ 0,00", color="#8B5CF6", size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    txt_kpi_fatura = ft.Text(PLACEHOLDER_CARREGANDO, color="#8B5CF6", size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
     txt_sub_fatura = ft.Text("Sem faturas ativas", color=T.TEXT_MUTED, size=tam_sub, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
 
-    txt_kpi_provisao = ft.Text("R$ 0,00", color="#10B981", size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    txt_kpi_provisao = ft.Text(PLACEHOLDER_CARREGANDO, color="#10B981", size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
     txt_sub_provisao = ft.Text("Gasto: R$ 0,00 · R$ 0,00/dia", color=T.TEXT_MUTED, size=tam_sub, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
 
-    txt_kpi_divida = ft.Text("R$ 0,00", color="#F59E0B", size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    txt_kpi_divida = ft.Text(PLACEHOLDER_CARREGANDO, color="#F59E0B", size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
     txt_sub_divida = ft.Text("de R$ 0,00 · 0%", color=T.TEXT_MUTED, size=tam_sub, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
 
     grid_caixinhas = ft.ResponsiveRow(spacing=14, run_spacing=14, controls=[])
@@ -284,21 +287,29 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
             if not inicial:
                 _safe_update()
 
+            _tok_nav = nav_guard.capturar(page)
+
             async def _carregar_caixinhas_async():
                 try:
                     resumo = await asyncio.to_thread(db.obter_resumo_caixinhas, forcar, dt_ini_iso, dt_fim_iso)
                     dados_fat = await asyncio.to_thread(_buscar_fatura)
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return  # R8: usuário já trocou de tela; descarta resposta atrasada
                     _recarregar_fatura(dados_fat)
                     _aplicar_resumo_caixinhas(resumo or {})
                 except Exception as ex:
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return
                     err_str = str(ex)
                     if "caixinhas_teto" in err_str or "PGRST205" in err_str or "schema cache" in err_str:
                         banner_aviso_migracao.visible = True
                     if not inicial:
                         mostrar_feedback(page, f"Erro ao listar DemBoxes: {ex}", "erro")
                 finally:
-                    spinner.visible = False
-                    _safe_update()
+                    if nav_guard.vigente(page, _tok_nav):
+                        spinner.visible = False
+                        finalizar_placeholders(txt_kpi_guardado, txt_kpi_fatura, txt_kpi_provisao, txt_kpi_divida)
+                        _safe_update()
 
             page.run_task(_carregar_caixinhas_async)
             return
