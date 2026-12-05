@@ -132,10 +132,14 @@ class LancamentoFormState:
         return is_despesa_str(self.tipo) and is_credito_str(self.forma_movimentacao)
 
     @property
+    def eh_provisionamento(self) -> bool:
+        return _norm(self.subtipo) == "provisionamento"
+
+    @property
     def eh_caixinha(self) -> bool:
         return is_despesa_str(self.tipo) and (
             is_caixinha_str(self.forma_movimentacao)
-            or (bool(self.caixinha_id) and _norm(self.subtipo) != "provisionamento")
+            or (bool(self.caixinha_id) and not self.eh_provisionamento)
         )
 
     @property
@@ -223,12 +227,14 @@ class LancamentoFormState:
                 self.regra = "Essencial"
 
     def mudar_forma(self, nova_forma: str):
+        eh_prov = self.eh_provisionamento
         self.forma_movimentacao = nova_forma
         if is_credito_str(nova_forma):
             # Crédito suporta compras parceladas e recorrência contínua (assinaturas).
             # Repetições avulsas com término não se aplicam a cartão.
             self.is_repetir = False
-            self.caixinha_id = None
+            if not eh_prov:
+                self.caixinha_id = None
             if str(self.fatura_status or "").lower() != "paga":
                 self.status_pago = False
                 self.data_pagamento = None
@@ -241,10 +247,12 @@ class LancamentoFormState:
             self.quantidade = 1
             if not self.status_manual:
                 self.status_pago = (self.data_selecionada <= date.today())
-            self.subtipo = "Consumo Caixinha"
+            if not eh_prov:
+                self.subtipo = "Consumo Caixinha"
         else:
             self.cartao_id = None
-            self.caixinha_id = None
+            if not eh_prov:
+                self.caixinha_id = None
             self.fatura_status = None
             if not self.status_manual:
                 self.status_pago = (self.data_selecionada <= date.today())

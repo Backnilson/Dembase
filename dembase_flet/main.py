@@ -202,14 +202,16 @@ async def main(page: ft.Page):
 if __name__ == "__main__":
     import os
 
-    _porta_servidor = os.environ.get("PORT")
-    if _porta_servidor:
+    _porta_raw = (os.environ.get("PORT") or "").strip()
+    _forcar_web = (os.environ.get("FLET_FORCE_WEB_SERVER") or "").strip().lower() in ("1", "true", "yes")
+    if _porta_raw or _forcar_web:
         os.environ.setdefault("FLET_FORCE_WEB_SERVER", "true")
+        _porta = int(_porta_raw) if _porta_raw else 8080
         _assets = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
         ft.run(
             main,
             host="0.0.0.0",
-            port=int(_porta_servidor),
+            port=_porta,
             view=ft.AppView.WEB_BROWSER,
             assets_dir=_assets,
         )

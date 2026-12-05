@@ -1,5 +1,7 @@
 .git
 .github
+.venv
+.pytest_cache
 .env
 **/.env
 dist
@@ -13,5 +15,11 @@ scripts
 **/scripts
 *.xlsx
 *.sql
+*.bat
+backup_*.json
 **/Arquivos
 dembase_flet/migrations
+dembase_flet/tests
+dembase_flet/test_*.py
+dembase_flet/_teste_nav.py
+dembase_flet/.flet

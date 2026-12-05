@@ -1,0 +1,28 @@
+# =============================================================================
+# DemBase v3 — Configuração de Deploy no Fly.io (1 máquina econômica, 512MB)
+# Documentação: https://fly.io/docs/reference/configuration/
+# =============================================================================
+
+app = "dembase"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "8080"
+  FLET_FORCE_WEB_SERVER = "true"
+  PYTHONUNBUFFERED = "1"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1

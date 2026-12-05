@@ -933,7 +933,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
         txt_novo_saldo = ft.TextField(
             label="Novo Saldo Real (R$) *",
             value=f"{saldo_atual:.2f}".replace(".", ","),
-            prefix_text="R$ ",
+            prefix=ft.Text("R$ "),
             keyboard_type=ft.KeyboardType.NUMBER,
             autofocus=True,
             **T.campo_estilo(),

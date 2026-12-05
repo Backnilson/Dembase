@@ -14061,7 +14061,7 @@ def _sanitizar_regra_lancamento(dados: dict) -> None:
 
 
 
-def _sanitizar_dembox_lancamento(dados: dict) -> None:
+def _sanitizar_dembox_lancamento(dados: dict, subtipo_atual: Optional[str] = None) -> None:
     """Garante que consumo de DemBox nunca mantenha vínculo fantasma com conta bancária ou cartão."""
     if not isinstance(dados, dict):
         return
@@ -14069,7 +14069,7 @@ def _sanitizar_dembox_lancamento(dados: dict) -> None:
     # Trava anti-"Caixinha orfa": forma Caixinha exige DemBox valido (criar/editar/voz/recorrencia)
     from core.dembox_vinculo import validar_anti_orfao
     validar_anti_orfao(dados)
-    subtipo = str(dados.get("subtipo") or "").strip().lower()
+    subtipo = str(dados.get("subtipo") or subtipo_atual or "").strip().lower()
     forma = str(dados.get("forma_movimentacao") or "").strip().lower()
     eh_consumo = (bool(cid) and subtipo != "provisionamento") or ("caixinha" in forma and subtipo != "provisionamento")
     if eh_consumo:
@@ -14923,14 +14923,25 @@ def atualizar_lancamento(lancamento_id: str, dados: dict):
     invalidar_cache('dashboard')
     invalidar_cache('calendario')
     _sanitizar_regra_lancamento(dados)
-    _sanitizar_dembox_lancamento(dados)
     cid_anterior = None
-    if "caixinha_id" in dados or "forma_movimentacao" in dados:
+    subtipo_anterior = None
+    if "caixinha_id" in dados or "forma_movimentacao" in dados or "subtipo" in dados:
         try:
-            _ant = supabase.table("lancamentos").select("caixinha_id").eq("id", str(lancamento_id)).maybe_single().execute()
-            cid_anterior = (_ant.data or {}).get("caixinha_id") if _ant else None
+            _ant = supabase.table("lancamentos").select("caixinha_id, subtipo").eq("id", str(lancamento_id)).maybe_single().execute()
+            _ant_data = (_ant.data or {}) if _ant else {}
+            cid_anterior = _ant_data.get("caixinha_id")
+            subtipo_anterior = _ant_data.get("subtipo")
         except Exception:
             cid_anterior = None
+            subtipo_anterior = None
+    eh_prov_atual = (
+        str(subtipo_anterior or "").strip().lower() == "provisionamento"
+        or str(dados.get("subtipo") or "").strip().lower() == "provisionamento"
+    )
+    if eh_prov_atual and cid_anterior and "caixinha_id" in dados and not str(dados.get("caixinha_id") or "").strip():
+        # Provisão de DemBox nunca pode perder o caixinha_id ao editar data, conta, forma ou status
+        dados["caixinha_id"] = cid_anterior
+    _sanitizar_dembox_lancamento(dados, subtipo_atual=subtipo_anterior)
     resp = supabase.table("lancamentos").update(dados).eq("id", str(lancamento_id)).execute()
     if cid_anterior and str(cid_anterior) != str(dados.get("caixinha_id") or ""):
         # Desvinculo/troca: estorna o consumo no saldo do DemBox de origem

@@ -477,25 +477,44 @@ def abrir_lancamento(
                 desc_final = "Transferência" if state.eh_transferencia else tipo_db
 
             eh_cx = state.eh_caixinha
+            eh_prov = (
+                state.eh_provisionamento
+                or (
+                    is_edicao
+                    and isinstance(lancamento, dict)
+                    and str(lancamento.get("subtipo") or "").strip().lower() == "provisionamento"
+                )
+            )
             conta_id_final = (
                 form._obter_conta_id(state.conta_id)
                 if (not state.eh_credito and not eh_cx)
                 else None
             )
             cartao_id_final = form._obter_cartao_id(state.cartao_id) if state.eh_credito else None
-            caixinha_id_final = (
-                form._obter_caixinha_id(state.caixinha_id)
-                if (state.eh_despesa and eh_cx)
-                else None
-            )
+            if state.eh_despesa and eh_cx:
+                caixinha_id_final = form._obter_caixinha_id(state.caixinha_id)
+            elif eh_prov:
+                cid_prov = state.caixinha_id or (
+                    lancamento.get("caixinha_id") if isinstance(lancamento, dict) else None
+                )
+                caixinha_id_final = (
+                    form._obter_caixinha_id(cid_prov)
+                    or (str(cid_prov).strip() if cid_prov else None)
+                )
+            else:
+                caixinha_id_final = None
             cat_id_final = form._obter_cat_id(state.categoria_id) if not state.eh_transferencia else None
             subcat_id_final = form._obter_subcat_id(state.subcategoria_id) if not state.eh_transferencia else None
             destino_id_final = form._obter_conta_id(state.destino_id) if state.eh_transferencia else None
 
             subtipo_final = (
-                "Consumo Caixinha"
-                if eh_cx
-                else (state.subtipo if (is_edicao and state.subtipo) else tipo_db)
+                "Provisionamento"
+                if eh_prov
+                else (
+                    "Consumo Caixinha"
+                    if eh_cx
+                    else (state.subtipo if (is_edicao and state.subtipo) else tipo_db)
+                )
             )
 
             # Resolução da Fatura Manual (se selecionada pelo usuário)
@@ -717,8 +736,10 @@ def abrir_lancamento(
                     db.invalidar_cache("contas")
                 if caixinha_id_final or (isinstance(lancamento, dict) and lancamento.get("caixinha_id")):
                     db.invalidar_cache("caixinhas")
+                    db.invalidar_cache("resumo_caixinhas")
                 db.invalidar_cache("potes_resumo")
                 db.invalidar_cache("dashboard")
+                db.invalidar_cache("calendario")
                 db.invalidar_cache("lancamentos")
                 db.aquecer_cache()
                 return "Lançamento atualizado com sucesso!", str(state.lancamento_id) if state.lancamento_id else None
