@@ -164,3 +164,28 @@ dembase_flet/
   - `obter_resumo_caixinhas` e `listar_caixinhas` aceitam obrigatoriamente `data_inicio` e `data_fim`.
   - Calculam em tempo real o valor provisionado do ciclo (`valor_provisionado_periodo`), o gasto consumido no período (`total_gasto`) e o saldo disponível (`saldo_atual`).
 - **Badges Canônicas dos Potes:** Cada DemBox deve exibir a badge com o nome oficial e cor do Pote Financeiro ao qual está vinculado (`Contas Fixas`, `Dia a Dia`, `Metas`, `Prazeres`, `Evolução`, `Liberdade`). É **terminantemente proibido** exibir rótulos genéricos como `"6 Potes"` ou `"Pote Vinculado"`.
+
+---
+
+## Blindagem de Renderização Flet 1.0.1 / Flutter (Prevenção de Gray Box / ErrorWidget)
+
+Para evitar a renderização de retângulos cinzas sólidos (`ErrorWidget` / *Gray Box of Death*) em runtime no Flutter/Flet 1.0.1, todo componente de UI deve obedecer rigorosamente às 5 regras abaixo:
+
+1. **Regra do `Wrap` vs. `Expanded` (`ParentDataWidget`):**
+   - É **terminantemente proibido** usar `expand=True` ou `expand=<int>` em filhos diretos de `ft.Row(wrap=True)` ou `ft.Column(wrap=True)` (no Flutter, `wrap=True` renderiza um `Wrap`, que não aceita `Expanded`/`Flexible` como `ParentDataWidget`).
+   - Alternativas obrigatórias: usar `width` explícito nos filhos, usar `ft.ResponsiveRow(columns=12)` com `col={"xs": ..., "sm": ..., "md": ...}`, ou manter `ft.Row(wrap=False)` quando precisar de `expand`.
+
+2. **Regra de `BoxConstraints` Finitas (Anti-Unbounded Constraints):**
+   - Nunca colocar filhos com `expand=True` ou controles de lista (`ft.ListView`, `ft.GridView`) sem dimensão finita (`height`/`width` explícito) dentro de ancestrais com rolagem ativa (`scroll=ft.ScrollMode.AUTO`, `ADAPTIVE` ou `ALWAYS`).
+
+3. **Invariante de `expand` / `flex` Dinâmico:**
+   - Quando `expand` for numérico, garantir estritamente `isinstance(val, int) and val >= 1` (ou omitir o controle se o peso calculado for `0`). Nunca passar `0`, valores negativos ou `float`.
+
+4. **Sanitização de Dimensões, Números e `ProgressBar`:**
+   - `width`, `height`, `padding`, `border_radius` e `spacing` devem ser sempre não-negativos e finitos (`math.isfinite`).
+   - Em `ft.ProgressBar(value=...)`, aplicar clamping obrigatório: `max(0.0, min(1.0, float(v)))` (ou `None` apenas quando a barra for intencionalmente indeterminada).
+
+5. **Segurança de Árvore de Controles e API Flet 1.0.1:**
+   - Nunca inserir `None` dentro de `controls=[...]`.
+   - Validar assinaturas, enums e propriedades compatíveis exclusivamente com **Flet 1.0.1** (zero sintaxe legada de 0.x).
+   - Todo card ou componente financeiro novo deve ser testado automaticamente nos 3 estados extremos (`saldo == 0.0`, `saldo < 0.0` e `saldo > 0.0`) em Dark Mode e Light Mode.

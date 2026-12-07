@@ -17,6 +17,7 @@ Formulário Ultra-Rápido (< 5s) de Novo / Edição de Lançamento:
 from __future__ import annotations
 
 import asyncio
+import calendar
 import re
 import unicodedata
 import uuid
@@ -226,9 +227,11 @@ class LancamentoForm(ft.Column):
         self.caixinhas: list[dict] = []
         self.membros: list[dict] = []
         self.historico_memoria: list[dict] = []
+        self.pessoas_emprestimo: list[str] = []
 
         # Flags de controle de interação manual na sessão do modal
         self._pote_escolhido_manualmente: bool = bool(state.lancamento_id or state.pote_id)
+        self._previsao_retorno_manual: bool = bool(state.lancamento_id and state.emprestimo_previsao_retorno)
         self._ultimo_termo_autofill: str = ""
         self._formatando_valor: bool = False
         self._ultimo_valor_formatado: str = formatar_moeda_input(state.valor) if (state.valor and state.valor > 0) else ""
@@ -402,6 +405,17 @@ class LancamentoForm(ft.Column):
             self._potes_cache = potes_svc.carregar_potes() or []
         except Exception:
             self._potes_cache = []
+        try:
+            if hasattr(db, "listar_pessoas_emprestimo"):
+                self.pessoas_emprestimo = [
+                    str(p).strip()
+                    for p in (db.listar_pessoas_emprestimo() or [])
+                    if str(p).strip()
+                ]
+            else:
+                self.pessoas_emprestimo = []
+        except Exception:
+            self.pessoas_emprestimo = []
         self._carregar_resumo_potes_cache()
 
     # =========================================================================
@@ -980,6 +994,144 @@ class LancamentoForm(ft.Column):
         )
 
         # ---------------------------------------------------------------------
+        # 6.5 Empréstimo a Terceiros & Reembolso Automático (Somente Despesa)
+        # ---------------------------------------------------------------------
+        self.switch_emprestimo = ft.Switch(
+            label="Dinheiro emprestado / Terceiro",
+            value=bool(self.state.is_emprestimo),
+            active_color=T.PRIMARY,
+            height=30,
+            on_change=self._ao_mudar_switch_emprestimo,
+        )
+        self.txt_emprestimo_pessoa = ft.TextField(
+            label="Para quem? *",
+            hint_text="Ex: Esposa, João, Mãe...",
+            value=self.state.emprestimo_pessoa or "",
+            prefix_icon=ft.Icons.PERSON_OUTLINE_ROUNDED,
+            border_radius=10,
+            border_color=T.BORDER,
+            focused_border_color=T.PRIMARY,
+            text_size=13,
+            content_padding=pad(h=12, v=10),
+            on_change=self._ao_mudar_emprestimo_pessoa,
+        )
+        self.row_chips_pessoas_emprestimo = ft.Row(
+            spacing=6,
+            run_spacing=6,
+            wrap=True,
+            visible=False,
+        )
+        self.txt_previsao_retorno_label = ft.Text(
+            formatar_data_amigavel(self.state.emprestimo_previsao_retorno)
+            if self.state.emprestimo_previsao_retorno
+            else "Selecionar data prevista",
+            size=12,
+            weight=ft.FontWeight.BOLD,
+            color=T.TEXT_PRIMARY if self.state.emprestimo_previsao_retorno else T.TEXT_MUTED,
+        )
+        self.card_previsao_retorno = ft.Container(
+            content=ft.Row(
+                spacing=6,
+                tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Container(
+                        content=ft.Icon(ft.Icons.EVENT_AVAILABLE_ROUNDED, color=T.PRIMARY, size=14),
+                        padding=pad(all_=4),
+                        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
+                        border_radius=6,
+                    ),
+                    self.txt_previsao_retorno_label,
+                    ft.Icon(ft.Icons.ARROW_DROP_DOWN_ROUNDED, color=T.TEXT_MUTED, size=16),
+                ],
+            ),
+            padding=pad(h=8, v=6),
+            bgcolor=T.SURFACE,
+            border_radius=9,
+            border=borda(1, T.BORDER),
+            ink=True,
+            on_click=self._abrir_seletor_previsao_retorno,
+            tooltip="Clique para definir a previsão de retorno",
+        )
+        self.lbl_previsao_retorno_dica = ft.Text(
+            "",
+            size=10.5,
+            color=T.TEXT_MUTED,
+            expand=True,
+        )
+        self.banner_info_emprestimo = ft.Container(
+            padding=pad(h=10, v=6),
+            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08),
+            border_radius=8,
+            border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.25)),
+            content=ft.Row(
+                spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Icon(ft.Icons.INFO_OUTLINE_ROUNDED, color=T.PRIMARY, size=14),
+                    ft.Text(
+                        "Não entra nos 6 Potes nem nas categorias de gasto. "
+                        "Uma receita pendente de reembolso será criada automaticamente.",
+                        size=10.5,
+                        color=T.TEXT_PRIMARY,
+                        weight=ft.FontWeight.W_500,
+                        expand=True,
+                    ),
+                ],
+            ),
+        )
+        self.col_campos_emprestimo = ft.Column(
+            spacing=8,
+            tight=True,
+            visible=bool(self.state.is_emprestimo and self.state.eh_despesa and not self.state.eh_caixinha),
+            controls=[
+                self.txt_emprestimo_pessoa,
+                self.row_chips_pessoas_emprestimo,
+                ft.Column(
+                    spacing=4,
+                    tight=True,
+                    controls=[
+                        ft.Text(
+                            "Previsão de retorno",
+                            size=11.5,
+                            weight=ft.FontWeight.W_600,
+                            color=T.TEXT_MUTED,
+                        ),
+                        ft.Row(
+                            spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            wrap=True,
+                            controls=[
+                                self.card_previsao_retorno,
+                                self.lbl_previsao_retorno_dica,
+                            ],
+                        ),
+                    ],
+                ),
+                self.banner_info_emprestimo,
+            ],
+        )
+        self.sec_emprestimo = ft.Container(
+            padding=pad(h=10, v=6),
+            bgcolor=T.SURFACE_ALT,
+            border_radius=10,
+            border=borda(
+                1.2 if self.state.is_emprestimo else 1,
+                T.cor_com_opacidade(T.PRIMARY, 0.4) if self.state.is_emprestimo else T.BORDER,
+            ),
+            visible=bool(self.state.eh_despesa and not self.state.eh_caixinha),
+            content=ft.Column(
+                spacing=6,
+                tight=True,
+                controls=[
+                    self.switch_emprestimo,
+                    self.col_campos_emprestimo,
+                ],
+            ),
+        )
+        self._construir_chips_pessoas_emprestimo()
+
+        # ---------------------------------------------------------------------
         # 7. Grid Lado a Lado: Categoria + Subcategoria (Sempre Visíveis!)
         # ---------------------------------------------------------------------
         self.dd_categoria = ft.Dropdown(
@@ -1255,6 +1407,7 @@ class LancamentoForm(ft.Column):
             self.badge_desvinculo,
             self.row_fatura,
             self.row_parcelas,
+            self.sec_emprestimo,
             self.row_cat_subcat_grid,
             self.sec_potes,
             self.col_detalhes,
@@ -2090,6 +2243,7 @@ class LancamentoForm(ft.Column):
                     self.row_caixinha,
                     self.row_fatura,
                     self.row_parcelas,
+                    self.sec_emprestimo,
                     self.row_cat_subcat_grid,
                     self.sec_potes,
                     self.col_detalhes,
@@ -2251,6 +2405,7 @@ class LancamentoForm(ft.Column):
         self._atualizar_opcoes_conta_ou_cartao(atualizar_ui=False)
         self._atualizar_opcoes_caixinhas(atualizar_ui=False)
         self._atualizar_opcoes_fatura(atualizar_ui=False)
+        self._atualizar_previsao_retorno_automatica()
         self._sincronizar_estado_com_ui()
         self._sincronizar_competencia_potes(atualizar_ui=False)
         self._atualizar_faixa_resumo_pote(atualizar_ui=False)
@@ -2260,6 +2415,10 @@ class LancamentoForm(ft.Column):
     def _ao_mudar_competencia_pote6(self, nova_comp: Optional[date]) -> None:
         self.state.competencia_mes = nova_comp
         self._sincronizar_competencia_potes(atualizar_ui=True)
+        if self.state.is_emprestimo:
+            self._atualizar_previsao_retorno_automatica()
+            self._atualizar_ui_emprestimo()
+            self._safe_update(self.sec_emprestimo)
         self._notificar_mudanca()
 
     def _eh_pote6_selecionado(self) -> bool:
@@ -2829,6 +2988,7 @@ class LancamentoForm(ft.Column):
         is_transf = self.state.eh_transferencia
         is_credito = self.state.eh_credito
         is_caixinha = self.state.eh_caixinha
+        is_emp = bool(self.state.is_emprestimo and self.state.eh_despesa and not is_caixinha)
 
         self.row_conta.visible = (not is_caixinha)
         self.row_destino.visible = is_transf
@@ -2837,12 +2997,16 @@ class LancamentoForm(ft.Column):
         self.row_fatura.visible = is_credito
         self.row_parcelas.visible = is_credito
 
-        self.row_categoria.visible = not is_transf
-        self.row_subcategoria.visible = not is_transf
-        self.row_cat_subcat_grid.visible = not is_transf
+        self.row_categoria.visible = (not is_transf and not is_emp)
+        self.row_subcategoria.visible = (not is_transf and not is_emp)
+        self.row_cat_subcat_grid.visible = (not is_transf and not is_emp)
+        self.dd_categoria.label = "Categoria (opcional)" if is_emp else "Categoria *"
 
-        self.sec_potes.visible = self.state.eh_despesa
-        self.dd_regra.visible = self.state.eh_despesa
+        self.sec_potes.visible = (self.state.eh_despesa and not is_emp)
+        self.dd_regra.visible = (self.state.eh_despesa and not is_emp)
+
+        # Atualiza bloco de Empréstimo a Terceiros
+        self._atualizar_ui_emprestimo()
 
         # Atualiza chips de 1 clique
         self._construir_chips_membro()
@@ -2850,11 +3014,11 @@ class LancamentoForm(ft.Column):
         self._construir_chips_potes()
         self._atualizar_visibilidade_competencia_pote6(atualizar_ui=False)
 
-        # 5. Switches Fixa e Repetir: Ocultos em Transferência, Crédito e Caixinha
-        mostrar_rec = (not is_transf and not is_credito)
+        # 5. Switches Fixa e Repetir: Ocultos em Transferência, Crédito, Caixinha e Empréstimo
+        mostrar_rec = (not is_transf and not is_credito and not is_emp)
         self.switch_repetir.visible = not is_caixinha
         self.row_switches_recorrencia.visible = mostrar_rec
-        self.col_detalhes.visible = mostrar_rec or self.state.is_fixa or self.state.is_repetir
+        self.col_detalhes.visible = mostrar_rec or ((self.state.is_fixa or self.state.is_repetir) and not is_emp)
         self.switch_fixa.label = "Receita Fixa" if self.state.eh_receita else "Despesa Fixa"
 
         if self.state.is_fixa and not is_credito:
@@ -3360,7 +3524,7 @@ class LancamentoForm(ft.Column):
         elif self.state.is_repetir:
             self._atualizar_resumo_repetir(atualizar_ui=True)
 
-        if self.state.eh_despesa:
+        if self.state.eh_despesa and not self.state.is_emprestimo:
             self._agendar_simulacao_pote()
 
         self._notificar_mudanca()
@@ -3384,11 +3548,14 @@ class LancamentoForm(ft.Column):
         self.state.atualizar_data(dt)
         if hasattr(self, "seletor_competencia_pote6"):
             self.seletor_competencia_pote6.atualizar_data_ref(dt, atualizar_ui=False)
+        self._atualizar_previsao_retorno_automatica()
         self._sincronizar_estado_com_ui()
         self._sincronizar_competencia_potes(atualizar_ui=True)
         self._safe_update(self.card_seletor_data)
         self._safe_update(self.row_chips_data)
         self._safe_update(self.switch_status)
+        if hasattr(self, "sec_emprestimo") and self.state.is_emprestimo:
+            self._safe_update(self.sec_emprestimo)
         if hasattr(self, "seletor_competencia_pote6") and self.seletor_competencia_pote6.visible:
             self._safe_update(self.seletor_competencia_pote6)
         self._notificar_mudanca()
@@ -3398,11 +3565,14 @@ class LancamentoForm(ft.Column):
             self.state.atualizar_data(d)
             if hasattr(self, "seletor_competencia_pote6"):
                 self.seletor_competencia_pote6.atualizar_data_ref(d, atualizar_ui=False)
+            self._atualizar_previsao_retorno_automatica()
             self._sincronizar_estado_com_ui()
             self._sincronizar_competencia_potes(atualizar_ui=True)
             self._safe_update(self.card_seletor_data)
             self._safe_update(self.row_chips_data)
             self._safe_update(self.switch_status)
+            if hasattr(self, "sec_emprestimo") and self.state.is_emprestimo:
+                self._safe_update(self.sec_emprestimo)
             if hasattr(self, "seletor_competencia_pote6") and self.seletor_competencia_pote6.visible:
                 self._safe_update(self.seletor_competencia_pote6)
             self._notificar_mudanca()
@@ -3435,6 +3605,10 @@ class LancamentoForm(ft.Column):
         if self.state.eh_credito:
             self.state.cartao_id = self._obter_cartao_id(val)
             self._atualizar_opcoes_fatura(atualizar_ui=True)
+            if self.state.is_emprestimo:
+                self._atualizar_previsao_retorno_automatica()
+                self._atualizar_ui_emprestimo()
+                self._safe_update(self.sec_emprestimo)
             if self.state.cartao_id and self.cartoes:
                 k_sel = next((k for k in self.cartoes if str(k.get("id")) == str(self.state.cartao_id)), None)
                 if k_sel and k_sel.get("membro_id"):
@@ -3472,6 +3646,10 @@ class LancamentoForm(ft.Column):
             self.state.fatura_manual_mes = opt.get("mes")
             self.state.fatura_manual_ano = opt.get("ano")
         self._sincronizar_competencia_potes(atualizar_ui=True)
+        if self.state.is_emprestimo:
+            self._atualizar_previsao_retorno_automatica()
+            self._atualizar_ui_emprestimo()
+            self._safe_update(self.sec_emprestimo)
         self._notificar_mudanca()
 
     def _ao_mudar_modo_calculo_parcela(self, e):
@@ -3598,6 +3776,201 @@ class LancamentoForm(ft.Column):
             self.state.quantidade = 2
         self._atualizar_resumo_repetir()
         self._notificar_mudanca()
+
+    # =========================================================================
+    # EMPRÉSTIMO A TERCEIROS & REEMBOLSO AUTOMÁTICO
+    # =========================================================================
+    def _calcular_vencimento_fatura_atual(self) -> Optional[date]:
+        """Calcula a data de vencimento da fatura em que a compra (ou 1ª parcela) cairá."""
+        if not self.state.eh_credito:
+            return None
+
+        cartao_id = self._obter_cartao_id(self.state.cartao_id)
+        cartao = next(
+            (c for c in (self.cartoes or []) if str(c.get("id")) == str(cartao_id)),
+            None,
+        )
+        dia_fech = int((cartao or {}).get("dia_fechamento") or 1)
+        dia_venc = int((cartao or {}).get("dia_vencimento") or 10)
+
+        # 1. Fatura selecionada manualmente
+        if self.state.fatura_id:
+            cache = getattr(self, "_faturas_opcoes_cache", {}) or {}
+            opt = cache.get(str(self.state.fatura_id), {})
+            dv_opt = opt.get("data_vencimento")
+            if isinstance(dv_opt, str) and len(dv_opt) >= 10:
+                try:
+                    return datetime.fromisoformat(dv_opt[:10]).date()
+                except Exception:
+                    pass
+            elif isinstance(dv_opt, (date, datetime)):
+                return dv_opt if isinstance(dv_opt, date) else dv_opt.date()
+
+            m_man = opt.get("mes") or self.state.fatura_manual_mes
+            a_man = opt.get("ano") or self.state.fatura_manual_ano
+            if m_man and a_man:
+                try:
+                    m_i, a_i = int(m_man), int(a_man)
+                    ult = calendar.monthrange(a_i, m_i)[1]
+                    return date(a_i, m_i, min(dia_venc, ult))
+                except Exception:
+                    pass
+
+        # 2. Dedução automática pela data da compra + dia de fechamento/vencimento (Regra de Ouro)
+        d = self.state.data_selecionada or date.today()
+        ano_f, mes_f = d.year, d.month
+        if d.day >= dia_fech:
+            if mes_f == 12:
+                mes_f, ano_f = 1, ano_f + 1
+            else:
+                mes_f += 1
+
+        ano_v, mes_v = ano_f, mes_f
+        if dia_venc < dia_fech:
+            if mes_v == 12:
+                mes_v, ano_v = 1, ano_v + 1
+            else:
+                mes_v += 1
+
+        ult = calendar.monthrange(ano_v, mes_v)[1]
+        return date(ano_v, mes_v, min(dia_venc, ult))
+
+    def _atualizar_previsao_retorno_automatica(self, forcar: bool = False) -> None:
+        if not self.state.is_emprestimo or not self.state.eh_despesa:
+            return
+        if self.state.eh_credito:
+            if forcar or not self._previsao_retorno_manual or self.state.emprestimo_previsao_retorno is None:
+                dt_venc = self._calcular_vencimento_fatura_atual()
+                if dt_venc is not None:
+                    self.state.emprestimo_previsao_retorno = dt_venc
+
+    def _construir_chips_pessoas_emprestimo(self) -> None:
+        if not hasattr(self, "row_chips_pessoas_emprestimo"):
+            return
+        termo = _norm(self.state.emprestimo_pessoa)
+        pessoas = list(self.pessoas_emprestimo or [])
+        if termo:
+            filtradas = [p for p in pessoas if termo in _norm(p)]
+            if filtradas:
+                pessoas = filtradas
+        pessoas = pessoas[:8]
+
+        chips: list[ft.Control] = []
+        for nome in pessoas:
+            ativo = bool(termo and _norm(nome) == termo)
+            chips.append(
+                ft.Container(
+                    content=ft.Row(
+                        spacing=4,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Icon(
+                                ft.Icons.CHECK_ROUNDED if ativo else ft.Icons.PERSON_ROUNDED,
+                                size=12,
+                                color=T.ON_PRIMARY if ativo else T.PRIMARY,
+                            ),
+                            ft.Text(
+                                nome,
+                                size=11,
+                                weight=ft.FontWeight.BOLD if ativo else ft.FontWeight.W_500,
+                                color=T.ON_PRIMARY if ativo else T.TEXT_PRIMARY,
+                            ),
+                        ],
+                    ),
+                    padding=pad(h=9, v=4),
+                    bgcolor=T.PRIMARY if ativo else T.SURFACE,
+                    border_radius=12,
+                    border=borda(1, T.PRIMARY if ativo else T.BORDER),
+                    ink=True,
+                    on_click=lambda _, n=nome: self._selecionar_pessoa_emprestimo_chip(n),
+                )
+            )
+        self.row_chips_pessoas_emprestimo.controls = chips
+        self.row_chips_pessoas_emprestimo.visible = bool(chips)
+
+    def _selecionar_pessoa_emprestimo_chip(self, nome: str) -> None:
+        self.state.emprestimo_pessoa = str(nome or "").strip()
+        self.txt_emprestimo_pessoa.value = self.state.emprestimo_pessoa
+        self._construir_chips_pessoas_emprestimo()
+        self._safe_update(self.sec_emprestimo)
+        self._notificar_mudanca()
+
+    def _atualizar_ui_emprestimo(self) -> None:
+        if not hasattr(self, "sec_emprestimo"):
+            return
+        pode_emprestimo = bool(self.state.eh_despesa and not self.state.eh_caixinha)
+        if not pode_emprestimo and self.state.is_emprestimo:
+            self.state.is_emprestimo = False
+
+        ativo = bool(self.state.is_emprestimo and pode_emprestimo)
+        self.sec_emprestimo.visible = pode_emprestimo
+        self.switch_emprestimo.value = ativo
+        self.col_campos_emprestimo.visible = ativo
+        self.sec_emprestimo.border = borda(
+            1.2 if ativo else 1,
+            T.cor_com_opacidade(T.PRIMARY, 0.4) if ativo else T.BORDER,
+        )
+
+        if ativo:
+            self._atualizar_previsao_retorno_automatica()
+            if (self.txt_emprestimo_pessoa.value or "") != (self.state.emprestimo_pessoa or ""):
+                self.txt_emprestimo_pessoa.value = self.state.emprestimo_pessoa or ""
+            self._construir_chips_pessoas_emprestimo()
+            dt_prev = self.state.emprestimo_previsao_retorno
+            if dt_prev:
+                self.txt_previsao_retorno_label.value = formatar_data_amigavel(dt_prev)
+                self.txt_previsao_retorno_label.color = T.TEXT_PRIMARY
+            else:
+                self.txt_previsao_retorno_label.value = "Selecionar data prevista"
+                self.txt_previsao_retorno_label.color = T.TEXT_MUTED
+
+            if self.state.eh_credito:
+                self.lbl_previsao_retorno_dica.value = (
+                    "Alinhada ao vencimento da fatura (ajustável)"
+                    if not self._previsao_retorno_manual
+                    else "Data personalizada (ajustável)"
+                )
+            else:
+                self.lbl_previsao_retorno_dica.value = "Data prevista para receber de volta"
+
+    def _ao_mudar_switch_emprestimo(self, e) -> None:
+        ativo = bool(e.control.value) if (e and hasattr(e, "control") and e.control) else bool(self.switch_emprestimo.value)
+        self.state.alternar_emprestimo(ativo)
+        if ativo:
+            self._previsao_retorno_manual = False
+            self._atualizar_previsao_retorno_automatica(forcar=True)
+        self._sincronizar_estado_com_ui()
+        self._safe_update(self)
+        self._notificar_mudanca()
+
+    def _ao_mudar_emprestimo_pessoa(self, e) -> None:
+        texto = (e.control.value if (e and hasattr(e, "control") and e.control) else self.txt_emprestimo_pessoa.value) or ""
+        self.state.emprestimo_pessoa = texto
+        self._construir_chips_pessoas_emprestimo()
+        self._safe_update(self.row_chips_pessoas_emprestimo)
+        self._notificar_mudanca()
+
+    def _abrir_seletor_previsao_retorno(self, _=None) -> None:
+        def _ao_selecionar(d: date):
+            self.state.emprestimo_previsao_retorno = d
+            self._previsao_retorno_manual = True
+            self._atualizar_ui_emprestimo()
+            self._safe_update(self.sec_emprestimo)
+            self._notificar_mudanca()
+
+        data_base = (
+            self.state.emprestimo_previsao_retorno
+            or self._calcular_vencimento_fatura_atual()
+            or self.state.data_selecionada
+            or date.today()
+        )
+        abrir_seletor_data_modal(
+            page=self._page,
+            data_inicial=data_base,
+            on_select=_ao_selecionar,
+            titulo="Previsão de retorno",
+        )
 
     # =========================================================================
     # MODAIS INLINE (+): Conta/Cartão, Categoria e Subcategoria

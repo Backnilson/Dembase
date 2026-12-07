@@ -13670,140 +13670,116 @@ def _sanitizar_dembox_lancamento(dados: dict, subtipo_atual: Optional[str] = Non
             dados["forma_movimentacao"] = "Caixinha"
 
 
+def _sanitizar_emprestimo_lancamento(dados: dict) -> tuple[bool, str, Any]:
+    """
+    Normaliza campos de empréstimo em `dados`, remove a chave auxiliar
+    `emprestimo_previsao_retorno` (não é coluna em public.lancamentos) e garante
+    que despesas marcadas como `is_emprestimo=True` não sejam vinculadas a Pote/Regra.
+    """
+    from core.emprestimos import normalizar_pessoa_emprestimo
+
+    previsao = dados.pop("emprestimo_previsao_retorno", None)
+    is_emp = bool(dados.get("is_emprestimo"))
+    tipo = str(dados.get("tipo") or "").strip().lower()
+    if is_emp and (not tipo or tipo.startswith("desp")):
+        pessoa = normalizar_pessoa_emprestimo(dados.get("emprestimo_pessoa"))
+        dados["is_emprestimo"] = True
+        dados["is_reembolso"] = False
+        dados["emprestimo_pessoa"] = pessoa or None
+        dados["pote_id"] = None
+        dados["regra"] = None
+        return True, pessoa, previsao
+    if "is_emprestimo" in dados:
+        dados["is_emprestimo"] = False
+    if "emprestimo_pessoa" in dados and not dados.get("is_reembolso"):
+        dados["emprestimo_pessoa"] = normalizar_pessoa_emprestimo(dados.get("emprestimo_pessoa")) or None
+    return False, "", previsao
+
+
+def _resolver_conta_reembolso_cartao(cartao_id: str | None) -> str | None:
+    if not cartao_id:
+        return None
+    try:
+        c = obter_cartao(str(cartao_id))
+        if isinstance(c, dict) and c.get("conta_debito_id"):
+            return str(c["conta_debito_id"])
+    except Exception:
+        pass
+    return None
+
+
+def _criar_reembolsos_vinculados(
+    saidas: list[dict],
+    *,
+    pessoa: str,
+    descricao: str | None,
+    previsao_retorno: Any = None,
+    conta_id: str | None = None,
+    cartao_id: str | None = None,
+    forma_movimentacao: str | None = None,
+    user_id: str | None = None,
+    perfil_id: str | None = None,
+    membro_id: str | None = None,
+    hora: int = 12,
+) -> list[dict]:
+    """Gera e insere no Supabase as receitas pendentes de reembolso vinculadas às saídas."""
+    from core.emprestimos import gerar_payloads_reembolso
+
+    conta_res = conta_id or _resolver_conta_reembolso_cartao(cartao_id)
+    payloads = gerar_payloads_reembolso(
+        pessoa=pessoa,
+        descricao=descricao,
+        saidas=saidas,
+        previsao_retorno=previsao_retorno,
+        conta_id=conta_res,
+        forma_movimentacao=forma_movimentacao,
+        user_id=user_id,
+        perfil_id=perfil_id,
+        membro_id=membro_id,
+        hora=hora,
+    )
+    if not payloads:
+        return []
+    resp_r = supabase.table("lancamentos").insert(payloads).execute()
+    return (resp_r.data or []) if resp_r else []
+
+
 def criar_lancamento(dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     """Insere um lançamento. O trigger no banco define o status automático."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     invalidar_cache('lancamentos')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     user = usuario_atual()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    payload = dict(dados or {})
     if user:
+        payload.setdefault("user_id", user.id)
+        payload.setdefault("perfil_id", user.id)
 
+    is_emp, pessoa_emp, previsao_retorno = _sanitizar_emprestimo_lancamento(payload)
+    _sanitizar_regra_lancamento(payload)
+    _sanitizar_dembox_lancamento(payload)
+    payload.setdefault("fonte_importacao", "manual")
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-        dados.setdefault("user_id", user.id)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        dados.setdefault("perfil_id", user.id)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    _sanitizar_regra_lancamento(dados)
-    _sanitizar_dembox_lancamento(dados)
-
-
-
-    dados.setdefault("fonte_importacao", "manual")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("lancamentos").insert(dados).execute()
+    resp = supabase.table("lancamentos").insert(payload).execute()
+    if is_emp and resp and resp.data:
+        saidas_criadas = resp.data if isinstance(resp.data, list) else [resp.data]
+        try:
+            _criar_reembolsos_vinculados(
+                saidas_criadas,
+                pessoa=pessoa_emp,
+                descricao=payload.get("descricao"),
+                previsao_retorno=previsao_retorno,
+                conta_id=payload.get("conta_id"),
+                cartao_id=payload.get("cartao_id"),
+                forma_movimentacao=payload.get("forma_movimentacao"),
+                user_id=payload.get("user_id"),
+                perfil_id=payload.get("perfil_id"),
+                membro_id=payload.get("membro_id"),
+                hora=int(payload.get("hora") or 12),
+            )
+            for _k in ("contas", "faturas", "potes_resumo", "dashboard", "calendario"):
+                invalidar_cache(_k)
+        except Exception as ex_reemb:
+            print(f"[SupabaseClient] Aviso ao criar reembolso vinculado: {ex_reemb}")
+    return resp
 
 
 
@@ -14510,10 +14486,12 @@ def atualizar_lancamento(lancamento_id: str, dados: dict):
     invalidar_cache('potes_resumo')
     invalidar_cache('dashboard')
     invalidar_cache('calendario')
-    _sanitizar_regra_lancamento(dados)
+    payload_in = dict(dados or {})
+    _is_emp_upd, _pessoa_emp_upd, previsao_retorno = _sanitizar_emprestimo_lancamento(payload_in)
+    _sanitizar_regra_lancamento(payload_in)
     cid_anterior = None
     subtipo_anterior = None
-    if "caixinha_id" in dados or "forma_movimentacao" in dados or "subtipo" in dados:
+    if "caixinha_id" in payload_in or "forma_movimentacao" in payload_in or "subtipo" in payload_in:
         try:
             _ant = supabase.table("lancamentos").select("caixinha_id, subtipo").eq("id", str(lancamento_id)).maybe_single().execute()
             _ant_data = (_ant.data or {}) if _ant else {}
@@ -14524,22 +14502,82 @@ def atualizar_lancamento(lancamento_id: str, dados: dict):
             subtipo_anterior = None
     eh_prov_atual = (
         str(subtipo_anterior or "").strip().lower() == "provisionamento"
-        or str(dados.get("subtipo") or "").strip().lower() == "provisionamento"
+        or str(payload_in.get("subtipo") or "").strip().lower() == "provisionamento"
     )
-    if eh_prov_atual and cid_anterior and "caixinha_id" in dados and not str(dados.get("caixinha_id") or "").strip():
+    if eh_prov_atual and cid_anterior and "caixinha_id" in payload_in and not str(payload_in.get("caixinha_id") or "").strip():
         # Provisão de DemBox nunca pode perder o caixinha_id ao editar data, conta, forma ou status
-        dados["caixinha_id"] = cid_anterior
-    _sanitizar_dembox_lancamento(dados, subtipo_atual=subtipo_anterior)
-    payload_upd = _sanitizar_payload_update(dados)
+        payload_in["caixinha_id"] = cid_anterior
+    _sanitizar_dembox_lancamento(payload_in, subtipo_atual=subtipo_anterior)
+    payload_upd = _sanitizar_payload_update(payload_in)
     q_upd = supabase.table("lancamentos").update(payload_upd).eq("id", str(lancamento_id))
     resp = _aplicar_filtro_dono(q_upd).execute()
-    if cid_anterior and str(cid_anterior) != str(dados.get("caixinha_id") or ""):
+
+    # Sincroniza receita de reembolso vinculada enquanto estiver Pendente (nunca altera Pago)
+    if any(k in payload_in for k in ("valor", "emprestimo_pessoa", "data", "descricao", "is_emprestimo")) or previsao_retorno is not None:
+        try:
+            from core.emprestimos import montar_descricao_reembolso, normalizar_pessoa_emprestimo
+
+            q_reemb = (
+                supabase.table("lancamentos")
+                .select("id, descricao, emprestimo_pessoa, parcela_atual, total_parcelas, status")
+                .eq("emprestimo_origem_id", str(lancamento_id))
+                .eq("is_reembolso", True)
+                .eq("status", "Pendente")
+            )
+            reembs = (_aplicar_filtro_dono(q_reemb).execute().data) or []
+            row_atualizada = (resp.data[0] if resp and isinstance(resp.data, list) and resp.data else {})
+            for r in reembs:
+                upd_reemb: dict[str, Any] = {}
+                if "valor" in payload_in and payload_in.get("valor") is not None:
+                    upd_reemb["valor"] = round(float(payload_in["valor"]), 2)
+                if "emprestimo_pessoa" in payload_in:
+                    upd_reemb["emprestimo_pessoa"] = normalizar_pessoa_emprestimo(payload_in.get("emprestimo_pessoa")) or None
+                if previsao_retorno is not None:
+                    dt_iso = (
+                        previsao_retorno.isoformat()
+                        if hasattr(previsao_retorno, "isoformat")
+                        else str(previsao_retorno)[:10]
+                    )
+                    if dt_iso:
+                        upd_reemb["data"] = dt_iso
+                        upd_reemb["data_vencimento"] = dt_iso
+                elif "data" in payload_in and payload_in.get("data"):
+                    dt_raw = payload_in["data"]
+                    dt_iso = dt_raw.isoformat() if hasattr(dt_raw, "isoformat") else str(dt_raw)[:10]
+                    if dt_iso:
+                        upd_reemb["data"] = dt_iso
+                        upd_reemb["data_vencimento"] = dt_iso
+                if "emprestimo_pessoa" in payload_in or "descricao" in payload_in:
+                    pessoa_ef = (
+                        upd_reemb.get("emprestimo_pessoa")
+                        if "emprestimo_pessoa" in upd_reemb
+                        else (row_atualizada.get("emprestimo_pessoa") or r.get("emprestimo_pessoa") or "")
+                    )
+                    desc_ef = payload_in.get("descricao") or row_atualizada.get("descricao") or ""
+                    upd_reemb["descricao"] = montar_descricao_reembolso(
+                        pessoa_ef,
+                        desc_ef,
+                        parcela_atual=r.get("parcela_atual"),
+                        total_parcelas=r.get("total_parcelas"),
+                    )
+                if upd_reemb:
+                    q_u = (
+                        supabase.table("lancamentos")
+                        .update(upd_reemb)
+                        .eq("id", str(r["id"]))
+                        .eq("status", "Pendente")
+                    )
+                    _aplicar_filtro_dono(q_u).execute()
+        except Exception as ex_sync:
+            print(f"[SupabaseClient] Aviso ao sincronizar reembolso pendente de {lancamento_id}: {ex_sync}")
+
+    if cid_anterior and str(cid_anterior) != str(payload_in.get("caixinha_id") or ""):
         # Desvinculo/troca: estorna o consumo no saldo do DemBox de origem
         try:
             recalcular_saldo_caixinha(str(cid_anterior))
         except Exception:
             pass
-    cid_alvo = dados.get("caixinha_id")
+    cid_alvo = payload_in.get("caixinha_id")
     if not cid_alvo and resp and resp.data and isinstance(resp.data, list):
         cid_alvo = resp.data[0].get("caixinha_id")
     if cid_alvo:
@@ -14610,6 +14648,19 @@ def deletar_lancamento(lancamento_id: str):
     except Exception:
         cid_alvo = None
 
+    # Remove reembolsos vinculados ainda Pendentes (preserva se já estiver Pago)
+    try:
+        q_reemb_del = (
+            supabase.table("lancamentos")
+            .delete()
+            .eq("emprestimo_origem_id", str(lancamento_id))
+            .eq("is_reembolso", True)
+            .eq("status", "Pendente")
+        )
+        _aplicar_filtro_dono(q_reemb_del).execute()
+    except Exception as ex_reemb:
+        print(f"[SupabaseClient] Aviso ao remover reembolso pendente de {lancamento_id}: {ex_reemb}")
+
     q_del = supabase.table("lancamentos").delete().eq("id", lancamento_id)
     resp = _aplicar_filtro_dono(q_del).execute()
 
@@ -14620,6 +14671,8 @@ def deletar_lancamento(lancamento_id: str):
             pass
 
     invalidar_cache('lancamentos')
+    invalidar_cache('cartoes')
+    invalidar_cache('faturas')
     invalidar_cache('contas')
     invalidar_cache('caixinhas')
     invalidar_cache('resumo_caixinhas')
@@ -15650,176 +15703,80 @@ def criar_lancamento_recorrente(
 
 
 
-    if user and "user_id" not in dados:
+    payload = dict(dados or {})
+    if user and "user_id" not in payload:
+        payload["user_id"] = user.id
+    if user and "perfil_id" not in payload:
+        payload["perfil_id"] = user.id
 
-
-
-        dados["user_id"] = user.id
-
-
-
-    _sanitizar_regra_lancamento(dados)
-    _sanitizar_dembox_lancamento(dados)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    is_emp, pessoa_emp, previsao_retorno = _sanitizar_emprestimo_lancamento(payload)
+    _sanitizar_regra_lancamento(payload)
+    _sanitizar_dembox_lancamento(payload)
 
     params = {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        "p_dados": dados,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        "p_dados": payload,
         "p_modo": modo,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         "p_frequencia": frequencia,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         "p_quantidade": quantidade,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         "p_valor_modo": valor_modo,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     resp = supabase.rpc("criar_lancamento_com_recorrencia", params).execute()
+    res = resp.data if isinstance(resp.data, dict) else (resp.data or {})
 
+    if is_emp and isinstance(res, dict):
+        serie_id = res.get("serie_id")
+        saidas_criadas: list[dict] = []
+        try:
+            if serie_id:
+                q_mark = (
+                    supabase.table("lancamentos")
+                    .update({
+                        "is_emprestimo": True,
+                        "is_reembolso": False,
+                        "emprestimo_pessoa": pessoa_emp or None,
+                        "pote_id": None,
+                        "regra": None,
+                    })
+                    .eq("serie_id", str(serie_id))
+                )
+                _aplicar_filtro_dono(q_mark).execute()
 
+                q_sel = (
+                    supabase.table("lancamentos")
+                    .select(
+                        "id, valor, data, data_vencimento, fatura_id, cartao_id, conta_id, "
+                        "descricao, parcela_atual, total_parcelas, forma_movimentacao, membro_id, hora, "
+                        "faturas(data_vencimento)"
+                    )
+                    .eq("serie_id", str(serie_id))
+                    .order("parcela_atual")
+                    .order("data")
+                )
+                saidas_criadas = (_aplicar_filtro_dono(q_sel).execute().data) or []
 
+            if saidas_criadas:
+                reembs = _criar_reembolsos_vinculados(
+                    saidas_criadas,
+                    pessoa=pessoa_emp,
+                    descricao=payload.get("descricao"),
+                    previsao_retorno=previsao_retorno,
+                    conta_id=payload.get("conta_id"),
+                    cartao_id=payload.get("cartao_id"),
+                    forma_movimentacao=payload.get("forma_movimentacao"),
+                    user_id=payload.get("user_id"),
+                    perfil_id=payload.get("perfil_id"),
+                    membro_id=payload.get("membro_id"),
+                    hora=int(payload.get("hora") or 12),
+                )
+                res["reembolsos_criados"] = len(reembs)
+        except Exception as ex_emp:
+            print(f"[SupabaseClient] Aviso ao vincular empréstimo/reembolsos na série {serie_id}: {ex_emp}")
 
+        for _k in ("lancamentos", "cartoes", "faturas", "contas", "potes_resumo", "dashboard", "calendario"):
+            invalidar_cache(_k)
 
-
-
-
-
-
-
-
-
-
-
-    return resp.data or {}
+    return res
 
 
 
@@ -16345,181 +16302,38 @@ def atualizar_serie(serie_id: str, dados: dict, a_partir_de: str = None) -> dict
 
 
 def excluir_serie(serie_id: str, a_partir_de: str = None) -> dict:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     """
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     Exclui lançamentos de uma série. Se a_partir_de for informado,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     exclui apenas os lançamentos a partir daquela data (ex: 'este e os próximos').
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    Remove automaticamente receitas de reembolso vinculadas que ainda estejam Pendentes.
     """
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    try:
+        q_ids = supabase.table("lancamentos").select("id").eq("serie_id", str(serie_id))
+        if a_partir_de:
+            q_ids = q_ids.gte("data", str(a_partir_de))
+        rows_ids = (_aplicar_filtro_dono(q_ids).execute().data) or []
+        origem_ids = [str(r["id"]) for r in rows_ids if r.get("id")]
+        if origem_ids:
+            q_del_r = (
+                supabase.table("lancamentos")
+                .delete()
+                .in_("emprestimo_origem_id", origem_ids)
+                .eq("is_reembolso", True)
+                .eq("status", "Pendente")
+            )
+            _aplicar_filtro_dono(q_del_r).execute()
+    except Exception as ex_reemb:
+        print(f"[SupabaseClient] Aviso ao remover reembolsos pendentes da série {serie_id}: {ex_reemb}")
 
     params = {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         "p_serie_id": serie_id,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     if a_partir_de:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         params["p_a_partir_de"] = a_partir_de
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     resp = supabase.rpc("excluir_serie", params).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    for _k in ("lancamentos", "cartoes", "faturas", "contas", "potes_resumo", "dashboard", "calendario"):
+        invalidar_cache(_k)
     return resp.data or {}
 
 
@@ -34287,10 +34101,13 @@ def listar_boxes_fatura(
     pagos: dict[str, float] = {}
     desp_tot_por_fat: dict[str, int] = {}
     desp_pagas_por_fat: dict[str, int] = {}
+    emp_origem_para_fat: dict[str, str] = {}
+    reemb_pendente_por_fat: dict[str, float] = {}
+    reemb_pessoas_por_fat: dict[str, list[str]] = {}
     if fat_ids:
         pgs = (
             supabase.table("lancamentos")
-            .select("fatura_id, valor, tipo, subtipo, status")
+            .select("id, fatura_id, valor, tipo, subtipo, status, is_emprestimo, emprestimo_pessoa")
             .in_("fatura_id", fat_ids)
             .execute()
             .data
@@ -34308,11 +34125,40 @@ def listar_boxes_fatura(
                 desp_tot_por_fat[fid] = desp_tot_por_fat.get(fid, 0) + 1
                 if st == "Pago":
                     desp_pagas_por_fat[fid] = desp_pagas_por_fat.get(fid, 0) + 1
+                if bool(r.get("is_emprestimo")) and r.get("id"):
+                    emp_origem_para_fat[str(r["id"])] = str(fid)
+
+        if emp_origem_para_fat:
+            try:
+                q_reembs = (
+                    supabase.table("lancamentos")
+                    .select("emprestimo_origem_id, valor, emprestimo_pessoa, status")
+                    .in_("emprestimo_origem_id", list(emp_origem_para_fat.keys()))
+                    .eq("is_reembolso", True)
+                    .eq("status", "Pendente")
+                )
+                reembs_fat = (_aplicar_filtro_dono(q_reembs).execute().data) or []
+                for rb in reembs_fat:
+                    orig_id = str(rb.get("emprestimo_origem_id") or "")
+                    fid_rb = emp_origem_para_fat.get(orig_id)
+                    if not fid_rb:
+                        continue
+                    reemb_pendente_por_fat[fid_rb] = round(
+                        reemb_pendente_por_fat.get(fid_rb, 0.0) + float(rb.get("valor") or 0),
+                        2,
+                    )
+                    p_nome = str(rb.get("emprestimo_pessoa") or "").strip()
+                    if p_nome:
+                        reemb_pessoas_por_fat.setdefault(fid_rb, []).append(p_nome)
+            except Exception as ex_rb:
+                print(f"[SupabaseClient] Aviso ao agregar reembolsos pendentes de faturas: {ex_rb}")
     for f in faturas or []:
         fid = f.get("id")
         f["valor_pago_parcial"] = pagos.get(fid, 0.0)
         tot_d = desp_tot_por_fat.get(fid, 0)
         f["todas_despesas_pagas"] = (tot_d > 0 and desp_pagas_por_fat.get(fid, 0) == tot_d)
+        f["reembolso_pendente"] = round(reemb_pendente_por_fat.get(fid, 0.0), 2)
+        f["reembolso_pessoas"] = list(dict.fromkeys(reemb_pessoas_por_fat.get(fid, [])))
     movs = (
         supabase.table("dembox_fatura_movs")
         .select("*")
@@ -34526,3 +34372,390 @@ def confirmar_repasse_trabalho_rpc(
     for tipo_cache in ("lancamentos", "contas", "potes_resumo", "dashboard", "calendario", "perfis_trabalho"):
         invalidar_cache(tipo_cache)
     return resp.data if isinstance(resp.data, dict) else {"lancamento_id": str(lancamento_id), "status": "Pago"}
+
+
+# =============================================================================
+# EMPRÉSTIMO A TERCEIROS & REEMBOLSOS AUTOMÁTICOS (migration 051)
+# =============================================================================
+
+def listar_pessoas_emprestimo() -> list[str]:
+    """
+    Retorna a lista deduplicada de nomes de terceiros já utilizados em empréstimos
+    ou reembolsos do usuário atual (ordenados dos mais recentes para os mais antigos).
+    """
+    from core.emprestimos import normalizar_pessoa_emprestimo
+
+    try:
+        q = (
+            supabase.table("lancamentos")
+            .select("emprestimo_pessoa")
+            .not_.is_("emprestimo_pessoa", "null")
+            .order("criado_em", desc=True)
+            .limit(200)
+        )
+        rows = (_aplicar_filtro_dono(q).execute().data) or []
+    except Exception as ex:
+        print(f"[SupabaseClient] Aviso em listar_pessoas_emprestimo: {ex}")
+        return []
+
+    vistas: set[str] = set()
+    nomes: list[str] = []
+    for r in rows:
+        nome = normalizar_pessoa_emprestimo(r.get("emprestimo_pessoa"))
+        if not nome:
+            continue
+        chave = nome.casefold()
+        if chave not in vistas:
+            vistas.add(chave)
+            nomes.append(nome)
+    return nomes
+
+
+def obter_resumo_emprestimos_relatorio(
+    data_inicio: str | None = None,
+    data_fim: str | None = None,
+) -> dict:
+    """
+    Retorna o consolidado de Empréstimos & Reembolsos para a seção de Relatórios,
+    agrupado por pessoa (`core.emprestimos.agrupar_emprestimos_por_pessoa`).
+    """
+    from core.emprestimos import agrupar_emprestimos_por_pessoa
+
+    try:
+        q = (
+            supabase.table("lancamentos")
+            .select(
+                "id, descricao, valor, data, data_vencimento, data_pagamento, status, "
+                "is_reembolso, emprestimo_pessoa, emprestimo_origem_id, "
+                "parcela_atual, total_parcelas, conta_id"
+            )
+            .eq("is_reembolso", True)
+            .order("data_vencimento")
+        )
+        rows = (_aplicar_filtro_dono(q).execute().data) or []
+        return agrupar_emprestimos_por_pessoa(rows, data_inicio=data_inicio, data_fim=data_fim)
+    except Exception as ex:
+        print(f"[SupabaseClient] Aviso em obter_resumo_emprestimos_relatorio: {ex}")
+        return {
+            "total_a_receber": 0.0,
+            "qtd_pendentes": 0,
+            "recebido_no_periodo": 0.0,
+            "qtd_recebidos_periodo": 0,
+            "pessoas": [],
+        }
+
+
+# =============================================================================
+# PLANO DE ONDAS & DEMBOX PONTE DE ONDA (migration 052)
+# =============================================================================
+
+def _clamp_dias_ponte_db(dias: int | None, padrao: int = 3) -> int:
+    try:
+        v = int(dias if dias is not None else padrao)
+    except (TypeError, ValueError):
+        v = padrao
+    return max(1, min(5, v))
+
+
+def obter_ondas_config_mes(
+    ano: int,
+    mes: int,
+    page=None,
+    forcar_atualizacao: bool = False,
+) -> dict:
+    """
+    Lê a configuração mensal do Plano de Ondas (alocações manuais e Ponte da Virada)
+    na tabela public.ondas_config_mensal com fallback seguro para storage/page.session.
+    """
+    from core import storage as _storage
+
+    a = int(ano)
+    m = max(1, min(12, int(mes)))
+    sub_k = f"{a:04d}_{m:02d}"
+
+    if not forcar_atualizacao:
+        cached = obter_cache("ondas_config", subchave=sub_k)
+        if isinstance(cached, dict):
+            return {
+                "ano": a,
+                "mes": m,
+                "alocacoes_manuais": dict(cached.get("alocacoes_manuais") or {}),
+                "ponte_virada_ativa": bool(cached.get("ponte_virada_ativa", False)),
+                "ponte_virada_dias": _clamp_dias_ponte_db(cached.get("ponte_virada_dias", 3)),
+                "origem": cached.get("origem", "cache"),
+            }
+
+    user = usuario_atual()
+    uid = str(user.id) if user and getattr(user, "id", None) else None
+    local_cfg = _storage.obter_ondas_config_local(page, a, m, user_id=uid)
+
+    try:
+        q = (
+            supabase.table("ondas_config_mensal")
+            .select("alocacoes_manuais, ponte_virada_ativa, ponte_virada_dias")
+            .eq("ano", a)
+            .eq("mes", m)
+            .limit(1)
+        )
+        rows = (_aplicar_filtro_dono(q).execute().data) or []
+        if rows:
+            row = rows[0]
+            alocs = row.get("alocacoes_manuais")
+            res = {
+                "ano": a,
+                "mes": m,
+                "alocacoes_manuais": dict(alocs) if isinstance(alocs, dict) else {},
+                "ponte_virada_ativa": bool(row.get("ponte_virada_ativa", False)),
+                "ponte_virada_dias": _clamp_dias_ponte_db(row.get("ponte_virada_dias", 3)),
+                "origem": "supabase",
+            }
+            _storage.salvar_ondas_config_local_sync(
+                page,
+                a,
+                m,
+                alocacoes_manuais=res["alocacoes_manuais"],
+                ponte_virada_ativa=res["ponte_virada_ativa"],
+                ponte_virada_dias=res["ponte_virada_dias"],
+                user_id=uid,
+            )
+            salvar_cache("ondas_config", res, subchave=sub_k, ttl=TTL_CADASTROS_BASE)
+            return res
+    except Exception as ex:
+        print(f"[SupabaseClient] Aviso em obter_ondas_config_mes (usando fallback local): {ex}")
+
+    res_local = {
+        "ano": a,
+        "mes": m,
+        "alocacoes_manuais": dict(local_cfg.get("alocacoes_manuais") or {}),
+        "ponte_virada_ativa": bool(local_cfg.get("ponte_virada_ativa", False)),
+        "ponte_virada_dias": _clamp_dias_ponte_db(local_cfg.get("ponte_virada_dias", 3)),
+        "origem": "local",
+    }
+    salvar_cache("ondas_config", res_local, subchave=sub_k, ttl=TTL_CADASTROS_BASE)
+    return res_local
+
+
+def salvar_ondas_config_mes(
+    ano: int,
+    mes: int,
+    alocacoes_manuais: dict | None = None,
+    ponte_virada_ativa: bool | None = None,
+    ponte_virada_dias: int | None = None,
+    page=None,
+) -> dict:
+    """
+    Salva (upsert idempotente) a configuração mensal do Plano de Ondas em
+    public.ondas_config_mensal com fallback seguro para storage/page.session.
+    """
+    from datetime import datetime, timezone
+    from core import storage as _storage
+
+    a = int(ano)
+    m = max(1, min(12, int(mes)))
+    sub_k = f"{a:04d}_{m:02d}"
+
+    atual = obter_ondas_config_mes(a, m, page=page, forcar_atualizacao=False)
+    novas_alocs = (
+        {str(k): str(v) for k, v in alocacoes_manuais.items() if k and v}
+        if isinstance(alocacoes_manuais, dict)
+        else dict(atual.get("alocacoes_manuais") or {})
+    )
+    nova_ativa = (
+        bool(ponte_virada_ativa)
+        if ponte_virada_ativa is not None
+        else bool(atual.get("ponte_virada_ativa", False))
+    )
+    novos_dias = (
+        _clamp_dias_ponte_db(ponte_virada_dias)
+        if ponte_virada_dias is not None
+        else _clamp_dias_ponte_db(atual.get("ponte_virada_dias", 3))
+    )
+
+    user = usuario_atual()
+    uid = str(user.id) if user and getattr(user, "id", None) else None
+
+    _storage.salvar_ondas_config_local_sync(
+        page,
+        a,
+        m,
+        alocacoes_manuais=novas_alocs,
+        ponte_virada_ativa=nova_ativa,
+        ponte_virada_dias=novos_dias,
+        user_id=uid,
+    )
+
+    origem = "local"
+    if uid:
+        payload = {
+            "user_id": uid,
+            "ano": a,
+            "mes": m,
+            "alocacoes_manuais": novas_alocs,
+            "ponte_virada_ativa": nova_ativa,
+            "ponte_virada_dias": novos_dias,
+            "atualizado_em": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            supabase.table("ondas_config_mensal").upsert(
+                payload, on_conflict="user_id,ano,mes"
+            ).execute()
+            origem = "supabase"
+        except Exception as ex:
+            print(f"[SupabaseClient] Aviso em salvar_ondas_config_mes (mantido no fallback local): {ex}")
+
+    res = {
+        "ano": a,
+        "mes": m,
+        "alocacoes_manuais": novas_alocs,
+        "ponte_virada_ativa": nova_ativa,
+        "ponte_virada_dias": novos_dias,
+        "origem": origem,
+    }
+    invalidar_cache("ondas_config")
+    salvar_cache("ondas_config", res, subchave=sub_k, ttl=TTL_CADASTROS_BASE)
+    return res
+
+
+def garantir_dembox_ponte(
+    ano: int,
+    mes: int,
+    onda_destino_id: str,
+    label_data: str,
+    valor: float,
+    conta_id: str | None = None,
+    data_aporte: str | None = None,
+) -> dict:
+    """
+    Cria (de forma 100% idempotente) ou reutiliza a DemBox Ponte de Onda para a onda alvo
+    e injeta imediatamente o aporte com status='Pago'.
+
+    Identificação canônica:
+      origem_sistema = f"ponte_onda:{ano:04d}-{mes:02d}:{onda_destino_id}"
+      nome = f"Ponte · Onda {label_data}"
+    """
+    from datetime import date as _date
+
+    v = round(float(valor or 0.0), 2)
+    if v <= 0.005:
+        return {"sucesso": False, "erro": "Valor da reserva deve ser maior que zero."}
+
+    a = int(ano)
+    m = max(1, min(12, int(mes)))
+    oid = str(onda_destino_id or "").strip()
+    lbl = str(label_data or "").strip() or f"{m:02d}/{a}"
+    chave_origem = f"ponte_onda:{a:04d}-{m:02d}:{oid}"
+    nome_ponte = f"Ponte · Onda {lbl}"
+    dt_aporte = str(data_aporte or _date.today().isoformat())[:10]
+
+    existente = None
+    suporta_origem_sistema = True
+
+    # 1. Busca idempotente por origem_sistema
+    try:
+        q = (
+            supabase.table("caixinhas_teto")
+            .select("*")
+            .eq("ativo", True)
+            .eq("origem_sistema", chave_origem)
+            .limit(1)
+        )
+        rows = (_aplicar_filtro_dono(q).execute().data) or []
+        if rows:
+            existente = rows[0]
+    except Exception:
+        suporta_origem_sistema = False
+
+    # 2. Fallback de busca por nome canônico
+    if not existente:
+        try:
+            q_nome = (
+                supabase.table("caixinhas_teto")
+                .select("*")
+                .eq("ativo", True)
+                .eq("nome", nome_ponte)
+                .limit(1)
+            )
+            rows_n = (_aplicar_filtro_dono(q_nome).execute().data) or []
+            if rows_n:
+                existente = rows_n[0]
+        except Exception as ex_n:
+            print(f"[SupabaseClient] Aviso busca fallback DemBox Ponte: {ex_n}")
+
+    criada = False
+    if not existente:
+        dados_criacao = {
+            "nome": nome_ponte,
+            "valor_meta": v,
+            "modalidade": "provisao_mensal",
+            "tipo_box": "padrao",
+            "recorrente": False,
+            "icone": "savings",
+            "cor": "#0EA5E9",
+            "conta_id": conta_id or None,
+            "data_provisao": dt_aporte,
+            "aporte_inicial": 0.0,
+        }
+        if suporta_origem_sistema:
+            dados_criacao["origem_sistema"] = chave_origem
+
+        try:
+            existente = criar_caixinha(dados_criacao)
+            criada = True
+        except Exception:
+            if "origem_sistema" in dados_criacao:
+                dados_criacao.pop("origem_sistema", None)
+                existente = criar_caixinha(dados_criacao)
+                criada = True
+            else:
+                raise
+    else:
+        cid_ex = str(existente.get("id") or "")
+        meta_atual = float(existente.get("valor_meta") or 0.0)
+        saldo_atual = float(existente.get("saldo_atual") or 0.0)
+        nova_meta = round(max(meta_atual, saldo_atual + v), 2)
+        upd = {}
+        if nova_meta > meta_atual + 0.005:
+            upd["valor_meta"] = nova_meta
+        if suporta_origem_sistema and not existente.get("origem_sistema"):
+            upd["origem_sistema"] = chave_origem
+        if upd and cid_ex:
+            try:
+                atualizar_caixinha(cid_ex, upd)
+            except Exception:
+                pass
+
+    cid = str((existente or {}).get("id") or "")
+    if not cid:
+        return {"sucesso": False, "erro": "Não foi possível criar ou localizar a DemBox Ponte."}
+
+    res_aporte = injetar_saldo_caixinha(
+        caixinha_id=cid,
+        valor=v,
+        descricao=f"Reserva Ponte · Onda {lbl}",
+        conta_id=conta_id,
+        data_aporte=dt_aporte,
+        gerar_despesa=True,
+        status="Pago",
+    )
+    if isinstance(res_aporte, dict) and res_aporte.get("erro"):
+        return {
+            "sucesso": False,
+            "erro": str(res_aporte.get("erro")),
+            "caixinha_id": cid,
+            "criada": criada,
+        }
+
+    for tipo_cache in ("caixinhas", "resumo_caixinhas", "dashboard", "calendario", "potes_resumo", "ondas_config"):
+        invalidar_cache(tipo_cache)
+
+    cx_final = obter_caixinha(cid) or existente
+    return {
+        "sucesso": True,
+        "criada": criada,
+        "caixinha_id": cid,
+        "origem_sistema": chave_origem,
+        "nome": nome_ponte,
+        "valor_aportado": v,
+        "resultado_aporte": res_aporte,
+        "caixinha": cx_final,
+    }

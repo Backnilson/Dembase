@@ -8,6 +8,7 @@ Central de Relatórios (/relatorios).
 =============================================================================
 """
 from __future__ import annotations
+import asyncio
 import calendar
 from datetime import date
 import flet as ft
@@ -57,9 +58,10 @@ def criar_view_hub_relatorios(
         size=12,
     )
 
-    col_categorias = ft.Column(spacing=8, controls=[])
-    col_regra5030  = ft.Column(spacing=10, controls=[])
-    col_balanco    = ft.Column(spacing=8, controls=[])
+    col_categorias  = ft.Column(spacing=8, controls=[])
+    col_regra5030   = ft.Column(spacing=10, controls=[])
+    col_emprestimos = ft.Column(spacing=10, controls=[])
+    col_balanco     = ft.Column(spacing=8, controls=[])
 
     def _safe_update():
         try:
@@ -185,6 +187,19 @@ def criar_view_hub_relatorios(
 
             resumo_potes = await db.obter_resumo_potes_async(di, df)
             _popular_potes(resumo_potes)
+
+            try:
+                fn_emp_async = getattr(db, "obter_resumo_emprestimos_relatorio_async", None)
+                fn_emp_sync = getattr(db, "obter_resumo_emprestimos_relatorio", None)
+                if callable(fn_emp_async):
+                    dados_emp = await fn_emp_async(di, df)
+                elif callable(fn_emp_sync):
+                    dados_emp = await asyncio.to_thread(fn_emp_sync, di, df)
+                else:
+                    dados_emp = {}
+            except Exception:
+                dados_emp = {}
+            _popular_emprestimos(dados_emp)
 
             dados_bal = await db.obter_balanco_6_meses_async()
             _popular_balanco_semestral(dados_bal)
@@ -347,6 +362,242 @@ def criar_view_hub_relatorios(
         except Exception:
             col_regra5030.controls.append(
                 ft.Text("Potes financeiros indisponíveis no momento.", color=T.TEXT_MUTED, size=12.5)
+            )
+
+    def _popular_emprestimos(dados_emp: dict | None = None):
+        col_emprestimos.controls.clear()
+        dados = dados_emp if isinstance(dados_emp, dict) else {}
+        total_a_receber = float(
+            dados.get("total_a_receber")
+            if dados.get("total_a_receber") is not None
+            else (dados.get("total_pendente") or 0.0)
+        )
+        total_recebido = float(
+            dados.get("recebido_no_periodo")
+            if dados.get("recebido_no_periodo") is not None
+            else (
+                dados.get("total_recebido_periodo")
+                if dados.get("total_recebido_periodo") is not None
+                else (dados.get("recebido_periodo") or dados.get("total_recebido") or 0.0)
+            )
+        )
+        grupos = list(dados.get("pessoas") or dados.get("por_pessoa") or [])
+
+        if not grupos and total_a_receber <= 0.005 and total_recebido <= 0.005:
+            col_emprestimos.controls.append(
+                ft.Container(
+                    padding=pad(h=16, v=24),
+                    alignment=ft.Alignment(0, 0),
+                    bgcolor=T.SURFACE_ALT,
+                    border_radius=12,
+                    border=borda(1, T.BORDER),
+                    content=ft.Column(
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=6,
+                        controls=[
+                            ft.Icon(ft.Icons.SWAP_HORIZ_ROUNDED, color=T.TEXT_MUTED, size=28),
+                            ft.Text(
+                                "Nenhum empréstimo a terceiros registrado",
+                                color=T.TEXT_PRIMARY,
+                                size=13,
+                                weight=ft.FontWeight.W_600,
+                                text_align=ft.TextAlign.CENTER,
+                            ),
+                            ft.Text(
+                                "Quando você marcar uma despesa como empréstimo, o saldo a receber e os reembolsos por pessoa aparecerão aqui.",
+                                color=T.TEXT_MUTED,
+                                size=11.5,
+                                text_align=ft.TextAlign.CENTER,
+                            ),
+                        ],
+                    ),
+                )
+            )
+            return
+
+        # Resumo no topo: Total a Receber (em aberto) + Recebido no período
+        resumo_row = ft.ResponsiveRow(
+            spacing=10,
+            run_spacing=10,
+            controls=[
+                ft.Container(
+                    col={"xs": 12, "sm": 6},
+                    padding=pad(h=12, v=10),
+                    bgcolor=T.cor_com_opacidade(T.INFO, 0.08),
+                    border_radius=10,
+                    border=borda(1, T.cor_com_opacidade(T.INFO, 0.25)),
+                    content=ft.Column(
+                        spacing=2,
+                        controls=[
+                            ft.Text("Total a Receber (em aberto)", color=T.TEXT_MUTED, size=11, weight=ft.FontWeight.W_600),
+                            ft.Text(formatar_moeda(total_a_receber), color=T.INFO, size=16, weight=ft.FontWeight.BOLD),
+                        ],
+                    ),
+                ),
+                ft.Container(
+                    col={"xs": 12, "sm": 6},
+                    padding=pad(h=12, v=10),
+                    bgcolor=T.cor_com_opacidade(T.RECEITA, 0.08),
+                    border_radius=10,
+                    border=borda(1, T.cor_com_opacidade(T.RECEITA, 0.25)),
+                    content=ft.Column(
+                        spacing=2,
+                        controls=[
+                            ft.Text("Recebido no período", color=T.TEXT_MUTED, size=11, weight=ft.FontWeight.W_600),
+                            ft.Text(formatar_moeda(total_recebido), color=T.RECEITA, size=16, weight=ft.FontWeight.BOLD),
+                        ],
+                    ),
+                ),
+            ],
+        )
+        col_emprestimos.controls.append(resumo_row)
+
+        if not grupos:
+            col_emprestimos.controls.append(
+                ft.Text("Nenhum reembolso pendente em aberto no momento.", color=T.TEXT_MUTED, size=12)
+            )
+            return
+
+        for grupo in grupos:
+            if not isinstance(grupo, dict):
+                continue
+            pessoa = str(grupo.get("pessoa") or grupo.get("emprestimo_pessoa") or "Terceiro").strip() or "Terceiro"
+            pend_val = float(
+                grupo.get("total_pendente")
+                if grupo.get("total_pendente") is not None
+                else (grupo.get("pendente") or 0.0)
+            )
+            prox_raw = str(grupo.get("proxima_data") or grupo.get("proximo_vencimento") or "")[:10]
+            prox_br_raw = str(grupo.get("proxima_data_br") or "").strip()
+            prox_curta = prox_br_raw[:5] if len(prox_br_raw) >= 5 else (formatar_data_br(prox_raw)[:5] if len(prox_raw) == 10 else "")
+            itens_abertos = list(
+                grupo.get("itens_abertos")
+                or grupo.get("itens_em_aberto")
+                or grupo.get("pendentes")
+                or grupo.get("itens")
+                or []
+            )
+
+            sub_txt = f"{formatar_moeda(pend_val)} pendente" + (f" · Próx.: {prox_curta}" if prox_curta else "")
+
+            icone_expand = ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, color=T.TEXT_MUTED, size=18)
+            linhas_itens: list[ft.Control] = []
+            for it in itens_abertos:
+                if not isinstance(it, dict):
+                    continue
+                desc_it = str(it.get("descricao") or f"Reembolso · {pessoa}").strip()
+                dt_it_raw = str(it.get("data_vencimento") or it.get("data") or "")[:10]
+                dt_it_br = formatar_data_br(dt_it_raw) if len(dt_it_raw) == 10 else "—"
+                val_it = float(it.get("valor") or 0.0)
+                linhas_itens.append(
+                    ft.Container(
+                        padding=pad(h=10, v=7),
+                        bgcolor=T.SURFACE,
+                        border_radius=8,
+                        border=borda(1, T.BORDER),
+                        content=ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            spacing=8,
+                            controls=[
+                                ft.Column(
+                                    spacing=1,
+                                    expand=True,
+                                    controls=[
+                                        ft.Text(
+                                            desc_it,
+                                            color=T.TEXT_PRIMARY,
+                                            size=12,
+                                            weight=ft.FontWeight.W_600,
+                                            max_lines=1,
+                                            overflow=ft.TextOverflow.ELLIPSIS,
+                                        ),
+                                        ft.Text(f"Previsto: {dt_it_br}", color=T.TEXT_MUTED, size=10.5),
+                                    ],
+                                ),
+                                ft.Text(
+                                    formatar_moeda(val_it),
+                                    color=T.INFO,
+                                    size=12.5,
+                                    weight=ft.FontWeight.BOLD,
+                                ),
+                            ],
+                        ),
+                    )
+                )
+
+            col_detalhes = ft.Column(
+                spacing=6,
+                visible=False,
+                controls=linhas_itens or [
+                    ft.Text("Sem lançamentos detalhados em aberto.", color=T.TEXT_MUTED, size=11)
+                ],
+            )
+
+            def _toggle_pessoa(_=None, det=col_detalhes, ic=icone_expand):
+                det.visible = not det.visible
+                ic.icon = ft.Icons.EXPAND_MORE_ROUNDED if det.visible else ft.Icons.CHEVRON_RIGHT_ROUNDED
+                _safe_update()
+
+            col_emprestimos.controls.append(
+                ft.Container(
+                    padding=pad(h=12, v=10),
+                    bgcolor=T.SURFACE_ALT,
+                    border_radius=12,
+                    border=borda(1, T.BORDER),
+                    content=ft.Column(
+                        spacing=8,
+                        controls=[
+                            ft.Container(
+                                ink=True,
+                                on_click=_toggle_pessoa,
+                                content=ft.Row(
+                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    spacing=8,
+                                    controls=[
+                                        ft.Row(
+                                            spacing=8,
+                                            expand=True,
+                                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                            controls=[
+                                                ft.Container(
+                                                    width=30,
+                                                    height=30,
+                                                    border_radius=8,
+                                                    bgcolor=T.cor_com_opacidade(T.INFO, 0.12),
+                                                    alignment=ft.Alignment(0, 0),
+                                                    content=ft.Icon(ft.Icons.PERSON_ROUNDED, color=T.INFO, size=16),
+                                                ),
+                                                ft.Column(
+                                                    spacing=1,
+                                                    expand=True,
+                                                    controls=[
+                                                        ft.Text(
+                                                            f"{pessoa} — {sub_txt}",
+                                                            color=T.TEXT_PRIMARY,
+                                                            size=12.5,
+                                                            weight=ft.FontWeight.W_600,
+                                                            max_lines=2,
+                                                            overflow=ft.TextOverflow.ELLIPSIS,
+                                                        ),
+                                                        ft.Text(
+                                                            f"{len(itens_abertos)} lançamento(s) em aberto · toque para ver",
+                                                            color=T.TEXT_MUTED,
+                                                            size=10.5,
+                                                        ),
+                                                    ],
+                                                ),
+                                            ],
+                                        ),
+                                        icone_expand,
+                                    ],
+                                ),
+                            ),
+                            col_detalhes,
+                        ],
+                    ),
+                )
             )
 
     def _popular_balanco_semestral(dados_bal: list | None = None):
@@ -546,6 +797,40 @@ def criar_view_hub_relatorios(
         ),
     )
 
+    secao_emprestimos = ft.Container(
+        col={"xs": 12},
+        padding=pad(all_=18),
+        bgcolor=T.SURFACE,
+        border_radius=16,
+        border=borda(),
+        content=ft.Column(
+            spacing=12,
+            controls=[
+                ft.Row(
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[
+                        ft.Row(
+                            spacing=8,
+                            controls=[
+                                ft.Icon(ft.Icons.SWAP_HORIZ_ROUNDED, color=T.INFO, size=18),
+                                ft.Text(
+                                    "Empréstimos & Reembolsos",
+                                    color=T.TEXT_PRIMARY,
+                                    size=14.5,
+                                    weight=ft.FontWeight.BOLD,
+                                ),
+                            ],
+                        ),
+                        ft.Text("Valores a receber de terceiros", color=T.TEXT_MUTED, size=11),
+                    ],
+                ),
+                ft.Divider(color=T.BORDER, height=1),
+                col_emprestimos,
+            ],
+        ),
+    )
+
     secao_balanco = ft.Container(
         col={"xs": 12},
         padding=pad(all_=18),
@@ -653,6 +938,7 @@ def criar_view_hub_relatorios(
         controls=[
             kpis_topo,
             ft.ResponsiveRow(spacing=14, run_spacing=14, controls=[secao_cat, secao_regra]),
+            secao_emprestimos,
             secao_balanco,
         ],
     )

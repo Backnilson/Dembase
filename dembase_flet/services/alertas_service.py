@@ -31,6 +31,7 @@ from core.alertas import (
     gerar_alertas_despesas_pendentes,
     gerar_alertas_faturas,
     gerar_alertas_manutencao_km,
+    gerar_alertas_reembolsos_pendentes,
     gerar_alertas_repasses_trabalho,
 )
 from services import inbox_service
@@ -199,6 +200,29 @@ def _buscar_repasses_trabalho_pendentes(uid: str, hoje: date) -> tuple[list[dict
         return [], True
 
 
+def _buscar_reembolsos_pendentes(uid: str, hoje: date) -> tuple[list[dict], bool]:
+    try:
+        limite_iso = (hoje + timedelta(days=JANELA_DIAS_PROXIMO)).isoformat()
+        resp = (
+            db.supabase.table("lancamentos")
+            .select(
+                "id, tipo, descricao, valor, data, data_vencimento, status, "
+                "conta_id, is_reembolso, emprestimo_pessoa, emprestimo_origem_id"
+            )
+            .eq("user_id", uid)
+            .eq("tipo", "Receita")
+            .eq("status", "Pendente")
+            .eq("is_reembolso", True)
+            .lte("data", limite_iso)
+            .limit(100)
+            .execute()
+        )
+        return list(resp.data or []), False
+    except Exception as ex:
+        print(f"[AlertasService] Aviso ao buscar reembolsos pendentes: {ex}")
+        return [], True
+
+
 def _buscar_manutencao_km(uid: str) -> tuple[list[dict], dict[str, float], bool]:
     try:
         perfis = trabalho_service.listar_perfis_trabalho(apenas_ativos=True) or []
@@ -283,6 +307,10 @@ def _coletar_alertas_brutos(
     perfis_manut, km_mapa, err5 = _buscar_manutencao_km(uid)
     houve_erro = houve_erro or err5
     todos.extend(gerar_alertas_manutencao_km(perfis_manut, km_mapa, hoje=ref))
+
+    reembolsos, err6 = _buscar_reembolsos_pendentes(uid, ref)
+    houve_erro = houve_erro or err6
+    todos.extend(gerar_alertas_reembolsos_pendentes(reembolsos, hoje=ref))
 
     # Anti-cache poisoning: só grava em RAM se todas as fontes responderam sem exceção
     if not houve_erro and hoje is None:
@@ -457,6 +485,19 @@ def executar_acao_rapida_alerta(alerta: AlertaFinanceiro) -> tuple[bool, str]:
             )
             invalidar_cache_alertas()
             return True, "Repasse confirmado na conta!"
+
+        if acao == "confirmar_reembolso":
+            lanc_id = str(payload.get("lancamento_id") or alerta.entidade_id or "").strip()
+            if not lanc_id:
+                return False, "Reembolso não identificado."
+            dados_upd: dict[str, Any] = {"status": "Pago", "data_pagamento": hoje_iso}
+            if payload.get("conta_id"):
+                dados_upd["conta_id"] = payload.get("conta_id")
+            db.atualizar_lancamento(lanc_id, dados_upd)
+            invalidar_cache_alertas()
+            pessoa = str(payload.get("emprestimo_pessoa") or "").strip()
+            msg = f"Reembolso de {pessoa} confirmado na conta!" if pessoa else "Reembolso confirmado na conta!"
+            return True, msg
 
         if acao == "registrar_manutencao_km":
             pt_id = str(payload.get("perfil_trabalho_id") or alerta.entidade_id or "").strip()

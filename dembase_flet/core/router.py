@@ -28,7 +28,7 @@ import flet as ft
 
 
 
-from core.constants import ROTA_NOTIFICACOES, ROTA_VOZ, session_get, session_set
+from core.constants import ROTA_NOTIFICACOES, ROTA_ONDAS, ROTA_VOZ, session_get, session_set
 
 from core import storage
 
@@ -450,6 +450,13 @@ def _build_notificacoes(page: ft.Page, match: RouteMatch) -> ft.View:
     return v
 
 
+def _build_ondas(page: ft.Page, match: RouteMatch) -> ft.View:
+    from views.ondas_view import criar_view_ondas
+    v = criar_view_ondas(page, match=match)
+    v.route = match.rota_completa
+    return v
+
+
 
 
 
@@ -646,6 +653,8 @@ ROTAS_TABELA: list[RotaDef] = [
     RotaDef(ROTA_CATEGORIAS,            _build_categorias,            pai=ROTA_DASHBOARD),
 
     RotaDef(ROTA_CALENDARIO,            _build_calendario,            pai=ROTA_DASHBOARD),
+
+    RotaDef(ROTA_ONDAS,                 _build_ondas,                 pai=ROTA_DASHBOARD,           requer_login=True),
 
     RotaDef(ROTA_CONFIG,                _build_config,                pai=ROTA_DASHBOARD),
 

@@ -2195,6 +2195,29 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 )
             )
 
+        if eh_receita and bool(item.get("is_reembolso")):
+            pessoa_reemb = str(item.get("emprestimo_pessoa") or "").strip()
+            texto_reemb = f"Reembolso · {pessoa_reemb}" if pessoa_reemb else "Reembolso"
+            bg_reemb, fg_reemb = estilo_badge_adaptativo(T.INFO)
+            sub_badges.append(
+                ft.Container(
+                    content=ft.Row(
+                        spacing=3,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Icon(ft.Icons.REPLAY_ROUNDED, size=10, color=fg_reemb),
+                            ft.Text(texto_reemb, size=10, color=fg_reemb, weight=ft.FontWeight.W_600),
+                        ],
+                    ),
+                    bgcolor=bg_reemb,
+                    border=borda(1, T.cor_com_opacidade(T.INFO, 0.28)),
+                    padding=pad(h=6, v=2),
+                    border_radius=6,
+                    tooltip="Reembolso de empréstimo a terceiro",
+                )
+            )
+
         data_str = rastreio_txt or formatar_data_br(item.get("data", ""))
 
         if not mobile:
@@ -2485,6 +2508,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                     if termo in (l.get("descricao") or "").lower()
                     or termo in (l.get("categoria_nome") or (l.get("categorias") or {}).get("nome") or "").lower()
                     or termo in (l.get("conta_nome") or (l.get("contas") or {}).get("nome") or "").lower()
+                    or termo in (l.get("emprestimo_pessoa") or "").lower()
                 ]
 
             col_lista_lancamentos.controls.clear()

@@ -81,6 +81,9 @@ class LancamentoFormState:
     competencia_mes: Optional[date] = None  # Competência orçamentária (1º dia do mês) p/ Pote 6 (NULL = mesmo mês da data)
     fatura_status: Optional[str] = None
     mais_detalhes_aberto: bool = True
+    is_emprestimo: bool = False
+    emprestimo_pessoa: str = ""
+    emprestimo_previsao_retorno: Optional[date] = None
 
     def definir_valor_total(self, total: float):
         self.valor = max(0.0, float(total or 0.0))
@@ -215,11 +218,17 @@ class LancamentoFormState:
             self.is_repetir = False
             self.status_pago = True
             self.caixinha_id = None
+            self.is_emprestimo = False
+            self.emprestimo_pessoa = ""
+            self.emprestimo_previsao_retorno = None
             if is_credito_str(self.forma_movimentacao) or is_caixinha_str(self.forma_movimentacao):
                 self.forma_movimentacao = "Pix"
         elif self.eh_receita:
             self.regra = None
             self.caixinha_id = None
+            self.is_emprestimo = False
+            self.emprestimo_pessoa = ""
+            self.emprestimo_previsao_retorno = None
             if is_credito_str(self.forma_movimentacao) or is_caixinha_str(self.forma_movimentacao):
                 self.forma_movimentacao = "Pix"
         elif self.eh_despesa:
@@ -245,6 +254,7 @@ class LancamentoFormState:
             self.cartao_id = None
             self.is_repetir = False
             self.quantidade = 1
+            self.is_emprestimo = False
             if not self.status_manual:
                 self.status_pago = (self.data_selecionada <= date.today())
             if not eh_prov:
@@ -281,6 +291,16 @@ class LancamentoFormState:
         else:
             self.quantidade = 1
 
+    def alternar_emprestimo(self, ativo: bool):
+        if ativo and not self.eh_despesa:
+            self.is_emprestimo = False
+            return
+        self.is_emprestimo = bool(ativo)
+        if self.is_emprestimo and not self.eh_credito:
+            self.is_fixa = False
+            self.is_repetir = False
+            self.quantidade = 1
+
     @property
     def mudanca_vinculo(self) -> Optional[str]:
         """'vincular' | 'trocar' | 'desvincular' | None (comparado ao vinculo ao abrir a edicao)."""
@@ -311,6 +331,12 @@ class LancamentoFormState:
         if self.valor <= 0:
             return False, "Informe um valor maior que zero."
 
+        if self.is_emprestimo:
+            if not self.eh_despesa:
+                return False, "Empréstimo a terceiros é válido apenas para lançamentos do tipo Despesa."
+            if not (self.emprestimo_pessoa or "").strip():
+                return False, "Informe para quem o dinheiro foi emprestado."
+
         if self.eh_transferencia:
             if not self.conta_id:
                 return False, "Selecione a conta de origem."
@@ -323,29 +349,31 @@ class LancamentoFormState:
         if self.eh_credito:
             if not self.cartao_id:
                 return False, "Selecione o cartão de crédito."
-            if not self.categoria_id:
-                return False, "Selecione uma categoria."
-            if not (self.pote_id or self.regra):
-                return False, "Selecione o pote da despesa."
+            if not self.is_emprestimo:
+                if not self.categoria_id:
+                    return False, "Selecione uma categoria."
+                if not (self.pote_id or self.regra):
+                    return False, "Selecione o pote da despesa."
             return True, None
 
         if self.eh_caixinha:
             if not self.caixinha_id:
                 return False, "Selecione um DemBox."
-            if not self.categoria_id:
-                return False, "Selecione uma categoria."
-            if not (self.pote_id or self.regra):
-                return False, "Selecione o pote da despesa."
+            if not self.is_emprestimo:
+                if not self.categoria_id:
+                    return False, "Selecione uma categoria."
+                if not (self.pote_id or self.regra):
+                    return False, "Selecione o pote da despesa."
             return True, None
 
         if not self.conta_id:
             return False, "Selecione uma conta."
 
-        if not self.categoria_id:
-            return False, "Selecione uma categoria."
-
-        if self.eh_despesa and not (self.pote_id or self.regra):
-            return False, "Selecione o pote da despesa."
+        if not self.is_emprestimo:
+            if not self.categoria_id:
+                return False, "Selecione uma categoria."
+            if self.eh_despesa and not (self.pote_id or self.regra):
+                return False, "Selecione o pote da despesa."
 
         if self.is_repetir and self.quantidade < 2:
             return False, "Informe no mínimo 2 repetições."

@@ -50,6 +50,7 @@ def calcular_rateio_sobra(
     dia_a_dia_teto_manual: float | None = None,
     modos_potes: dict | None = None,
     eh_mes_fechado: bool = False,
+    plano_ondas: dict | None = None,
 ) -> dict:
     """
     Calcula a Sobra do Mês, a divisão dinâmica entre Liberdade e Prazeres,
@@ -75,6 +76,7 @@ def calcular_rateio_sobra(
             dia_a_dia_teto_manual=dia_a_dia_teto_manual,
             modos_potes=modos_potes,
             eh_mes_fechado=eh_mes_fechado,
+            plano_ondas=plano_ondas,
         )
         cl = resultado_unif["caixa_livre"]
         b = resultado_unif["blindagem"]
@@ -261,6 +263,7 @@ class PainelGestaoSobra:
         self.extras_dispensados: set[str] = set()
         self.ultimo_cronograma: dict = {}
         self.ultimas_rendas_extras: list[dict] = []
+        self.plano_ondas: dict | None = None
 
         # ── Cabeçalho limpo (1 linha) ────────────────────────────────────────
         self.txt_equacao = ft.Text(
@@ -303,6 +306,31 @@ class PainelGestaoSobra:
             scale=0.78,
             tooltip="Travar pelo Pior Dia (Teto Seguro): impede gastar hoje dinheiro que fará falta antes da próxima entrada.",
             on_change=self._on_toggle_trava_teto,
+        )
+
+        # Linha explicativa clicável do Plano de Ondas (unificada ao Travar pelo Pior Dia)
+        self.txt_trava_ondas = ft.Text(
+            "",
+            size=11.5,
+            weight=ft.FontWeight.W_600,
+            color=T.PRIMARY,
+        )
+        self.box_trava_ondas = ft.Container(
+            visible=False,
+            padding=pad(h=10, v=5),
+            border_radius=8,
+            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08),
+            border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.25)),
+            ink=True,
+            tooltip="Abrir Plano de Ondas",
+            on_click=lambda _: self.page.navigate("/ondas"),
+            content=ft.Row(
+                spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Container(expand=True, content=self.txt_trava_ondas),
+                ],
+            ),
         )
 
         # ── Aviso compacto de Blindagem (1 linha discreta só quando ativa) ───
@@ -800,6 +828,7 @@ class PainelGestaoSobra:
                         ],
                     ),
                     # Avisos condicionais (aparecem só quando há algo relevante!)
+                    self.box_trava_ondas,
                     self.box_aviso_blindagem,
                     self.banner_sem_sobra,
                     self.box_radar_extra,
@@ -1004,6 +1033,7 @@ class PainelGestaoSobra:
         piso_custos_fixos: float | None = None,
         dias_fluxo: list[dict] | None = None,
         acumulados_por_dia: dict[str, dict] | None = None,
+        plano_ondas: dict | None = None,
     ):
         """
         Atualiza todos os dados financeiros do período (receitas, despesas, potes, histórico do mês
@@ -1011,6 +1041,8 @@ class PainelGestaoSobra:
         """
         self.receitas = float(receitas or 0.0)
         self.despesas = float(despesas or 0.0)
+        if isinstance(plano_ondas, dict):
+            self.plano_ondas = plano_ondas
         if isinstance(protecao_fluxo, dict):
             self.protecao_fluxo = protecao_fluxo
         if isinstance(dias_fluxo, list):
@@ -1158,6 +1190,7 @@ class PainelGestaoSobra:
             dia_a_dia_teto_manual=self.dia_a_dia_teto_manual,
             modos_potes=self.modos_potes,
             eh_mes_fechado=self.eh_mes_fechado,
+            plano_ondas=self.plano_ondas,
         )
 
     def alternar_liberacao_pote(self, posicao: int, liberar: bool):
@@ -1502,6 +1535,25 @@ class PainelGestaoSobra:
         # Atualiza GPS de Aportes e Radar de Renda Extra
         self._atualizar_gps_aportes(val_inv)
         self._atualizar_radar_renda_extra()
+
+        # Linha explicativa clicável do Plano de Ondas
+        resumo_ondas = (
+            self.plano_ondas.get("resumo")
+            if isinstance(self.plano_ondas, dict) and isinstance(self.plano_ondas.get("resumo"), dict)
+            else {}
+        )
+        txt_ondas = str(resumo_ondas.get("texto_trava_caixa_livre") or "").strip()
+        if txt_ondas:
+            tk_s = T.obter_tokens_tema(self.page)
+            ret_hoje = float(resumo_ondas.get("retido_proximas_ondas_hoje", 0.0) or 0.0)
+            cor_base = tk_s["WARNING"] if ret_hoje > 0.005 else tk_s["PRIMARY"]
+            self.txt_trava_ondas.value = txt_ondas
+            self.txt_trava_ondas.color = tk_s["ON_SECONDARY_CONTAINER"] if ret_hoje > 0.005 else tk_s["ON_PRIMARY_CONTAINER"]
+            self.box_trava_ondas.bgcolor = tk_s["SECONDARY_CONTAINER"] if ret_hoje > 0.005 else tk_s["PRIMARY_CONTAINER"]
+            self.box_trava_ondas.border = borda(1, T.cor_com_opacidade(cor_base, 0.30))
+            self.box_trava_ondas.visible = True
+        else:
+            self.box_trava_ondas.visible = False
 
         if notificar_kpi and self.on_atualizar_kpi_subtitulo:
             self.on_atualizar_kpi_subtitulo(dados, self.expandido)

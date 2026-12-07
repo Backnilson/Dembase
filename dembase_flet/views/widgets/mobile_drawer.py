@@ -340,6 +340,13 @@ def criar_drawer_mobile_stitch(
                 cor_icone=tk["PRIMARY"],
             ),
             _item_menu("demboxes", ft.Icons.INVENTORY_2_OUTLINED, "DemBoxes (Caixinhas)", _ao_clicar_rota("/caixinhas")),
+            _item_menu(
+                "ondas",
+                ft.Icons.WAVES_ROUNDED,
+                "Plano de Ondas",
+                _ao_clicar_rota("/ondas"),
+                cor_icone=tk["PRIMARY"],
+            ),
             _item_menu("investimentos", ft.Icons.TRENDING_UP_ROUNDED, "Investimentos", _ao_clicar_rota("/investimentos")),
             _item_menu("dividas", ft.Icons.RECEIPT_LONG_OUTLINED, "Plano de Dívidas", _ao_clicar_rota("/caixinhas")),
             _item_menu(

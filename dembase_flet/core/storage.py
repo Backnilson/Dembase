@@ -1480,3 +1480,182 @@ async def salvar_config_home_widgets(
             except Exception:
                 pass
     return limpo
+
+
+# =============================================================================
+# PLANO DE ONDAS — FALLBACK LOCAL & SESSÃO ISOLADA POR USUÁRIO
+# =============================================================================
+
+def _clamp_dias_ponte_virada(dias: int | None, padrao: int = 3) -> int:
+    try:
+        v = int(dias if dias is not None else padrao)
+    except (TypeError, ValueError):
+        v = padrao
+    return max(1, min(5, v))
+
+
+def obter_ondas_config_local(
+    page: Optional[ft.Page],
+    ano: int,
+    mes: int,
+    user_id: Optional[str] = None,
+) -> dict:
+    """
+    Lê a configuração local/sessão do Plano de Ondas para (user_id, ano, mes):
+    {
+        "alocacoes_manuais": dict[str, str],
+        "ponte_virada_ativa": bool,
+        "ponte_virada_dias": int (1..5),
+    }
+    Isolado por usuário e por sessão (multi-usuário Web seguro).
+    """
+    uid = _chave_user_home_widgets(page, user_id)
+    chave_m = f"{int(ano):04d}-{int(mes):02d}"
+    sess_k = f"ondas_cfg_{uid}_{chave_m}"
+    padrao = {
+        "alocacoes_manuais": {},
+        "ponte_virada_ativa": False,
+        "ponte_virada_dias": 3,
+    }
+
+    if page is not None:
+        val_sess = session_get(page, sess_k)
+        if isinstance(val_sess, dict):
+            alocs = val_sess.get("alocacoes_manuais")
+            return {
+                "alocacoes_manuais": dict(alocs) if isinstance(alocs, dict) else {},
+                "ponte_virada_ativa": bool(val_sess.get("ponte_virada_ativa", False)),
+                "ponte_virada_dias": _clamp_dias_ponte_virada(val_sess.get("ponte_virada_dias", 3)),
+            }
+
+    local = _ler_local_json(page)
+    mapa_users = local.get("ondas_config_por_user")
+    if isinstance(mapa_users, dict):
+        mapa_mes = mapa_users.get(uid)
+        if isinstance(mapa_mes, dict) and isinstance(mapa_mes.get(chave_m), dict):
+            raw = mapa_mes[chave_m]
+            alocs = raw.get("alocacoes_manuais")
+            cfg = {
+                "alocacoes_manuais": dict(alocs) if isinstance(alocs, dict) else {},
+                "ponte_virada_ativa": bool(raw.get("ponte_virada_ativa", False)),
+                "ponte_virada_dias": _clamp_dias_ponte_virada(raw.get("ponte_virada_dias", 3)),
+            }
+            if page is not None:
+                session_set(page, sess_k, cfg)
+            return cfg
+
+    return padrao
+
+
+def salvar_ondas_config_local_sync(
+    page: Optional[ft.Page],
+    ano: int,
+    mes: int,
+    alocacoes_manuais: Optional[dict] = None,
+    ponte_virada_ativa: Optional[bool] = None,
+    ponte_virada_dias: Optional[int] = None,
+    user_id: Optional[str] = None,
+) -> dict:
+    """
+    Salva de forma síncrona a configuração do Plano de Ondas (alocações manuais e
+    Ponte da Virada) isolada por usuário e mês/ano na sessão e no JSON local.
+    """
+    atual = obter_ondas_config_local(page, ano, mes, user_id=user_id)
+    novo_alocs = (
+        {str(k): str(v) for k, v in alocacoes_manuais.items() if k and v}
+        if isinstance(alocacoes_manuais, dict)
+        else dict(atual.get("alocacoes_manuais") or {})
+    )
+    nova_ativa = (
+        bool(ponte_virada_ativa)
+        if ponte_virada_ativa is not None
+        else bool(atual.get("ponte_virada_ativa", False))
+    )
+    novos_dias = (
+        _clamp_dias_ponte_virada(ponte_virada_dias)
+        if ponte_virada_dias is not None
+        else _clamp_dias_ponte_virada(atual.get("ponte_virada_dias", 3))
+    )
+    cfg = {
+        "alocacoes_manuais": novo_alocs,
+        "ponte_virada_ativa": nova_ativa,
+        "ponte_virada_dias": novos_dias,
+    }
+
+    uid = _chave_user_home_widgets(page, user_id)
+    chave_m = f"{int(ano):04d}-{int(mes):02d}"
+    sess_k = f"ondas_cfg_{uid}_{chave_m}"
+    if page is not None:
+        session_set(page, sess_k, cfg)
+
+    dados = _ler_local_json(page)
+    mapa_users = dados.get("ondas_config_por_user")
+    if not isinstance(mapa_users, dict):
+        mapa_users = {}
+    mapa_mes = mapa_users.get(uid)
+    if not isinstance(mapa_mes, dict):
+        mapa_mes = {}
+    mapa_mes[chave_m] = cfg
+    mapa_users[uid] = mapa_mes
+    dados["ondas_config_por_user"] = mapa_users
+    _salvar_local_json(dados, page)
+    return cfg
+
+
+def obter_ondas_alocacoes(
+    page: Optional[ft.Page],
+    ano: int,
+    mes: int,
+    user_id: Optional[str] = None,
+) -> dict[str, str]:
+    """Retorna o mapa item_chave -> onda_id salvo localmente/na sessão para o mês."""
+    return dict(obter_ondas_config_local(page, ano, mes, user_id=user_id).get("alocacoes_manuais") or {})
+
+
+def salvar_ondas_alocacoes_sync(
+    page: Optional[ft.Page],
+    ano: int,
+    mes: int,
+    alocacoes: dict,
+    user_id: Optional[str] = None,
+) -> dict[str, str]:
+    """Salva o mapa item_chave -> onda_id localmente/na sessão para o mês."""
+    cfg = salvar_ondas_config_local_sync(page, ano, mes, alocacoes_manuais=alocacoes, user_id=user_id)
+    return dict(cfg.get("alocacoes_manuais") or {})
+
+
+def obter_ponte_virada_config(
+    page: Optional[ft.Page],
+    ano: int,
+    mes: int,
+    user_id: Optional[str] = None,
+) -> dict:
+    """Retorna {'ativa': bool, 'dias': int} da Ponte da Virada para o mês."""
+    cfg = obter_ondas_config_local(page, ano, mes, user_id=user_id)
+    return {
+        "ativa": bool(cfg.get("ponte_virada_ativa", False)),
+        "dias": _clamp_dias_ponte_virada(cfg.get("ponte_virada_dias", 3)),
+    }
+
+
+def salvar_ponte_virada_config_sync(
+    page: Optional[ft.Page],
+    ano: int,
+    mes: int,
+    ativa: bool,
+    dias: int = 3,
+    user_id: Optional[str] = None,
+) -> dict:
+    """Salva {'ativa': bool, 'dias': int} da Ponte da Virada para o mês."""
+    cfg = salvar_ondas_config_local_sync(
+        page,
+        ano,
+        mes,
+        ponte_virada_ativa=bool(ativa),
+        ponte_virada_dias=_clamp_dias_ponte_virada(dias),
+        user_id=user_id,
+    )
+    return {
+        "ativa": bool(cfg.get("ponte_virada_ativa", False)),
+        "dias": _clamp_dias_ponte_virada(cfg.get("ponte_virada_dias", 3)),
+    }

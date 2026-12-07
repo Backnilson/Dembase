@@ -180,6 +180,9 @@ class SituacaoBox:
     neutro: bool
     fatura_paga: bool = False
     ocultar: bool = False
+    reembolso_pendente: float = 0.0
+    reembolso_pessoas: tuple[str, ...] = ()
+    sua_parte: float = 0.0
 
 
 def calcular_situacao(
@@ -238,10 +241,23 @@ def calcular_situacao(
         status = STATUS_AGUARDANDO
     else:
         status = STATUS_PARCIAL
+
+    # Regra Híbrida Conservadora: `fatura` e `falta` permanecem cheios, mas expomos
+    # quanto ainda voltará em reembolsos pendentes e qual é a parte líquida do usuário.
+    reemb_pend = round(max(0.0, _f(rel.get("reembolso_pendente"))), 2) if rel else 0.0
+    raw_pessoas = (rel.get("reembolso_pessoas") or ()) if rel else ()
+    reemb_pessoas = tuple(
+        dict.fromkeys(str(p).strip() for p in raw_pessoas if str(p or "").strip())
+    )
+    sua_parte = round(max(0.0, meta - reemb_pend), 2)
+
     return SituacaoBox(
         guardado, meta, falta, pct, venc, dias, status,
         ROTULOS_STATUS[status], pendente, rel.get("id"), False,
         fatura_paga=False, ocultar=False,
+        reembolso_pendente=reemb_pend,
+        reembolso_pessoas=reemb_pessoas,
+        sua_parte=sua_parte,
     )
 
 

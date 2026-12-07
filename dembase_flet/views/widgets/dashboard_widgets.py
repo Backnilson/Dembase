@@ -86,6 +86,8 @@ DASHBOARD_WIDGET_REGISTRY: dict[str, DashboardWidgetDef] = {
         locked=False,
         renderer=construir_card_foco_dinamico,
     ),
+    # `plano_ondas` e `Entregador / Trabalho` NÃO fazem parte da Home enquanto os
+    # módulos estão em construção; `/ondas` segue acessível pelo menu lateral.
 }
 
 

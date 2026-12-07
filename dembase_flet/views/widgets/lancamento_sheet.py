@@ -66,6 +66,8 @@ def _preaquecer_formulario(lancamento: Optional[dict] = None) -> None:
     ]
     if hasattr(db, "obter_memoria_lancamentos"):
         funcoes.append(db.obter_memoria_lancamentos)
+    if hasattr(db, "listar_pessoas_emprestimo"):
+        funcoes.append(db.listar_pessoas_emprestimo)
     if isinstance(lancamento, dict) and lancamento.get("categoria_id"):
         cat = str(lancamento["categoria_id"])
         funcoes.append(lambda: db.listar_subcategorias(cat))
@@ -242,6 +244,17 @@ def abrir_lancamento(
         if lancamento.get("tipo_recorrencia") == "fixa" or bool(lancamento.get("recorrente_id")):
             state.is_fixa = True
 
+        state.is_emprestimo = bool(lancamento.get("is_emprestimo", False)) and state.eh_despesa
+        state.emprestimo_pessoa = str(lancamento.get("emprestimo_pessoa") or "").strip()
+        pr_raw = lancamento.get("emprestimo_previsao_retorno")
+        if isinstance(pr_raw, str) and pr_raw[:10]:
+            try:
+                state.emprestimo_previsao_retorno = datetime.fromisoformat(pr_raw[:10]).date()
+            except Exception:
+                state.emprestimo_previsao_retorno = None
+        elif isinstance(pr_raw, (date, datetime)):
+            state.emprestimo_previsao_retorno = pr_raw if isinstance(pr_raw, date) else pr_raw.date()
+
         state.mais_detalhes_aberto = True
     else:
         from core.membro_state import obter_membro_padrao_para_lancamento
@@ -353,6 +366,18 @@ def abrir_lancamento(
             if st_pf in ("pago", "pendente"):
                 state.status_pago = (st_pf == "pago")
                 state.status_manual = True
+
+        if pf.get("is_emprestimo") and state.eh_despesa:
+            state.is_emprestimo = True
+            state.emprestimo_pessoa = str(pf.get("emprestimo_pessoa") or "").strip()
+            pr_pf = pf.get("emprestimo_previsao_retorno")
+            if isinstance(pr_pf, str) and pr_pf[:10]:
+                try:
+                    state.emprestimo_previsao_retorno = datetime.fromisoformat(pr_pf[:10]).date()
+                except Exception:
+                    state.emprestimo_previsao_retorno = None
+            elif isinstance(pr_pf, (date, datetime)):
+                state.emprestimo_previsao_retorno = pr_pf if isinstance(pr_pf, date) else pr_pf.date()
 
     # 2. Instanciação do formulário
     form = LancamentoForm(page, state)
@@ -521,8 +546,17 @@ def abrir_lancamento(
                 )
             else:
                 caixinha_id_final = None
-            cat_id_final = form._obter_cat_id(state.categoria_id) if not state.eh_transferencia else None
-            subcat_id_final = form._obter_subcat_id(state.subcategoria_id) if not state.eh_transferencia else None
+            eh_emprestimo = bool(state.is_emprestimo and state.eh_despesa and not eh_cx)
+            cat_id_final = (
+                form._obter_cat_id(state.categoria_id)
+                if (not state.eh_transferencia and not eh_emprestimo)
+                else None
+            )
+            subcat_id_final = (
+                form._obter_subcat_id(state.subcategoria_id)
+                if (not state.eh_transferencia and not eh_emprestimo)
+                else None
+            )
             destino_id_final = form._obter_conta_id(state.destino_id) if state.eh_transferencia else None
 
             subtipo_final = (
@@ -578,7 +612,8 @@ def abrir_lancamento(
                 status_final = "Pago" if (state.status_pago or state.eh_transferencia) else "Pendente"
 
             pote_id_final = None
-            if state.eh_despesa:
+            potes_disp = []
+            if state.eh_despesa and not eh_emprestimo:
                 import uuid as _uuid_mod
 
                 def _eh_uuid_valido(val) -> bool:
@@ -621,12 +656,18 @@ def abrir_lancamento(
                             pote_id_final = primeiro_id
 
             comp_mes_final = None
-            if state.eh_despesa and state.competencia_mes and eh_pote_investimento(pote_id_final, potes_disp):
+            if state.eh_despesa and not eh_emprestimo and state.competencia_mes and eh_pote_investimento(pote_id_final, potes_disp):
                 if (state.competencia_mes.year, state.competencia_mes.month) != (
                     state.data_selecionada.year,
                     state.data_selecionada.month,
                 ):
                     comp_mes_final = date(state.competencia_mes.year, state.competencia_mes.month, 1).isoformat()
+
+            regra_final = (
+                obter_regra_pote(pote_id_final or state.regra or state.pote_id, getattr(form, "_potes_cache", None))
+                if (state.eh_despesa and not eh_emprestimo)
+                else None
+            )
 
             dados = {
                 "tipo": tipo_db,
@@ -644,10 +685,17 @@ def abrir_lancamento(
                 "categoria_id": cat_id_final,
                 "subcategoria_id": subcat_id_final,
                 "destino_id": destino_id_final,
-                "regra": obter_regra_pote(pote_id_final or state.regra or state.pote_id, getattr(form, "_potes_cache", None)) if state.eh_despesa else None,
+                "regra": regra_final,
                 "pote_id": pote_id_final,
                 "caixinha_id": caixinha_id_final,
                 "membro_id": state.membro_id if state.membro_id else None,
+                "is_emprestimo": eh_emprestimo,
+                "emprestimo_pessoa": (state.emprestimo_pessoa or "").strip() if eh_emprestimo else None,
+                "emprestimo_previsao_retorno": (
+                    state.emprestimo_previsao_retorno.isoformat()
+                    if (eh_emprestimo and state.emprestimo_previsao_retorno)
+                    else None
+                ),
             }
             if state.eh_credito and fatura_destino_obj and fatura_destino_obj.get("data_vencimento"):
                 dados["data_vencimento"] = str(fatura_destino_obj["data_vencimento"])[:10]
@@ -757,6 +805,9 @@ def abrir_lancamento(
                     db.invalidar_cache("resumo_caixinhas")
                 db.invalidar_cache("potes_resumo")
                 db.invalidar_cache("dashboard")
+                if eh_emprestimo:
+                    db.invalidar_cache("calendario")
+                    db.invalidar_cache("pessoas_emprestimo")
                 db.invalidar_cache("calendario")
                 db.invalidar_cache("lancamentos")
                 db.aquecer_cache()
@@ -796,6 +847,9 @@ def abrir_lancamento(
                     db.invalidar_cache("caixinhas")
                 db.invalidar_cache("potes_resumo")
                 db.invalidar_cache("dashboard")
+                if eh_emprestimo:
+                    db.invalidar_cache("calendario")
+                    db.invalidar_cache("pessoas_emprestimo")
 
                 if state.eh_receita:
                     try:
@@ -887,6 +941,9 @@ def abrir_lancamento(
         # Garante que o valor digitado no TextField e os IDs no state estejam sincronizados antes de validar
         if hasattr(form, "sincronizar_valor_digitado"):
             form.sincronizar_valor_digitado()
+
+        if hasattr(form, "txt_emprestimo_pessoa") and state.is_emprestimo:
+            state.emprestimo_pessoa = (form.txt_emprestimo_pessoa.value or "").strip()
 
         if state.eh_credito:
             state.cartao_id = form._obter_cartao_id(state.cartao_id or form.dd_conta.value)

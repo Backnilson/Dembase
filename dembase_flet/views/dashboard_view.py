@@ -105,7 +105,7 @@ CATALOGO_SECOES_DASHBOARD = [
 
     },
 
-    {
+{
 
         "id": "potes",
 
@@ -133,21 +133,7 @@ CATALOGO_SECOES_DASHBOARD = [
 
     },
 
-    {
-
-        "id": "trabalho",
-
-        "titulo": "Perfis de Trabalho",
-
-        "subtitulo": "Resumo das atividades autônomas e atalho para o Painel do Trabalhador",
-
-        "icone": ft.Icons.WORK_ROUNDED,
-
-        "cor": "#38BDF8",
-
-    },
-
-    {
+{
 
         "id": "graficos",
 
@@ -576,6 +562,7 @@ def montar_estado_home_mobile(
     data_fim: str | None = None,
     on_tap_fatura=None,
     on_tap_conta=None,
+    plano_ondas: dict | None = None,
 ) -> dict:
     """
     Consolida o snapshot de dados reais para a Home Mobile (Modo Essencial),
@@ -690,6 +677,7 @@ def montar_estado_home_mobile(
         "demboxes_meta": round(demboxes_meta_m, 2),
         "dividas_total": round(dividas_tot_m, 2),
         "dividas_pago": round(dividas_pago_m, 2),
+        "plano_ondas": plano_ondas if isinstance(plano_ondas, dict) else {},
     }
 
 
@@ -791,6 +779,7 @@ def criar_view_dashboard(
         "demboxes_meta": 0.0,
         "dividas_total": 0.0,
         "dividas_pago": 0.0,
+        "plano_ondas": {},
     }
 
     def _abrir_fatura_mobile(cartao_id: str | None = None):
@@ -858,6 +847,7 @@ def criar_view_dashboard(
             "on_acao_meta_guardar": lambda _: navegar(page, "/caixinhas"),
             "on_acao_demboxes": lambda _: navegar(page, "/caixinhas"),
             "on_acao_dividas": lambda _: navegar(page, "/caixinhas"),
+            "on_abrir_ondas": lambda _: navegar(page, "/ondas"),
         })
 
         cards = renderizar_widgets_home(cfg_w, ctx_home, tokens_m)
@@ -988,6 +978,7 @@ def criar_view_dashboard(
     area_calendario = ft.Column(spacing=0, controls=[])
 
     area_trabalho_resumo = ft.Column(spacing=0, visible=False, controls=[])
+    area_plano_ondas = ft.Column(spacing=0, visible=False, controls=[])
 
     card_kpi_caixa_livre_ref: list[ft.Container] = []
 
@@ -1557,7 +1548,24 @@ def criar_view_dashboard(
 
 
 
-            # Atualiza o painel de sobra com o novo motor dinâmico dos 6 potes + fluxo diário (GPS)
+            # Calcula o Plano de Ondas do mês reaproveitando dados já carregados (zero queries extras desnecessárias)
+            plano_ondas_efetivo: dict = {}
+            try:
+                from services import ondas_service as _ondas_svc
+                plano_ondas_efetivo = _ondas_svc.carregar_plano_ondas_mes(
+                    db,
+                    a,
+                    m,
+                    page=page,
+                    dados_calendario=pacote_cal_efetivo,
+                    resumo_potes=resumo_potes_efetivo,
+                    resumo_caixinhas=r_caixinhas if isinstance(r_caixinhas, dict) else None,
+                ) or {}
+            except Exception as ex_ondas:
+                print(f"[DashboardView] Aviso ao carregar plano de ondas: {ex_ondas}")
+                plano_ondas_efetivo = {}
+
+            # Atualiza o painel de sobra com o novo motor dinâmico dos 6 potes + fluxo diário (GPS) + Plano de Ondas
 
             piso_fix_local = storage.obter_piso_custos_fixos(page, 1150.0)
 
@@ -1571,7 +1579,30 @@ def criar_view_dashboard(
 
                 acumulados_por_dia=pacote_cal_efetivo.get("acumulados_por_dia") if isinstance(pacote_cal_efetivo, dict) else None,
 
+                plano_ondas=plano_ondas_efetivo,
+
             )
+
+            # Atualiza card modular compacto de Plano de Ondas no Desktop
+            if not mobile:
+                try:
+                    from views.ondas_view import construir_card_plano_ondas
+                    tk_dash = T.obter_tokens_tema(page)
+                    card_ondas_desk = construir_card_plano_ondas(
+                        {
+                            "carregando": False,
+                            "privacidade_oculta": False,
+                            "plano_ondas": plano_ondas_efetivo,
+                            "on_abrir_ondas": lambda _: navegar(page, "/ondas"),
+                        },
+                        tk_dash,
+                        desktop=True,
+                    )
+                    area_plano_ondas.controls = [card_ondas_desk, ft.Container(height=16)]
+                    area_plano_ondas.visible = True
+                except Exception:
+                    area_plano_ondas.controls = []
+                    area_plano_ondas.visible = False
 
 
 
@@ -1731,6 +1762,7 @@ def criar_view_dashboard(
                     data_fim=df,
                     on_tap_fatura=_abrir_fatura_mobile,
                     on_tap_conta=lambda _: navegar(page, "/calendario"),
+                    plano_ondas=plano_ondas_efetivo,
                 )
                 estado_home_mobile.update(novo_estado_m)
                 _renderizar_home_mobile()
@@ -3294,8 +3326,6 @@ def criar_view_dashboard(
 
         "calendario": area_calendario,
 
-        "trabalho": area_trabalho_resumo,
-
         "graficos": bloco_graficos,
 
         "acoes": acoes_desktop,
@@ -3306,7 +3336,7 @@ def criar_view_dashboard(
 
     def _montar_secoes_ordenadas():
 
-        ordem = storage.obter_ordem_secoes_dashboard(page)
+        ordem = list(storage.obter_ordem_secoes_dashboard(page))
 
         corpo_secoes_dinamicas.controls = [
 

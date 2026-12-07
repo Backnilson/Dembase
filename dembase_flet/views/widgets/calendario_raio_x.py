@@ -25,7 +25,7 @@ from core.constants import formatar_data_br, formatar_moeda, formatar_rastreio_d
 from core.theme import abrir_dialogo, fechar_dialogo
 from core.potes import calcular_teto_seguro_gastavel, eh_lancamento_investimento
 from core.theme import borda, pad
-from core.theme_tokens import cor_investimento_adaptativa
+from core.theme_tokens import cor_investimento_adaptativa, estilo_badge_adaptativo
 
 _MESES_ABREV_RX = ("", "Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez")
 
@@ -1087,6 +1087,28 @@ def abrir_modal_raio_x_dia(
                 )
             if badge_membro:
                 linha_titulo.append(badge_membro)
+            eh_reembolso_it = eh_rec and bool(l_it.get("is_reembolso"))
+            if eh_reembolso_it:
+                pessoa_reemb_it = str(l_it.get("emprestimo_pessoa") or "").strip()
+                lbl_reemb_it = f"Reembolso · {pessoa_reemb_it}" if pessoa_reemb_it else "Reembolso"
+                bg_reemb_it, fg_reemb_it = estilo_badge_adaptativo(T.INFO)
+                linha_titulo.append(
+                    ft.Container(
+                        padding=pad(h=6, v=2),
+                        bgcolor=bg_reemb_it,
+                        border_radius=4,
+                        border=borda(1, T.cor_com_opacidade(T.INFO, 0.28)),
+                        content=ft.Row(
+                            spacing=3,
+                            tight=True,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            controls=[
+                                ft.Icon(ft.Icons.REPLAY_ROUNDED, size=10, color=fg_reemb_it),
+                                ft.Text(lbl_reemb_it, size=9.5, color=fg_reemb_it, weight=ft.FontWeight.W_600),
+                            ],
+                        ),
+                    )
+                )
 
             itens_modal.append(
                 ft.Container(

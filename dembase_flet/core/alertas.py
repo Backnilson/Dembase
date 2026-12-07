@@ -48,6 +48,7 @@ TIPOS_ALERTA_VALIDOS: tuple[str, ...] = (
     "dembox_negativo",
     "repasse_trabalho",
     "manutencao_km",
+    "reembolso_pendente",
 )
 
 
@@ -666,6 +667,105 @@ def gerar_alertas_manutencao_km(
 
 
 # =============================================================================
+# GATILHO 6: REEMBOLSOS PENDENTES DE EMPRÉSTIMOS A TERCEIROS
+# =============================================================================
+def gerar_alertas_reembolsos_pendentes(
+    lancamentos: Optional[Iterable[Mapping[str, Any]]],
+    *,
+    hoje: Optional[date] = None,
+    janela_dias: int = JANELA_DIAS_PROXIMO,
+) -> list[AlertaFinanceiro]:
+    """
+    Gera alertas para receitas pendentes de reembolso (`tipo='Receita'`,
+    `status='Pendente'`, `is_reembolso=True`) quando a data prevista for hoje,
+    atrasada ou dentro da janela de proximidade (`<= hoje + janela_dias`).
+
+    Regra anti-ruído inviolável:
+      Exige `is_reembolso=True`. Receitas comuns (Salário, etc.) são estritamente
+      ignoradas.
+    """
+    ref = _hoje(hoje)
+    alertas: list[AlertaFinanceiro] = []
+
+    for item in lancamentos or ():
+        if not isinstance(item, Mapping):
+            continue
+
+        tipo = str(item.get("tipo") or "").strip().lower()
+        if tipo != "receita":
+            continue
+
+        status = str(item.get("status") or "").strip().lower()
+        if status != "pendente":
+            continue
+
+        if not bool(item.get("is_reembolso")):
+            # Regra anti-ruído: receitas comuns nunca geram alerta de reembolso
+            continue
+
+        dt_ref = _parse_data(item.get("data_vencimento") or item.get("data"))
+        if dt_ref is None:
+            continue
+
+        dias = (dt_ref - ref).days
+        if dias > janela_dias:
+            continue
+
+        lanc_id = str(item.get("id") or "").strip()
+        if not lanc_id:
+            continue
+
+        valor = round(_to_float(item.get("valor"), 0.0), 2)
+        if valor <= 0.0:
+            continue
+
+        pessoa = str(item.get("emprestimo_pessoa") or "").strip() or "Terceiro"
+        descricao = str(item.get("descricao") or "").strip()
+        urgencia, prio, cor = _classificar_urgencia_por_dias(dias)
+        data_iso = dt_ref.isoformat()
+
+        if dias < 0:
+            atraso = abs(dias)
+            prazo_txt = f"Atrasado há {atraso} {'dia' if atraso == 1 else 'dias'} ({_fmt_data_br(dt_ref)})"
+        elif dias == 0:
+            prazo_txt = f"Previsto para hoje ({_fmt_data_br(dt_ref)})"
+        elif dias == 1:
+            prazo_txt = f"Previsto para amanhã ({_fmt_data_br(dt_ref)})"
+        else:
+            prazo_txt = f"Previsto em {dias} dias ({_fmt_data_br(dt_ref)})"
+
+        subtitulo = f"{prazo_txt} · {descricao}" if descricao else prazo_txt
+
+        alertas.append(
+            AlertaFinanceiro(
+                chave_ciclo=f"reembolso:{lanc_id}:{data_iso}",
+                tipo="reembolso_pendente",
+                urgencia=urgencia,
+                prioridade_ord=prio,
+                titulo=f"Receber / Cobrar {_fmt_brl(valor)} de {pessoa}",
+                subtitulo=subtitulo,
+                valor=valor,
+                data_ref=data_iso,
+                dias_restantes=dias,
+                entidade_id=lanc_id,
+                acao_tipo="confirmar_reembolso",
+                acao_payload={
+                    "lancamento_id": lanc_id,
+                    "emprestimo_origem_id": item.get("emprestimo_origem_id"),
+                    "emprestimo_pessoa": pessoa,
+                    "conta_id": item.get("conta_id"),
+                    "valor": valor,
+                    "descricao": descricao,
+                },
+                cor_semantica=cor,
+                icone="payments",
+            )
+        )
+
+    return alertas
+
+
+# =============================================================================
 # CONSOLIDAÇÃO, FILTRO DE DISPENSADOS E ORDENAÇÃO DETERMINÍSTICA
 # =============================================================================
 def _extrair_chaves_dispensadas(
@@ -703,6 +803,11 @@ def filtrar_e_ordenar_alertas(
         # Guarda defensiva anti-ruído: repasse_trabalho exige perfil_trabalho_id
         if alerta.tipo == "repasse_trabalho":
             if not str((alerta.acao_payload or {}).get("perfil_trabalho_id") or "").strip():
+                continue
+
+        # Guarda defensiva: reembolso_pendente exige lancamento_id ou entidade_id
+        if alerta.tipo == "reembolso_pendente":
+            if not str((alerta.acao_payload or {}).get("lancamento_id") or alerta.entidade_id or "").strip():
                 continue
 
         chave = str(alerta.chave_ciclo or "").strip()

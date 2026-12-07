@@ -73,6 +73,7 @@ _MAPA_ICONES_ALERTA: dict[str, ft.IconData] = {
     "warning_amber": ft.Icons.WARNING_AMBER_ROUNDED,
     "account_balance_wallet": ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED,
     "build": ft.Icons.BUILD_ROUNDED,
+    "payments": ft.Icons.PAYMENTS_ROUNDED,
     "notifications_active": ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED,
 }
 
@@ -82,6 +83,7 @@ _ROTULO_ACAO_RAPIDA: dict[str, str] = {
     "pagar_provisao_dembox": "✓ Abastecer",
     "cobrir_dembox": "🛡️ Cobrir Saldo",
     "confirmar_repasse": "✓ Confirmar Repasse",
+    "confirmar_reembolso": "✓ Confirmar Recebimento",
     "registrar_manutencao_km": "🔧 Manutenção Feita",
 }
 

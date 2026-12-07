@@ -842,7 +842,7 @@ def test_auditoria_13_pontos_interativos_home_mobile_todos_disparam_handler(monk
     # Ponto 13: Card de Foco Dinâmico (`‹ ›` + CTA "Separar agora") + "Gerenciar tela inicial" + Bottom Bar
     _disparar_click(_encontrar_clicavel_por_texto(cards[4], "‹ ›"))
     _disparar_click(_encontrar_clicavel_por_texto(cards[4], "Separar agora"))
-    _disparar_click(_encontrar_clicavel_por_texto(cards[5], "Gerenciar tela inicial"))
+    _disparar_click(_encontrar_clicavel_por_texto(cards[-1], "Gerenciar tela inicial"))
     assert "foco:alternar" in acoes
     assert "foco:separar_agora" in acoes
     assert acoes.count("gerenciar_home:abrir") == 2

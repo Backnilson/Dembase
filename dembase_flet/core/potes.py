@@ -522,6 +522,7 @@ def calcular_arquitetura_unificada_potes(
     dia_a_dia_teto_manual: float | None = None,
     modos_potes: dict | None = None,
     eh_mes_fechado: bool = False,
+    plano_ondas: dict | None = None,
 ) -> dict:
     """
     Novo Motor Dinâmico dos 6 Potes e Destinação do Caixa Livre:
@@ -753,6 +754,10 @@ def calcular_arquitetura_unificada_potes(
         valor_aguardando_blindagem = 0.0
         sobra_falsa = 0.0
         tem_armadilha = False
+        retido_ondas_hoje = 0.0
+        texto_trava_ondas = "✅ Próximas ondas cobertas · sobra 100% livre"
+        origem_trava = "mes_fechado"
+        cobertura_ponte_total = 0.0
     else:
         pf = protecao_fluxo if isinstance(protecao_fluxo, dict) else {}
         tem_pf = bool(pf and ("teto_seguro_gasto" in pf or "menor_saldo_futuro" in pf))
@@ -766,18 +771,41 @@ def calcular_arquitetura_unificada_potes(
             menor_saldo_futuro=menor_saldo,
             pct_investimento=s_inv,
             travar_pelo_pior_dia=travar_pelo_teto_seguro,
+            plano_ondas=plano_ondas,
         )
         fica_negativo = res_teto["fica_negativo_no_meio"]
         dt_gargalo = data_gargalo
 
         # Liberdade é SAGRADA (nunca reduzida pelo Pior Dia nem por estouro de Prazeres)
         disp6_efetivo = disp6_proj
-        if not travar_pelo_teto_seguro:
-            disp4_efetivo = disp4_proj
-        elif tem_pf:
-            disp4_efetivo = round(max(0.0, min(disp4_proj, menor_saldo)), 2)
+        tem_ondas_ativas = bool(isinstance(plano_ondas, dict) and plano_ondas.get("tem_receitas"))
+        if tem_ondas_ativas:
+            from services.ondas_service import unificar_trava_pior_dia
+
+            res_unif = unificar_trava_pior_dia(
+                protecao_fluxo=pf if tem_pf else None,
+                plano_ondas=plano_ondas,
+                sobra_disponivel_bruta=disp4_proj,
+                travar_ativo=bool(travar_pelo_teto_seguro),
+            )
+            disp4_efetivo = res_unif["sobra_disponivel_liquida"]
+            retido_ondas_hoje = res_unif["retido_proximas_ondas_hoje"]
+            texto_trava_ondas = res_unif["texto_trava_caixa_livre"]
+            origem_trava = res_unif["origem_trava"]
+            cobertura_ponte_total = res_unif["cobertura_dembox_ponte_total"]
         else:
-            disp4_efetivo = disp4_proj
+            retido_ondas_hoje = 0.0
+            texto_trava_ondas = "✅ Próximas ondas cobertas · sobra 100% livre"
+            cobertura_ponte_total = 0.0
+            if not travar_pelo_teto_seguro:
+                disp4_efetivo = disp4_proj
+                origem_trava = "desativada"
+            elif tem_pf:
+                disp4_efetivo = round(max(0.0, min(disp4_proj, menor_saldo)), 2)
+                origem_trava = "pior_dia" if disp4_efetivo + 0.005 < disp4_proj else "livre"
+            else:
+                disp4_efetivo = disp4_proj
+                origem_trava = "livre"
 
         teto_seguro = disp4_efetivo
         valor_aguardando_blindagem = round(max(0.0, disp4_proj - disp4_efetivo), 2)
@@ -963,6 +991,10 @@ def calcular_arquitetura_unificada_potes(
             "proxima_entrada_data": prox_entrada_dt,
             "proxima_entrada_valor": prox_entrada_val,
             "travar_pelo_teto_seguro": bool(travar_pelo_teto_seguro),
+            "retido_proximas_ondas_hoje": retido_ondas_hoje,
+            "cobertura_dembox_ponte_total": cobertura_ponte_total,
+            "origem_trava": origem_trava,
+            "texto_trava_caixa_livre": texto_trava_ondas,
         },
     }
 
@@ -1274,6 +1306,7 @@ def calcular_teto_seguro_gastavel(
     menor_saldo_futuro: float,
     pct_investimento: float = 50.0,
     travar_pelo_pior_dia: bool = True,
+    plano_ondas: dict | None = None,
 ) -> dict:
     """
     FONTE UNICA DE VERDADE para o Teto Seguro Gastavel (DemBase v3).
@@ -1303,7 +1336,23 @@ def calcular_teto_seguro_gastavel(
     valor_investir = round(sobra * (pct_inv / 100.0), 2)
     valor_gastavel = round(sobra * (pct_gastavel / 100.0), 2)
 
-    if not travar_pelo_pior_dia:
+    retido_ondas_hoje = 0.0
+    texto_trava_ondas = "✅ Próximas ondas cobertas · sobra 100% livre"
+    tem_ondas_ativas = bool(isinstance(plano_ondas, dict) and plano_ondas.get("tem_receitas"))
+
+    if tem_ondas_ativas:
+        from services.ondas_service import unificar_trava_pior_dia
+
+        res_unif = unificar_trava_pior_dia(
+            protecao_fluxo={"menor_saldo_futuro": menor_s},
+            plano_ondas=plano_ondas,
+            sobra_disponivel_bruta=valor_gastavel,
+            travar_ativo=bool(travar_pelo_pior_dia),
+        )
+        teto_gastavel = res_unif["sobra_disponivel_liquida"]
+        retido_ondas_hoje = res_unif["retido_proximas_ondas_hoje"]
+        texto_trava_ondas = res_unif["texto_trava_caixa_livre"]
+    elif not travar_pelo_pior_dia:
         teto_gastavel = valor_gastavel
     else:
         # Gargalo limita os gastos, mas nunca ultrapassa a parte de prazeres/gastavel nem fica negativo
@@ -1326,6 +1375,8 @@ def calcular_teto_seguro_gastavel(
         "tem_armadilha_fluxo": tem_armadilha,
         "fica_negativo_no_meio": fica_negativo,
         "travar_pelo_pior_dia": travar_pelo_pior_dia,
+        "retido_proximas_ondas_hoje": retido_ondas_hoje,
+        "texto_trava_caixa_livre": texto_trava_ondas,
         "rotulo": "Teto Seguro p/ Gastar",
         "subtexto": f"Já descontado o que você reservou para investir ({pct_inv:g}%)",
     }

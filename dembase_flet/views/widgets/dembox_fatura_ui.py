@@ -18,6 +18,7 @@ from core import theme as T
 from core import dembox_fatura as DF
 from core.periodo import obter_estado_periodo_atual
 from core.theme import pad, borda, mostrar_feedback, abrir_dialogo, fechar_dialogo
+from core.theme_tokens import estilo_badge_adaptativo
 from core.constants import formatar_moeda
 import services.supabase_client as db
 
@@ -44,6 +45,39 @@ def _texto_dias(sit: DF.SituacaoBox) -> str:
     if n == 0:
         return "Vence hoje"
     return f"Vence em {n} dia(s)"
+
+
+def formatar_indicador_reembolso(sit: DF.SituacaoBox) -> tuple[str, str] | None:
+    """
+    Regra Híbrida Conservadora (UI):
+    Quando há reembolso pendente vinculado à fatura (> R$ 0,005), retorna:
+      (linha_principal, detalhe_sua_parte)
+    Ex.: ("↩ +R$ 140,00 a voltar (Esposa)", "Sua parte: R$ 243,00")
+    Retorna None se a fatura estiver neutra/paga ou sem reembolso pendente.
+    """
+    if sit.neutro:
+        return None
+    reemb = round(float(getattr(sit, "reembolso_pendente", 0.0) or 0.0), 2)
+    if reemb <= DF.CENT:
+        return None
+    pessoas_raw = getattr(sit, "reembolso_pessoas", ()) or ()
+    pessoas = tuple(str(p).strip() for p in pessoas_raw if str(p).strip())
+    if len(pessoas) == 1:
+        linha_reemb = f"↩ +{formatar_moeda(reemb)} a voltar ({pessoas[0]})"
+    elif len(pessoas) > 1:
+        linha_reemb = f"↩ +{formatar_moeda(reemb)} a voltar · {len(pessoas)} pessoas"
+    else:
+        linha_reemb = f"↩ +{formatar_moeda(reemb)} a voltar"
+
+    sua_parte_raw = getattr(sit, "sua_parte", None)
+    if sua_parte_raw is None:
+        sua_parte = round(max(0.0, float(sit.fatura or 0.0) - reemb), 2)
+    else:
+        sua_parte = round(max(0.0, float(sua_parte_raw or 0.0)), 2)
+        if sua_parte <= DF.CENT and float(sit.fatura or 0.0) > reemb + DF.CENT:
+            sua_parte = round(max(0.0, float(sit.fatura or 0.0) - reemb), 2)
+
+    return linha_reemb, f"Sua parte: {formatar_moeda(sua_parte)}"
 
 
 def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = None, mobile: bool = False):
@@ -327,6 +361,40 @@ def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = Non
             else f"{_texto_dias(sit)} · {_fmt_data(sit.vencimento)}",
             size=11.5, color=T.TEXT_MUTED)
 
+        bloco_reembolso: list[ft.Control] = []
+        ind_reemb = formatar_indicador_reembolso(sit)
+        if ind_reemb is not None:
+            linha_reemb_txt, sua_parte_txt = ind_reemb
+            bg_reemb, fg_reemb = estilo_badge_adaptativo(T.INFO)
+            bloco_reembolso.append(
+                ft.Container(
+                    padding=pad(h=9, v=6),
+                    border_radius=8,
+                    bgcolor=bg_reemb,
+                    border=borda(1, T.cor_com_opacidade(T.INFO, 0.30)),
+                    content=ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=6,
+                        wrap=True,
+                        controls=[
+                            ft.Text(
+                                linha_reemb_txt,
+                                size=11.5,
+                                weight=ft.FontWeight.W_700,
+                                color=fg_reemb,
+                            ),
+                            ft.Text(
+                                sua_parte_txt,
+                                size=10.5,
+                                weight=ft.FontWeight.W_600,
+                                color=T.TEXT_MUTED,
+                            ),
+                        ],
+                    ),
+                )
+            )
+
         if sit.neutro:
             # Fatura já paga/zerada com saldo sobrando: apenas Retirar e Mover (nunca +Guardar ou Pagar Fatura)
             acoes = ft.Row(spacing=6, run_spacing=6, wrap=True, controls=[
@@ -360,6 +428,7 @@ def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = Non
                     ft.Container(content=linha_falta, expand=True),
                     info_venc,
                 ], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, spacing=6),
+                *bloco_reembolso,
                 acoes,
             ]),
         )
