@@ -1135,6 +1135,34 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
             except Exception as ex:
                 mostrar_feedback(page, f"Erro ao ajustar saldo: {ex}", "erro")
 
+        def _desfazer_ajustes_mes(_):
+            est_p = obter_estado_periodo_atual(page)
+            di_iso = (est_p.get("data_inicio") or dt_ref_ajuste.replace(day=1)).isoformat()
+            df_iso = (est_p.get("data_fim") or dt_ref_ajuste).isoformat()
+            try:
+                res_d = db.desfazer_ajustes_mes_caixinha(
+                    caixinha_id=cid,
+                    data_inicio=di_iso,
+                    data_fim=df_iso,
+                )
+                fechar_dialogo(page, modal_aj)
+                qtd_rem = int(res_d.get("removidos", 0) or 0)
+                if qtd_rem > 0:
+                    mostrar_feedback(
+                        page,
+                        f"{qtd_rem} ajuste(s) manual(is) de {competencia_lbl} desfeito(s)! Gastos reais preservados.",
+                        "sucesso",
+                    )
+                else:
+                    mostrar_feedback(page, f"Nenhum ajuste manual encontrado em {competencia_lbl}.", "info")
+                carregar_dados(forcar=True)
+                if callable(ao_concluir):
+                    ao_concluir()
+            except Exception as ex_d:
+                mostrar_feedback(page, f"Erro ao desfazer ajustes: {ex_d}", "erro")
+
+        eh_saldo_negativo_real = saldo_atual < -0.005
+
         modal_aj = ft.AlertDialog(
             modal=True,
             title=ft.Row([
@@ -1152,28 +1180,76 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                             bgcolor=T.SURFACE_ALT,
                             border_radius=10,
                             padding=pad(h=12, v=10),
-                            border=borda(1, T.BORDER),
+                            border=borda(1, T.DESPESA if eh_saldo_negativo_real else T.BORDER),
                             content=ft.Row(
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                 controls=[
                                     ft.Column([
                                         ft.Text(f"Saldo em {competencia_lbl} (ajuste em {data_br_lbl}):", size=11, color=T.TEXT_MUTED),
-                                        ft.Text(formatar_moeda(saldo_atual), size=16, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY),
-                                    ], spacing=1),
-                                    ft.OutlinedButton(
-                                        content=ft.Row([
-                                            ft.Icon(ft.Icons.RESTART_ALT_ROUNDED, size=15, color=T.DESPESA),
-                                            ft.Text("Zerar (R$ 0,00)", size=11.5, weight=ft.FontWeight.BOLD, color=T.DESPESA),
-                                        ], spacing=4, tight=True),
-                                        on_click=_zerar_atalho,
-                                        style=ft.ButtonStyle(
-                                            side=ft.BorderSide(1, T.DESPESA),
-                                            shape=ft.RoundedRectangleBorder(radius=8),
-                                            padding=pad(h=10, v=6),
+                                        ft.Text(
+                                            formatar_moeda(saldo_atual),
+                                            size=16,
+                                            weight=ft.FontWeight.BOLD,
+                                            color=T.DESPESA if eh_saldo_negativo_real else T.TEXT_PRIMARY,
                                         ),
+                                    ], spacing=1),
+                                    *(
+                                        [
+                                            ft.OutlinedButton(
+                                                content=ft.Row([
+                                                    ft.Icon(ft.Icons.RESTART_ALT_ROUNDED, size=15, color=T.DESPESA),
+                                                    ft.Text("Zerar (R$ 0,00)", size=11.5, weight=ft.FontWeight.BOLD, color=T.DESPESA),
+                                                ], spacing=4, tight=True),
+                                                on_click=_zerar_atalho,
+                                                style=ft.ButtonStyle(
+                                                    side=ft.BorderSide(1, T.DESPESA),
+                                                    shape=ft.RoundedRectangleBorder(radius=8),
+                                                    padding=pad(h=10, v=6),
+                                                ),
+                                            )
+                                        ]
+                                        if not eh_saldo_negativo_real
+                                        else []
                                     ),
                                 ],
+                            ),
+                        ),
+                        *(
+                            [
+                                ft.Container(
+                                    bgcolor=T.cor_com_opacidade(T.DESPESA, 0.10),
+                                    border=borda(1, T.DESPESA),
+                                    border_radius=10,
+                                    padding=pad(h=10, v=8),
+                                    content=ft.Row(
+                                        spacing=8,
+                                        vertical_alignment=ft.CrossAxisAlignment.START,
+                                        controls=[
+                                            ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, size=18, color=T.DESPESA),
+                                            ft.Text(
+                                                "Saldo negativo causado por gastos reais no mês. Zerar não neutraliza despesas reais — use 'Desfazer ajustes do mês' ou aguarde/registre a provisão mensal.",
+                                                size=11,
+                                                color=T.TEXT_PRIMARY,
+                                                expand=True,
+                                            ),
+                                        ],
+                                    ),
+                                )
+                            ]
+                            if eh_saldo_negativo_real
+                            else []
+                        ),
+                        ft.OutlinedButton(
+                            content=ft.Row([
+                                ft.Icon(ft.Icons.UNDO_ROUNDED, size=15, color=T.INFO),
+                                ft.Text(f"Desfazer ajustes manuais de {competencia_lbl}", size=11.5, weight=ft.FontWeight.W_600, color=T.INFO),
+                            ], spacing=5, tight=True),
+                            on_click=_desfazer_ajustes_mes,
+                            style=ft.ButtonStyle(
+                                side=ft.BorderSide(1, T.INFO),
+                                shape=ft.RoundedRectangleBorder(radius=8),
+                                padding=pad(h=10, v=7),
                             ),
                         ),
                         txt_novo_saldo,
@@ -3948,9 +4024,9 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                     cor_badge_txt = T.WARNING
                     cor_badge_borda = T.WARNING
                     texto_sub_saldo = (
-                        f"Previsto: {formatar_moeda(previsto)} · Falta guardar {formatar_moeda(previsto)}"
+                        f"Meta: {formatar_moeda(meta)} · Consumido: {formatar_moeda(gasto)} · Pendente no box: {formatar_moeda(previsto)}"
                         if previsto > 0
-                        else f"Provisão de {formatar_moeda(meta)} agendada · Pendente"
+                        else f"Meta: {formatar_moeda(meta)} · Consumido: {formatar_moeda(gasto)} · Aguardando provisão"
                     )
                 elif previsto > 0:
                     if cobertura >= -0.005:

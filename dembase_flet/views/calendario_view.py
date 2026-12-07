@@ -594,14 +594,32 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
         # Conteúdo interno da célula do dia
         pilulas: list[ft.Control] = []
 
+        consumo_cx_d = round(
+            sum(
+                float(l.get("valor", 0) or 0)
+                for l in lancs_dia
+                if str(l.get("tipo") or "").strip().lower().startswith("despesa")
+                and (
+                    bool(l.get("neutro_caixinha"))
+                    or (
+                        bool(l.get("caixinha_id"))
+                        and str(l.get("subtipo") or "").strip().lower() != "provisionamento"
+                    )
+                )
+            ),
+            2,
+        )
+
         if modo == "saidas":
-            # Estilo Imagem 2 ("Saídas por dia" — considera apenas despesas de consumo)
+            # Estilo Imagem 2 ("Saídas por dia" — exibe consumo bancário ou consumo DemBox se houver)
+            val_exibir_s = desp_cons_d if desp_cons_d > 0 else consumo_cx_d
+            prefixo_cx = "📦 " if (desp_cons_d <= 0 and consumo_cx_d > 0) else ""
             pilulas.append(
                 ft.Text(
-                    formatar_moeda_heatmap(desp_cons_d) if not mobile else (formatar_moeda_heatmap(desp_cons_d).replace("R$ ", "") if desp_cons_d > 0 else "–"),
+                    (f"{prefixo_cx}{formatar_moeda_heatmap(val_exibir_s)}" if not mobile else (f"{prefixo_cx}{formatar_moeda_heatmap(val_exibir_s).replace('R$ ', '')}" if val_exibir_s > 0 else "–")),
                     size=9.5 if mobile else 11.5,
-                    weight=ft.FontWeight.BOLD if desp_cons_d > 0 else ft.FontWeight.NORMAL,
-                    color=T.TEXT_PRIMARY if desp_cons_d > 0 else T.TEXT_MUTED,
+                    weight=ft.FontWeight.BOLD if val_exibir_s > 0 else ft.FontWeight.NORMAL,
+                    color=T.TEXT_PRIMARY if val_exibir_s > 0 else T.TEXT_MUTED,
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
                 )
@@ -651,6 +669,28 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                         alignment=ft.Alignment(0, 0),
                         content=ft.Text(
                             txt_d,
+                            size=sz_pil,
+                            weight=ft.FontWeight.BOLD,
+                            color="#FFFFFF",
+                            max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                        ),
+                    )
+                )
+            if consumo_cx_d > 0 and desp_cons_d <= 0:
+                txt_cx = (
+                    f"📦 {formatar_moeda_heatmap(consumo_cx_d).replace('R$ ', '')}"
+                    if mobile
+                    else f"📦 {formatar_moeda_curta_cal(consumo_cx_d)}"
+                )
+                pilulas.append(
+                    ft.Container(
+                        padding=pad(h=pad_pil_h, v=pad_pil_v),
+                        border_radius=7 if tem_3_pilulas else 8,
+                        bgcolor=T.cor_com_opacidade(T.DESPESA, 0.78),
+                        alignment=ft.Alignment(0, 0),
+                        content=ft.Text(
+                            txt_cx,
                             size=sz_pil,
                             weight=ft.FontWeight.BOLD,
                             color="#FFFFFF",

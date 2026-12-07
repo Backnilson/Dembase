@@ -26826,6 +26826,7 @@ def ajustar_saldo_caixinha(
     descricao: str = "",
     data_ajuste: str | None = None,
     saldo_referencia: float | None = None,
+    permitir_zerar_negativo: bool = False,
 ) -> dict:
     """
     Ajusta ou zera o saldo real de um DemBox na competência especificada com duas modalidades seguras:
@@ -26833,6 +26834,8 @@ def ajustar_saldo_caixinha(
       Registra movimentação 'ajuste' com lancamento_id=None em caixinhas_teto_movimentacoes
       na data `data_ajuste` (competência do mês filtrado) e recalcula o saldo SEM alterar contas,
       SEM alterar os 6 Potes e NUNCA removendo/desvinculando lançamentos reais.
+      Proteção: não permite zerar silenciosamente um saldo negativo causado por gastos reais
+      (a menos que `permitir_zerar_negativo=True` ou `alterar_banco=True`).
     - alterar_banco=True: Transfere a diferença entre o DemBox e a conta bancária escolhida.
     - saldo_referencia: quando informado (ex.: saldo do mês filtrado na UI), calcula a diferença
       estritamente em relação àquela competência em vez do saldo global acumulado.
@@ -26850,6 +26853,17 @@ def ajustar_saldo_caixinha(
         if saldo_referencia is not None
         else round(float(c.get("saldo_atual", 0) or 0), 2)
     )
+    if (
+        not alterar_banco
+        and not permitir_zerar_negativo
+        and ant_saldo < -0.005
+        and abs(alvo) < 0.005
+    ):
+        raise ValueError(
+            "Não é permitido zerar saldo negativo causado por gastos reais do mês. "
+            "Use 'Desfazer ajustes do mês' para limpar reconciliações manuais ou registre a provisão."
+        )
+
     diferenca = round(alvo - ant_saldo, 2)
     nome_cx = c.get("nome", "DemBox")
     dt_final = str(data_ajuste or _date.today().isoformat())[:10]
@@ -26932,6 +26946,56 @@ def ajustar_saldo_caixinha(
         "diferenca": diferenca,
         "alterou_banco": False,
         "descricao": desc_final,
+    }
+
+
+def desfazer_ajustes_mes_caixinha(
+    caixinha_id: str,
+    data_inicio: str,
+    data_fim: str,
+) -> dict:
+    """
+    Remove exclusivamente ajustes manuais de reconciliação/zeramento (`tipo='ajuste'`
+    e `lancamento_id IS NULL`) de um DemBox dentro da competência `[data_inicio, data_fim]`.
+    NUNCA altera, oculta ou remove lançamentos reais em `lancamentos` nem provisões bancárias.
+    """
+    cid = str(caixinha_id or "").strip()
+    if not cid:
+        raise ValueError("DemBox obrigatório.")
+    di = str(data_inicio)[:10]
+    df = str(data_fim)[:10]
+    if not di or not df:
+        raise ValueError("Informe data_inicio e data_fim do mês.")
+
+    resp_sel = (
+        supabase.table("caixinhas_teto_movimentacoes")
+        .select("id")
+        .eq("caixinha_id", cid)
+        .eq("tipo", "ajuste")
+        .is_("lancamento_id", "null")
+        .gte("data", di)
+        .lte("data", df)
+        .execute()
+    )
+    ids_ajustes = [str(r["id"]) for r in (resp_sel.data or []) if isinstance(r, dict) and r.get("id")]
+    if ids_ajustes:
+        (
+            supabase.table("caixinhas_teto_movimentacoes")
+            .delete()
+            .in_("id", ids_ajustes)
+            .execute()
+        )
+
+    recalcular_saldo_caixinha(cid)
+    for chave in ("caixinhas", "resumo_caixinhas", "dashboard", "calendario"):
+        invalidar_cache(chave)
+
+    return {
+        "sucesso": True,
+        "caixinha_id": cid,
+        "data_inicio": di,
+        "data_fim": df,
+        "removidos": len(ids_ajustes),
     }
 
 

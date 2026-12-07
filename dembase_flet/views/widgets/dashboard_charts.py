@@ -660,10 +660,10 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
             cor_barra = T.DESPESA
             status_lbl = f"Saldo negativo: {formatar_moeda(saldo_c)}"
             cor_status = T.DESPESA
-            val_barra = 1.0
+            val_barra = 0.0
             partes_rod = [f"Consumido: {formatar_moeda(gasto_c)}"]
             if previsto_c > 0:
-                partes_rod.append(f"Previsto: {formatar_moeda(previsto_c)}")
+                partes_rod.append(f"Pendente no box: {formatar_moeda(previsto_c)}")
             partes_rod.append(status_lbl)
             txt_rodape_esq = " · ".join(partes_rod)
         elif eh_divida:
