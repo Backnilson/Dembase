@@ -27,11 +27,11 @@ def test_secao_renderiza_tres_status_e_banner():
         raiz, recarregar, totais, buscar = UI.montar_secao_fatura(page)
         recarregar()
     grid = raiz.controls[2]
-    assert len(grid.controls) == 4
+    assert len(grid.controls) == 3  # Zerada com guardado == 0 é ocultada automaticamente
     assert raiz.controls[0].visible is True
     assert len(raiz.controls[1].controls) == 1  # banner
     t = totais()
-    assert t["qtd"] == 4 and t["guardado"] == 650 and t["meta"] == 1500
+    assert t["qtd"] == 3 and t["guardado"] == 650 and t["meta"] == 1500
     textos = []
     def coletar(c):
         if isinstance(c, ft.Text):
@@ -43,4 +43,4 @@ def test_secao_renderiza_tres_status_e_banner():
                 if isinstance(x, ft.Control): coletar(x)
     coletar(grid)
     assert "🟢 Coberto" in textos and "🟡 Parcial" in textos and "🔴 Em risco" in textos
-    assert "Sem fatura a pagar" in textos and "Fatura" in textos
+    assert "Zerada" not in textos and "Fatura" in textos

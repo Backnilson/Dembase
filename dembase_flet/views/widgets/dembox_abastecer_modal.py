@@ -84,7 +84,14 @@ def _normalizar_pote_dict(p: Any) -> dict:
 
 
 def _sugerir_valor_inicial(cx: dict) -> float:
-    """Sugestão inteligente: falta_provisionar > provisao_agendada > valor_meta > 0."""
+    """Sugestão inteligente: quando negativo com meta mensal, prioriza a meta cheia (ex.: R$ 400,00)."""
+    try:
+        saldo_d = float(cx.get("saldo_disponivel", cx.get("saldo_atual", 0)) or 0.0)
+        meta_d = float(cx.get("valor_meta") or 0.0)
+        if saldo_d < -0.005 and meta_d > 0:
+            return round(meta_d, 2)
+    except (TypeError, ValueError):
+        pass
     for chave in ("falta_provisionar", "provisao_agendada", "valor_meta"):
         try:
             v = float(cx.get(chave) or 0.0)

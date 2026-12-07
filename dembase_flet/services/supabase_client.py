@@ -34257,7 +34257,10 @@ def _msg_erro_rpc(ex: Exception) -> str:
     return txt
 
 
-def listar_boxes_fatura() -> list[dict]:
+def listar_boxes_fatura(
+    mes_ref: int | None = None,
+    ano_ref: int | None = None,
+) -> list[dict]:
     """Boxes de fatura ativos com situação calculada (fonte única: core.dembox_fatura)."""
     from core import dembox_fatura as DF
     try:
@@ -34273,28 +34276,58 @@ def listar_boxes_fatura() -> list[dict]:
         return []
     cartao_ids = [b["cartao_id"] for b in boxes if b.get("cartao_id")]
     box_ids = [b["id"] for b in boxes]
-    faturas = (supabase.table("faturas")
-               .select("id, cartao_id, mes, ano, valor_total, status, data_fechamento, data_vencimento")
-               .in_("cartao_id", cartao_ids).neq("status", "paga").execute().data) if cartao_ids else []
-    fat_ids = [f["id"] for f in (faturas or [])]
+    faturas = (
+        supabase.table("faturas")
+        .select("id, cartao_id, mes, ano, valor_total, valor_pago, status, data_fechamento, data_vencimento, data_pagamento, pagamento_lancamento_id")
+        .in_("cartao_id", cartao_ids)
+        .execute()
+        .data
+    ) if cartao_ids else []
+    fat_ids = [f["id"] for f in (faturas or []) if f.get("id")]
     pagos: dict[str, float] = {}
+    desp_tot_por_fat: dict[str, int] = {}
+    desp_pagas_por_fat: dict[str, int] = {}
     if fat_ids:
-        pgs = (supabase.table("lancamentos").select("fatura_id, valor")
-               .in_("fatura_id", fat_ids).eq("tipo", "Transferência")
-               .eq("subtipo", "Pagamento de Fatura").eq("status", "Pago").execute().data) or []
+        pgs = (
+            supabase.table("lancamentos")
+            .select("fatura_id, valor, tipo, subtipo, status")
+            .in_("fatura_id", fat_ids)
+            .execute()
+            .data
+        ) or []
         for r in pgs:
-            pagos[r["fatura_id"]] = pagos.get(r["fatura_id"], 0.0) + float(r.get("valor") or 0)
+            fid = r.get("fatura_id")
+            if not fid:
+                continue
+            tp = str(r.get("tipo") or "")
+            sub = str(r.get("subtipo") or "")
+            st = str(r.get("status") or "")
+            if tp in ("Transferência", "Transferencia") and sub == "Pagamento de Fatura" and st == "Pago":
+                pagos[fid] = pagos.get(fid, 0.0) + float(r.get("valor") or 0)
+            elif tp == "Despesa":
+                desp_tot_por_fat[fid] = desp_tot_por_fat.get(fid, 0) + 1
+                if st == "Pago":
+                    desp_pagas_por_fat[fid] = desp_pagas_por_fat.get(fid, 0) + 1
     for f in faturas or []:
-        f["valor_pago_parcial"] = pagos.get(f["id"], 0.0)
-    movs = (supabase.table("dembox_fatura_movs").select("*")
-            .in_("caixinha_id", box_ids).neq("status", "cancelado")
-            .order("data_prevista").execute().data) or []
+        fid = f.get("id")
+        f["valor_pago_parcial"] = pagos.get(fid, 0.0)
+        tot_d = desp_tot_por_fat.get(fid, 0)
+        f["todas_despesas_pagas"] = (tot_d > 0 and desp_pagas_por_fat.get(fid, 0) == tot_d)
+    movs = (
+        supabase.table("dembox_fatura_movs")
+        .select("*")
+        .in_("caixinha_id", box_ids)
+        .neq("status", "cancelado")
+        .order("data_prevista")
+        .execute()
+        .data
+    ) or []
     resultado = []
     for b in boxes:
         fs = [f for f in (faturas or []) if f["cartao_id"] == b.get("cartao_id")]
         ms = [m for m in movs if m["caixinha_id"] == b["id"]]
         b["faturas"], b["movimentos"] = fs, ms
-        b["situacao"] = DF.calcular_situacao(fs, ms)
+        b["situacao"] = DF.calcular_situacao(fs, ms, mes_ref=mes_ref, ano_ref=ano_ref)
         resultado.append(b)
     return resultado
 
@@ -34369,7 +34402,7 @@ def pagar_fatura_box(caixinha_id: str, fatura_id: str, conta_id: str, valor: flo
         "p_caixinha_id": str(caixinha_id), "p_fatura_id": str(fatura_id),
         "p_conta_id": str(conta_id), "p_valor": float(valor), "p_data": data,
     })
-    for tipo in ("contas", "cartoes", "lancamentos", "faturas"):
+    for tipo in ("contas", "cartoes", "lancamentos", "faturas", "caixinhas", "resumo_caixinhas", "dashboard"):
         invalidar_cache(tipo)
     return res
 

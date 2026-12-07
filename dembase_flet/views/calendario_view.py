@@ -50,6 +50,8 @@ from views.widgets.calendario_raio_x import (
     montar_texto_tooltip_raio_x,
     construir_painel_raio_x,
     abrir_modal_raio_x_dia,
+    resumir_gastos_dembox_visual,
+    construir_pilula_dembox_calendario,
 )
 from views.shell_view import criar_shell, ROTA_CALENDARIO, obter_estado_periodo_atual, sincronizar_shell_periodo
 import services.supabase_client as db
@@ -563,6 +565,14 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
 
         modo = modo_heatmap[0]
 
+        # Resumo estritamente VISUAL de gastos de DemBox (cofrinho) no dia (zero impacto contábil)
+        info_cx_vis = resumir_gastos_dembox_visual(
+            dia_info.get("lancamentos") or [],
+            is_dark=T.IS_DARK,
+        )
+        consumo_cx_d = float(info_cx_vis["total"])
+        cor_cx_pil = info_cx_vis["cor_pilula"]
+
         # Cor de fundo baseada no Modo de Mapa de Calor e no Filtro de Período Ativo
         # Aportes em investimento (Pote 6) NUNCA pintam o dia de vermelho no Mapa de Calor!
         if modo == "saidas":
@@ -581,6 +591,8 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 bg_celula, cor_borda_base = calcular_cor_heatmap_entrada(rec_d * 0.45, max(1.0, maior_entrada))
             elif inv_d > 0 and desp_cons_d == 0 and rec_d == 0 and ativo_visual:
                 bg_celula, cor_borda_base = (T.cor_com_opacidade(cor_inv_suave, 0.08), T.cor_com_opacidade(cor_inv_suave, 0.27))
+            elif consumo_cx_d > 0 and desp_cons_d == 0 and rec_d == 0 and inv_d == 0 and ativo_visual:
+                bg_celula, cor_borda_base = (T.cor_com_opacidade(cor_cx_pil, 0.10), T.cor_com_opacidade(cor_cx_pil, 0.35))
             else:
                 bg_celula = T.SURFACE if ativo_visual else T.cor_com_opacidade(T.SURFACE_ALT, 0.27)
                 cor_borda_base = T.cor_com_opacidade(T.PRIMARY, 0.33) if (eh_parcial and ativo_visual) else T.BORDER
@@ -594,36 +606,46 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
         # Conteúdo interno da célula do dia
         pilulas: list[ft.Control] = []
 
-        consumo_cx_d = round(
-            sum(
-                float(l.get("valor", 0) or 0)
-                for l in lancs_dia
-                if str(l.get("tipo") or "").strip().lower().startswith("despesa")
-                and (
-                    bool(l.get("neutro_caixinha"))
-                    or (
-                        bool(l.get("caixinha_id"))
-                        and str(l.get("subtipo") or "").strip().lower() != "provisionamento"
+        if modo == "saidas":
+            # Estilo Imagem 2 ("Saídas por dia" — preserva cálculo puro; exibe pílula DemBox se só houver cofrinho)
+            if desp_cons_d > 0:
+                pilulas.append(
+                    ft.Text(
+                        formatar_moeda_heatmap(desp_cons_d) if not mobile else formatar_moeda_heatmap(desp_cons_d).replace("R$ ", ""),
+                        size=9.5 if mobile else 11.5,
+                        weight=ft.FontWeight.BOLD,
+                        color=T.TEXT_PRIMARY,
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
                     )
                 )
-            ),
-            2,
-        )
-
-        if modo == "saidas":
-            # Estilo Imagem 2 ("Saídas por dia" — exibe consumo bancário ou consumo DemBox se houver)
-            val_exibir_s = desp_cons_d if desp_cons_d > 0 else consumo_cx_d
-            prefixo_cx = "📦 " if (desp_cons_d <= 0 and consumo_cx_d > 0) else ""
-            pilulas.append(
-                ft.Text(
-                    (f"{prefixo_cx}{formatar_moeda_heatmap(val_exibir_s)}" if not mobile else (f"{prefixo_cx}{formatar_moeda_heatmap(val_exibir_s).replace('R$ ', '')}" if val_exibir_s > 0 else "–")),
-                    size=9.5 if mobile else 11.5,
-                    weight=ft.FontWeight.BOLD if val_exibir_s > 0 else ft.FontWeight.NORMAL,
-                    color=T.TEXT_PRIMARY if val_exibir_s > 0 else T.TEXT_MUTED,
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
+            elif consumo_cx_d > 0:
+                txt_cx_s = (
+                    formatar_moeda_heatmap(consumo_cx_d).replace("R$ ", "")
+                    if mobile
+                    else formatar_moeda_curta_cal(consumo_cx_d)
                 )
-            )
+                pilulas.append(
+                    construir_pilula_dembox_calendario(
+                        info_cx_vis,
+                        texto_valor=txt_cx_s,
+                        pad_h=3 if mobile else 5,
+                        pad_v=1,
+                        border_radius=7,
+                        font_size=8.2 if mobile else 9.5,
+                    )
+                )
+            else:
+                pilulas.append(
+                    ft.Text(
+                        formatar_moeda_heatmap(0.0) if not mobile else "–",
+                        size=9.5 if mobile else 11.5,
+                        weight=ft.FontWeight.NORMAL,
+                        color=T.TEXT_MUTED,
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    )
+                )
         elif modo == "entradas":
             pilulas.append(
                 ft.Text(
@@ -636,11 +658,12 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                 )
             )
         else:
-            # Pílulas separadas e cristalinas: Verde (Entradas), Vermelha (Despesas) e Roxa (Investido/Pote 6)
-            tem_3_pilulas = (rec_d > 0 and desp_cons_d > 0 and inv_d > 0)
-            pad_pil_h = (3 if mobile else 5) if tem_3_pilulas else (4 if mobile else 6)
-            pad_pil_v = (0.5 if mobile else 1) if tem_3_pilulas else (1 if mobile else 2)
-            sz_pil = (7.8 if mobile else 9.0) if tem_3_pilulas else (8.5 if mobile else 10)
+            # Pílulas separadas e cristalinas: Verde (Entradas), Vermelha (Despesas), Cor Própria (DemBox) e Roxa (Investido)
+            qtd_pilulas = sum(1 for v_p in (rec_d, desp_cons_d, consumo_cx_d, inv_d) if v_p > 0)
+            tem_3_pilulas = qtd_pilulas >= 3
+            pad_pil_h = (2.5 if mobile else 4.5) if tem_3_pilulas else (4 if mobile else 6)
+            pad_pil_v = (0.5 if mobile else 0.8) if tem_3_pilulas else (1 if mobile else 2)
+            sz_pil = (7.4 if mobile else 8.6) if tem_3_pilulas else (8.5 if mobile else 10)
             if rec_d > 0:
                 txt_r = formatar_moeda_heatmap(rec_d) if mobile else formatar_moeda_curta_cal(rec_d)
                 pilulas.append(
@@ -677,26 +700,20 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                         ),
                     )
                 )
-            if consumo_cx_d > 0 and desp_cons_d <= 0:
+            if consumo_cx_d > 0:
                 txt_cx = (
-                    f"📦 {formatar_moeda_heatmap(consumo_cx_d).replace('R$ ', '')}"
+                    formatar_moeda_heatmap(consumo_cx_d).replace("R$ ", "")
                     if mobile
-                    else f"📦 {formatar_moeda_curta_cal(consumo_cx_d)}"
+                    else formatar_moeda_curta_cal(consumo_cx_d)
                 )
                 pilulas.append(
-                    ft.Container(
-                        padding=pad(h=pad_pil_h, v=pad_pil_v),
+                    construir_pilula_dembox_calendario(
+                        info_cx_vis,
+                        texto_valor=txt_cx,
+                        pad_h=pad_pil_h,
+                        pad_v=pad_pil_v,
                         border_radius=7 if tem_3_pilulas else 8,
-                        bgcolor=T.cor_com_opacidade(T.DESPESA, 0.78),
-                        alignment=ft.Alignment(0, 0),
-                        content=ft.Text(
-                            txt_cx,
-                            size=sz_pil,
-                            weight=ft.FontWeight.BOLD,
-                            color="#FFFFFF",
-                            max_lines=1,
-                            overflow=ft.TextOverflow.ELLIPSIS,
-                        ),
+                        font_size=sz_pil,
                     )
                 )
             if inv_d > 0:
@@ -1299,6 +1316,14 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
                                         controls=[
                                             ft.Container(width=10, height=10, border_radius=5, bgcolor=T.DESPESA),
                                             ft.Text("Saídas", size=11, color=T.TEXT_MUTED),
+                                        ],
+                                    ),
+                                    ft.Row(
+                                        spacing=4,
+                                        tight=True,
+                                        controls=[
+                                            ft.Icon(ft.Icons.SAVINGS_ROUNDED, size=12, color="#EC4899" if T.IS_DARK else "#DB2777"),
+                                            ft.Text("DemBox (Cofrinho)", size=11, color=T.TEXT_MUTED),
                                         ],
                                     ),
                                     ft.Row(

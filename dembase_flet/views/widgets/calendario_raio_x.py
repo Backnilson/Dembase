@@ -48,6 +48,124 @@ def _fmt_tag_competencia(comp_raw: str | None, data_ref_iso: str | None) -> str:
     return ""
 
 
+_COR_DEMBOX_DARK = "#EC4899"
+_COR_DEMBOX_LIGHT = "#DB2777"
+
+
+def _texto_contraste_hex(cor_hex: str) -> str:
+    """Retorna '#0F172A' para cores claras e '#FFFFFF' para cores médias/escuras."""
+    h = str(cor_hex or "").strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(ch * 2 for ch in h)
+    if len(h) != 6:
+        return "#FFFFFF"
+    try:
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+        return "#0F172A" if lum > 0.68 else "#FFFFFF"
+    except ValueError:
+        return "#FFFFFF"
+
+
+def resumir_gastos_dembox_visual(
+    lancamentos: list[dict] | None,
+    *,
+    is_dark: bool = True,
+) -> dict:
+    """
+    Helper 100% VISUAL (sem alterar nenhuma regra contábil/totalizador):
+    Agrega gastos de consumo de DemBox (cofrinho) de um dia para renderizar
+    a pílula visual na célula do calendário com identidade visual exclusiva:
+      - 1 única DemBox no dia com cor própria -> usa a cor da própria DemBox.
+      - 2+ DemBoxes ou sem cor definida -> usa rosa/magenta dedicado (#EC4899 Dark / #DB2777 Light).
+    """
+    cor_padrao = _COR_DEMBOX_DARK if is_dark else _COR_DEMBOX_LIGHT
+    total = 0.0
+    boxes_ids: set[str] = set()
+    cores_por_box: dict[str, str] = {}
+    nomes_por_box: dict[str, str] = {}
+
+    for l in (lancamentos or []):
+        if not isinstance(l, dict):
+            continue
+        tipo = str(l.get("tipo") or "").strip().lower()
+        if not tipo.startswith("despesa"):
+            continue
+        subt = str(l.get("subtipo") or "").strip().lower()
+        eh_consumo_cx = bool(l.get("neutro_caixinha")) or (
+            bool(l.get("caixinha_id")) and subt != "provisionamento"
+        )
+        if not eh_consumo_cx:
+            continue
+        val = float(l.get("valor", 0) or 0)
+        if val <= 0:
+            continue
+        total += val
+        chave_box = str(l.get("caixinha_id") or l.get("caixinha_nome") or "dembox")
+        boxes_ids.add(chave_box)
+        cor_raw = str(l.get("caixinha_cor") or "").strip()
+        if cor_raw.startswith("#") and len(cor_raw) in (4, 7):
+            cores_por_box[chave_box] = cor_raw
+        nome_raw = str(l.get("caixinha_nome") or "").strip()
+        if nome_raw:
+            nomes_por_box[chave_box] = nome_raw
+
+    total = round(total, 2)
+    qtd_boxes = len(boxes_ids)
+    if qtd_boxes == 1:
+        unico_id = next(iter(boxes_ids))
+        cor_pilula = cores_por_box.get(unico_id) or cor_padrao
+        nome_box = nomes_por_box.get(unico_id) or "DemBox"
+    else:
+        cor_pilula = cor_padrao
+        nome_box = "DemBoxes" if qtd_boxes > 1 else "DemBox"
+
+    return {
+        "total": total,
+        "qtd_boxes": qtd_boxes,
+        "cor_pilula": cor_pilula,
+        "cor_texto": _texto_contraste_hex(cor_pilula),
+        "nome_box": nome_box,
+    }
+
+
+def construir_pilula_dembox_calendario(
+    info_visual: dict,
+    *,
+    texto_valor: str,
+    pad_h: float = 5,
+    pad_v: float = 1,
+    border_radius: float = 7,
+    font_size: float = 9.5,
+) -> ft.Container:
+    """Constrói a pílula compacta de gasto de DemBox (ícone de cofrinho + valor) para células do calendário."""
+    cor_bg = str(info_visual.get("cor_pilula") or _COR_DEMBOX_DARK)
+    cor_txt = str(info_visual.get("cor_texto") or "#FFFFFF")
+    return ft.Container(
+        padding=pad(h=pad_h, v=pad_v),
+        border_radius=border_radius,
+        bgcolor=cor_bg,
+        alignment=ft.Alignment(0, 0),
+        content=ft.Row(
+            spacing=2.5,
+            tight=True,
+            alignment=ft.MainAxisAlignment.CENTER,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Icon(ft.Icons.SAVINGS_ROUNDED, size=max(8.0, font_size + 0.5), color=cor_txt),
+                ft.Text(
+                    texto_valor,
+                    size=font_size,
+                    weight=ft.FontWeight.BOLD,
+                    color=cor_txt,
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                ),
+            ],
+        ),
+    )
+
+
 def calcular_raio_x_dia(
     dia_info: dict,
     vencimentos_dia: list[dict],

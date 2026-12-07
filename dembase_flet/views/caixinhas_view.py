@@ -30,7 +30,7 @@ from core.loading import PLACEHOLDER_CARREGANDO, finalizar_placeholders
 from core import theme as T
 from core.theme import pad, borda, mostrar_feedback, abrir_dialogo, fechar_dialogo
 from core.theme_tokens import cor_pote_adaptativa, estilo_badge_adaptativo
-from core.constants import formatar_moeda
+from core.constants import formatar_moeda, parse_moeda_br, criar_handler_moeda
 from core.periodo import obter_estado_periodo_atual
 from core.responsive import is_mobile
 from views.shell_view import criar_shell, ROTA_CAIXINHAS
@@ -1859,6 +1859,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
         cid = str(caixinha.get("id"))
         nome = caixinha.get("nome", "DemBox")
         saldo_atual = round(float(caixinha.get("saldo_disponivel", caixinha.get("saldo_atual", 0)) or 0), 2)
+        valor_meta = round(float(caixinha.get("valor_meta", 0) or 0), 2)
         deficit = round(abs(min(0.0, saldo_atual)), 2) or 10.0
 
         origem_sel = ["conta"]
@@ -1868,8 +1869,17 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
             if str(c.get("id")) != cid and float(c.get("saldo_disponivel", c.get("saldo_atual", 0)) or 0) > 0
         ]
 
+        txt_preview_cobrir = ft.Text("", size=11.5, weight=ft.FontWeight.W_600, color=T.TEXT_PRIMARY)
+        box_preview_cobrir = ft.Container(
+            padding=pad(h=10, v=8),
+            bgcolor=T.SURFACE_ALT,
+            border_radius=10,
+            border=borda(1, T.PRIMARY),
+            content=txt_preview_cobrir,
+        )
+
         txt_val = ft.TextField(
-            label="Valor para cobrir (R$) *",
+            label="Valor do abastecimento / cobertura (R$) *",
             value=f"{deficit:.2f}".replace(".", ","),
             prefix=ft.Text("R$ ", color=T.DESPESA, weight=ft.FontWeight.BOLD),
             keyboard_type=ft.KeyboardType.NUMBER,
@@ -1878,8 +1888,71 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
             border_radius=10,
             bgcolor=T.SURFACE_ALT,
             text_size=14,
-            on_change=criar_handler_moeda(),
         )
+
+        def _atualizar_preview_cobrir(_=None):
+            val_dig = parse_moeda_br(txt_val.value)
+            novo_saldo_prev = round(saldo_atual + val_dig, 2)
+            txt_preview_cobrir.value = (
+                f"Saldo atual: {formatar_moeda(saldo_atual)}  +  "
+                f"Abastecimento: {formatar_moeda(val_dig)}  =  "
+                f"Novo saldo na DemBox: {formatar_moeda(novo_saldo_prev)}"
+            )
+            cor_prev = T.RECEITA if novo_saldo_prev >= 0 else T.DESPESA
+            txt_preview_cobrir.color = cor_prev
+            box_preview_cobrir.border = borda(1, cor_prev)
+            try:
+                box_preview_cobrir.update()
+            except Exception:
+                pass
+
+        txt_val.on_change = criar_handler_moeda(_atualizar_preview_cobrir)
+        _atualizar_preview_cobrir()
+
+        def _aplicar_atalho_cobrir(v_alvo: float):
+            txt_val.value = f"{v_alvo:.2f}".replace(".", ",")
+            try:
+                txt_val.update()
+            except Exception:
+                pass
+            _atualizar_preview_cobrir()
+
+        chips_atalho_cobrir: list[ft.Control] = []
+        if valor_meta > 0.005:
+            chips_atalho_cobrir.append(
+                ft.Container(
+                    padding=pad(h=10, v=6),
+                    bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.12),
+                    border_radius=12,
+                    border=borda(1, T.PRIMARY),
+                    ink=True,
+                    on_click=lambda _, v=valor_meta: _aplicar_atalho_cobrir(v),
+                    content=ft.Text(
+                        f"Abastecer meta do mês ({formatar_moeda(valor_meta)})",
+                        size=11,
+                        weight=ft.FontWeight.BOLD,
+                        color=T.PRIMARY,
+                    ),
+                )
+            )
+        if saldo_atual < -0.005:
+            chips_atalho_cobrir.append(
+                ft.Container(
+                    padding=pad(h=10, v=6),
+                    bgcolor=T.cor_com_opacidade(T.DESPESA, 0.10),
+                    border_radius=12,
+                    border=borda(1, T.DESPESA),
+                    ink=True,
+                    on_click=lambda _, v=deficit: _aplicar_atalho_cobrir(v),
+                    content=ft.Text(
+                        f"Cobrir apenas o negativo ({formatar_moeda(deficit)})",
+                        size=11,
+                        weight=ft.FontWeight.W_600,
+                        color=T.DESPESA,
+                    ),
+                )
+            )
+        row_atalhos_cobrir = ft.Row(spacing=6, run_spacing=6, wrap=True, controls=chips_atalho_cobrir)
         dd_conta = ft.Dropdown(
             label="Conta Bancária de Origem *",
             value=str(caixinha.get("conta_id") or (contas_disp[0]["id"] if contas_disp else "")),
@@ -2016,7 +2089,9 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                     controls=[
                         ft.Text(f"Saldo atual: {formatar_moeda(saldo_atual)}. Escolha de onde virá o recurso:", size=12, color=T.TEXT_MUTED),
                         row_origens,
+                        *( [row_atalhos_cobrir] if chips_atalho_cobrir else [] ),
                         txt_val,
+                        box_preview_cobrir,
                         dd_conta,
                         dd_box,
                         lbl_mes_info,
@@ -2033,6 +2108,9 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
             ],
         )
         abrir_dialogo(page, dlg_cob)
+
+    page._caixinhas_abrir_modal_cobrir_saldo = abrir_modal_cobrir_saldo
+    page._caixinhas_abrir_modal_provisionar = abrir_modal_provisionar
 
     def abrir_raio_x_dembox(caixinha: dict):
         cid = str(caixinha.get("id"))
@@ -4107,17 +4185,40 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                 )
 
                 if saldo < -0.005:
-                    botoes_acao_card = ft.FilledButton(
-                        content=ft.Row([
-                            ft.Icon(ft.Icons.HEALING_ROUNDED, size=16, color=T.ON_PRIMARY),
-                            ft.Text("Cobrir Saldo", size=12.5, weight=ft.FontWeight.BOLD, color=T.ON_PRIMARY),
-                        ], spacing=6, alignment=ft.MainAxisAlignment.CENTER),
-                        on_click=lambda _, it=c: abrir_modal_cobrir_saldo(it),
-                        style=ft.ButtonStyle(
-                            bgcolor=T.DESPESA,
-                            shape=ft.RoundedRectangleBorder(radius=8),
-                            padding=pad(v=10),
-                        ),
+                    botoes_acao_card = ft.Row(
+                        spacing=8,
+                        controls=[
+                            ft.Container(
+                                expand=True,
+                                content=ft.FilledButton(
+                                    content=ft.Row([
+                                        ft.Icon(ft.Icons.HEALING_ROUNDED, size=15, color=T.ON_PRIMARY),
+                                        ft.Text("Cobrir Saldo", size=12, weight=ft.FontWeight.BOLD, color=T.ON_PRIMARY),
+                                    ], spacing=5, alignment=ft.MainAxisAlignment.CENTER),
+                                    on_click=lambda _, it=c: abrir_modal_cobrir_saldo(it),
+                                    style=ft.ButtonStyle(
+                                        bgcolor=T.DESPESA,
+                                        shape=ft.RoundedRectangleBorder(radius=8),
+                                        padding=pad(v=10),
+                                    ),
+                                ),
+                            ),
+                            ft.Container(
+                                expand=True,
+                                content=ft.OutlinedButton(
+                                    content=ft.Row([
+                                        ft.Icon(ft.Icons.ADD_CIRCLE_OUTLINE_ROUNDED, size=15, color=T.PRIMARY),
+                                        ft.Text("Abastecer", size=12, weight=ft.FontWeight.BOLD, color=T.PRIMARY),
+                                    ], spacing=5, alignment=ft.MainAxisAlignment.CENTER),
+                                    on_click=lambda _, it=c: abrir_modal_provisionar(it),
+                                    style=ft.ButtonStyle(
+                                        side=ft.BorderSide(1.2, T.PRIMARY),
+                                        shape=ft.RoundedRectangleBorder(radius=8),
+                                        padding=pad(v=10),
+                                    ),
+                                ),
+                            ),
+                        ],
                     )
                 elif provisoes_pend_c and isinstance(provisoes_pend_c[0], dict) and provisoes_pend_c[0].get("id"):
                     botoes_acao_card = ft.Row(

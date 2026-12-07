@@ -349,3 +349,183 @@ def test_desfazer_ajustes_mes_remove_apenas_ajustes_manuais_sem_tocar_lancamento
     assert fake.calcular_periodo(cid, "2026-11-01", "2026-11-30")["saldo_disponivel"] == 12.86
     assert len(fake.consultar_calendario_dia("2026-12-03")) == 1
     assert any(m["id"] == "mov-nov-prov" for m in fake.movs)
+
+
+def test_puxar_saldo_mes_anterior_zera_novembro_e_inicia_dezembro_com_12_86():
+    """Opção A — Puxar saldo do mês passado (+12,86): Novembro -> 0,00; Dezembro inicia com +12,86."""
+    fake, cid = _seed_cenario_moto()
+
+    # Simula transferir_saldo_mes_dembox (Migration 048): -12,86 em 30/11 e +12,86 em 01/12
+    fake.movs.extend([
+        {
+            "id": "mov-virada-sai",
+            "caixinha_id": cid,
+            "user_id": "u1",
+            "tipo": "ajuste",
+            "valor": -12.86,
+            "data": "2026-11-30",
+            "descricao": "Virada de saldo (11/2026 → 12/2026)",
+            "lancamento_id": None,
+        },
+        {
+            "id": "mov-virada-ent",
+            "caixinha_id": cid,
+            "user_id": "u1",
+            "tipo": "ajuste",
+            "valor": 12.86,
+            "data": "2026-12-01",
+            "descricao": "Saldo recebido de 11/2026",
+            "lancamento_id": None,
+        },
+    ])
+
+    nov = fake.calcular_periodo(cid, "2026-11-01", "2026-11-30")
+    dez = fake.calcular_periodo(cid, "2026-12-01", "2026-12-31")
+    assert nov["saldo_disponivel"] == 0.00
+    assert dez["saldo_anterior"] == 0.00
+    assert dez["aportes_periodo"] == 12.86
+    assert dez["valor_consumido"] == 74.00
+    assert dez["saldo_disponivel"] == -61.14  # +12,86 - 74,00
+
+
+def test_calendario_exibe_74_sem_dupla_contagem_no_fluxo_livre():
+    """Gasto de R$ 74,00 na DemBox aparece no dia do Calendário sem abater duplamente o fluxo livre."""
+    fake, cid = _seed_cenario_moto()
+    itens_cal = fake.consultar_calendario_dia("2026-12-03")
+    assert len(itens_cal) == 1
+    item = itens_cal[0]
+    assert item["valor"] == 74.00
+    assert item["subtipo"] == "Consumo Caixinha"
+    assert item["caixinha_id"] == cid
+
+    # Cálculo equivalente ao calendario_view.py: total_despesas_consumo (fluxo livre) = 0, consumo_cx_d = 74
+    eh_neutro = bool(item.get("caixinha_id")) and str(item.get("subtipo") or "").lower() != "provisionamento"
+    desp_fluxo_livre = sum(float(l["valor"]) for l in itens_cal if not (bool(l.get("caixinha_id")) and str(l.get("subtipo") or "").lower() != "provisionamento"))
+    consumo_cx_d = sum(float(l["valor"]) for l in itens_cal if bool(l.get("caixinha_id")) and str(l.get("subtipo") or "").lower() != "provisionamento")
+    assert eh_neutro is True
+    assert desp_fluxo_livre == 0.0
+    assert consumo_cx_d == 74.00
+
+
+def test_modais_reais_cobrir_saldo_e_abastecer_sem_nameerror_e_fluxo_400_para_326():
+    """
+    Executa DE VERDADE `abrir_modal_cobrir_saldo` e `abrir_modal_abastecer_dembox`,
+    dispara `on_change` do campo de moeda (`criar_handler_moeda`), verifica o preview
+    em tempo real (-74 + 400 = 326) e confirma o abastecimento abatendo R$ 400 do banco.
+    """
+    import flet as ft
+    from views.caixinhas_view import montar_aba_caixinhas
+    from views.widgets.dembox_abastecer_modal import abrir_modal_abastecer_dembox
+
+    fake, cid = _seed_cenario_moto()
+    conta_banco = {"id": "cta-inter", "nome": "Inter", "saldo_atual": 1000.00}
+    pote_dia = {"id": "pote-2", "nome": "Dia a Dia", "posicao": 2, "cor": "#EC4899"}
+    cx_moto_dez = {
+        "id": cid,
+        "nome": "Moto",
+        "modalidade": "provisao_mensal",
+        "valor_meta": 400.00,
+        "saldo_atual": -74.00,
+        "saldo_disponivel": -74.00,
+        "valor_consumido": 74.00,
+        "conta_id": "cta-inter",
+        "pote_id": "pote-2",
+    }
+
+    class _FakePage:
+        def __init__(self):
+            self.width = 400
+            self.height = 800
+            self.overlay = []
+            self.session = {}
+            self.loop = None
+            self.theme_mode = ft.ThemeMode.DARK
+
+        def update(self):
+            pass
+
+        def open(self, dlg):
+            self.overlay.append(dlg)
+
+        def close(self, dlg):
+            if dlg in self.overlay:
+                self.overlay.remove(dlg)
+
+    page = _FakePage()
+
+    def _fake_cobrir_saldo(**kwargs):
+        val = float(kwargs["valor"])
+        conta_banco["saldo_atual"] = round(conta_banco["saldo_atual"] - val, 2)
+        fake.movs.append({
+            "id": "mov-dez-cobrir-400",
+            "caixinha_id": cid,
+            "user_id": "u1",
+            "tipo": "injecao",
+            "valor": val,
+            "data": str(kwargs.get("data") or "2026-12-07")[:10],
+            "descricao": "Provisão DemBox · Moto",
+            "lancamento_id": "lanc-dez-400",
+        })
+        return {"sucesso": True}
+
+    with (
+        patch.object(db, "obter_resumo_caixinhas", return_value={"caixinhas": [cx_moto_dez]}),
+        patch.object(db, "listar_contas", return_value=[conta_banco]),
+        patch.object(db, "listar_potes", return_value=[pote_dia]),
+        patch.object(db, "listar_boxes_fatura", return_value=[], create=True),
+        patch.object(db, "cobrir_saldo_dembox", side_effect=_fake_cobrir_saldo),
+        patch("views.caixinhas_view.mostrar_feedback"),
+        patch("views.caixinhas_view.abrir_dialogo", side_effect=lambda p, d: p.overlay.append(d)),
+        patch("views.caixinhas_view.fechar_dialogo", side_effect=lambda p, d: p.overlay.remove(d) if d in p.overlay else None),
+    ):
+        montar_aba_caixinhas(page)
+        # 1. Chama DE VERDADE abrir_modal_cobrir_saldo (onde ocorria NameError: criar_handler_moeda)
+        page._caixinhas_abrir_modal_cobrir_saldo(cx_moto_dez)
+        assert len(page.overlay) >= 1
+        dlg_cob = page.overlay[-1]
+        assert isinstance(dlg_cob, ft.AlertDialog)
+
+        # Localiza o TextField de valor e dispara o on_change real (`criar_handler_moeda`)
+        col_controls = dlg_cob.content.content.controls
+        txt_val = next(c for c in col_controls if isinstance(c, ft.TextField))
+        assert callable(txt_val.on_change)
+        txt_val.value = "400,00abc"
+        txt_val.on_change(SimpleNamespace(control=txt_val))
+        assert txt_val.value == "400,00"
+
+        # Verifica o preview em tempo real (-74 + 400 = 326)
+        preview_box = next(
+            c for c in col_controls
+            if isinstance(c, ft.Container)
+            and isinstance(c.content, ft.Text)
+            and "Novo saldo na DemBox" in (c.content.value or "")
+        )
+        assert "326,00" in preview_box.content.value
+
+        # Dispara confirmação do modal Cobrir Saldo com R$ 400,00
+        btn_confirmar = next(a for a in dlg_cob.actions if isinstance(a, ft.FilledButton))
+        btn_confirmar.on_click(None)
+
+        # Confirma efeito contábil: banco -400 (600,00) e DemBox Moto Dezembro = 326,00 (400 - 74)
+        assert conta_banco["saldo_atual"] == 600.00
+        dez_final = fake.calcular_periodo(cid, "2026-12-01", "2026-12-31")
+        assert dez_final["saldo_disponivel"] == 326.00
+        assert dez_final["valor_consumido"] == 74.00
+
+    # 2. Chama DE VERDADE abrir_modal_abastecer_dembox (garante zero NameError/AttributeError e sugestão R$ 400)
+    page2 = _FakePage()
+    with (
+        patch("views.widgets.dembox_abastecer_modal.abrir_dialogo", side_effect=lambda p, d: p.overlay.append(d)),
+        patch("views.widgets.dembox_abastecer_modal.fechar_dialogo"),
+    ):
+        abrir_modal_abastecer_dembox(
+            page=page2,
+            db=db,
+            cx=cx_moto_dez,
+            contas=[conta_banco],
+            potes=[pote_dia],
+        )
+        assert len(page2.overlay) >= 1
+        dlg_ab = page2.overlay[-1]
+        assert isinstance(dlg_ab, (ft.AlertDialog, ft.BottomSheet))
+

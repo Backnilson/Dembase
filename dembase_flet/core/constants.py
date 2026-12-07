@@ -241,6 +241,35 @@ def formatar_moeda_input(valor: object) -> str:
     return f"-{s}" if num < 0 else s
 
 
+def parse_moeda_br(val: object) -> float:
+    """Alias canônico de `parse_moeda_seguro` para interpretação de moeda BR."""
+    return parse_moeda_seguro(val)
+
+
+def criar_handler_moeda(on_change_extra=None):
+    """
+    Cria um callback seguro de `on_change` para campos monetários (`ft.TextField`) no Flet 1.0.1.
+    Permite apenas dígitos, vírgula e ponto; se `on_change_extra` for fornecido, invoca-o após sanitizar.
+    """
+    import re as _re
+
+    def _handler(e):
+        ctrl = getattr(e, "control", None)
+        if ctrl is not None:
+            bruto = str(getattr(ctrl, "value", "") or "")
+            limpo = _re.sub(r"[^0-9.,]", "", bruto)
+            if limpo != bruto:
+                ctrl.value = limpo
+                try:
+                    ctrl.update()
+                except Exception:
+                    pass
+        if callable(on_change_extra):
+            on_change_extra(e)
+
+    return _handler
+
+
 # =============================================================================
 # HELPERS DE SESSÃO (FLET 1.0.1 — Session.store compatível)
 # =============================================================================

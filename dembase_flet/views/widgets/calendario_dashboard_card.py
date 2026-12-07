@@ -39,6 +39,8 @@ from views.widgets.calendario_raio_x import (
     calcular_raio_x_dia,
     montar_texto_tooltip_raio_x,
     abrir_modal_raio_x_dia,
+    resumir_gastos_dembox_visual,
+    construir_pilula_dembox_calendario,
 )
 
 
@@ -559,6 +561,14 @@ def secao_calendario_dashboard(
                 cor_inv_suave = cor_investimento_adaptativa(solido=False)
                 cor_inv_solido = cor_investimento_adaptativa(solido=True)
 
+                # Resumo estritamente VISUAL de gastos de DemBox (cofrinho) no dia (zero impacto contábil)
+                info_cx_vis = resumir_gastos_dembox_visual(
+                    info_d.get("lancamentos") or [],
+                    is_dark=T.IS_DARK,
+                )
+                consumo_cx_d = float(info_cx_vis["total"])
+                cor_cx_pil = info_cx_vis["cor_pilula"]
+
                 if modo_cal[0] == "saidas":
                     bg_c, bd_c = calcular_cor_heatmap_saida(desp_cons_d if ativo_visual else 0.0, maior_saida)
                     if not ativo_visual:
@@ -570,6 +580,8 @@ def secao_calendario_dashboard(
                         bg_c, bd_c = calcular_cor_heatmap_entrada(rec_d * 0.45, max(1.0, maior_entrada))
                     elif inv_d > 0 and desp_cons_d == 0 and rec_d == 0 and ativo_visual:
                         bg_c, bd_c = (T.cor_com_opacidade(cor_inv_suave, 0.08), T.cor_com_opacidade(cor_inv_suave, 0.27))
+                    elif consumo_cx_d > 0 and desp_cons_d == 0 and rec_d == 0 and inv_d == 0 and ativo_visual:
+                        bg_c, bd_c = (T.cor_com_opacidade(cor_cx_pil, 0.10), T.cor_com_opacidade(cor_cx_pil, 0.35))
                     else:
                         bg_c = T.BG if ativo_visual else T.cor_com_opacidade(T.SURFACE_ALT, 0.27)
                         bd_c = T.cor_com_opacidade(T.PRIMARY, 0.33) if ((eh_parcial or eh_multi_mes) and ativo_visual) else T.BORDER
@@ -581,21 +593,50 @@ def secao_calendario_dashboard(
 
                 pilulas: list[ft.Control] = []
                 if modo_cal[0] == "saidas":
-                    pilulas.append(
-                        ft.Text(
-                            formatar_moeda_heatmap(desp_cons_d) if not mobile else (formatar_moeda_heatmap(desp_cons_d).replace("R$ ", "") if desp_cons_d > 0 else "–"),
-                            size=9 if mobile else 11,
-                            weight=ft.FontWeight.BOLD if desp_cons_d > 0 else ft.FontWeight.NORMAL,
-                            color=T.TEXT_PRIMARY if desp_cons_d > 0 else T.TEXT_MUTED,
-                            max_lines=1,
-                            overflow=ft.TextOverflow.ELLIPSIS,
+                    if desp_cons_d > 0:
+                        pilulas.append(
+                            ft.Text(
+                                formatar_moeda_heatmap(desp_cons_d) if not mobile else formatar_moeda_heatmap(desp_cons_d).replace("R$ ", ""),
+                                size=9 if mobile else 11,
+                                weight=ft.FontWeight.BOLD,
+                                color=T.TEXT_PRIMARY,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                            )
                         )
-                    )
+                    elif consumo_cx_d > 0:
+                        txt_cx_s = (
+                            formatar_moeda_heatmap(consumo_cx_d).replace("R$ ", "")
+                            if mobile
+                            else formatar_moeda_curta_cal(consumo_cx_d)
+                        )
+                        pilulas.append(
+                            construir_pilula_dembox_calendario(
+                                info_cx_vis,
+                                texto_valor=txt_cx_s,
+                                pad_h=2.5 if mobile else 4,
+                                pad_v=0.8,
+                                border_radius=6,
+                                font_size=7.8 if mobile else 9.0,
+                            )
+                        )
+                    else:
+                        pilulas.append(
+                            ft.Text(
+                                formatar_moeda_heatmap(0.0) if not mobile else "–",
+                                size=9 if mobile else 11,
+                                weight=ft.FontWeight.NORMAL,
+                                color=T.TEXT_MUTED,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                            )
+                        )
                 else:
-                    tem_3_pil = (rec_d > 0 and desp_cons_d > 0 and inv_d > 0)
-                    p_h = (2.5 if mobile else 4) if tem_3_pil else (3 if mobile else 5)
-                    p_v = 0.5 if tem_3_pil else 1
-                    sz_p = (7.4 if mobile else 8.6) if tem_3_pil else (8 if mobile else 9.5)
+                    qtd_pil = sum(1 for v_p in (rec_d, desp_cons_d, consumo_cx_d, inv_d) if v_p > 0)
+                    tem_3_pil = qtd_pil >= 3
+                    p_h = (2.2 if mobile else 3.8) if tem_3_pil else (3 if mobile else 5)
+                    p_v = 0.4 if tem_3_pil else 1
+                    sz_p = (7.2 if mobile else 8.4) if tem_3_pil else (8 if mobile else 9.5)
                     if rec_d > 0:
                         pilulas.append(
                             ft.Container(
@@ -628,6 +669,22 @@ def secao_calendario_dashboard(
                                     max_lines=1,
                                     overflow=ft.TextOverflow.ELLIPSIS,
                                 ),
+                            )
+                        )
+                    if consumo_cx_d > 0:
+                        txt_cx_d = (
+                            formatar_moeda_heatmap(consumo_cx_d).replace("R$ ", "")
+                            if mobile
+                            else formatar_moeda_curta_cal(consumo_cx_d)
+                        )
+                        pilulas.append(
+                            construir_pilula_dembox_calendario(
+                                info_cx_vis,
+                                texto_valor=txt_cx_d,
+                                pad_h=p_h,
+                                pad_v=p_v,
+                                border_radius=5 if tem_3_pil else 6,
+                                font_size=sz_p,
                             )
                         )
                     if inv_d > 0:

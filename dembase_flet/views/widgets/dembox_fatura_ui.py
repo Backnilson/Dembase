@@ -16,12 +16,14 @@ import flet as ft
 
 from core import theme as T
 from core import dembox_fatura as DF
+from core.periodo import obter_estado_periodo_atual
 from core.theme import pad, borda, mostrar_feedback, abrir_dialogo, fechar_dialogo
 from core.constants import formatar_moeda
 import services.supabase_client as db
 
 COR_STATUS = {
     DF.STATUS_COBERTO: "#10B981",
+    DF.STATUS_PAGA_COM_SALDO: "#10B981",
     DF.STATUS_PARCIAL: "#F59E0B",
     DF.STATUS_RISCO: "#EF4444",
     DF.STATUS_AGUARDANDO: "#94A3B8",
@@ -283,11 +285,28 @@ def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = Non
         cor_cartao = box.get("cor") or "#8B5CF6"
         cor_st = COR_STATUS[sit.status]
         if sit.neutro:
-            corpo_valores = ft.Text("Sem fatura a pagar", size=14, weight=ft.FontWeight.BOLD, color=cor_st)
-            barra = ft.ProgressBar(value=0, color=cor_st, bgcolor=T.SURFACE_ALT, height=8)
-            linha_falta = ft.Text("Nenhuma fatura em aberto com valor.", size=11.5, color=T.TEXT_MUTED)
-            if sit.guardado > 0:
-                linha_falta.value = f"Você ainda tem {formatar_moeda(sit.guardado)} guardados — pode retirar."
+            if sit.fatura_paga and sit.guardado > DF.CENT:
+                corpo_valores = ft.Row([
+                    ft.Column([
+                        ft.Text("Saldo sobrando no Box", size=10.5, color=T.TEXT_MUTED),
+                        ft.Text(formatar_moeda(sit.guardado), size=16, weight=ft.FontWeight.BOLD, color="#10B981"),
+                    ], spacing=1, expand=True),
+                    ft.Column([
+                        ft.Text("Fatura", size=10.5, color=T.TEXT_MUTED),
+                        ft.Text("Paga", size=15, weight=ft.FontWeight.BOLD, color="#10B981"),
+                    ], spacing=1, expand=True, horizontal_alignment=ft.CrossAxisAlignment.END),
+                ])
+                barra = ft.ProgressBar(value=1.0, color="#10B981", bgcolor=T.SURFACE_ALT, height=8)
+                linha_falta = ft.Text(
+                    "Fatura já paga · Saldo sobrando no Box — retire ou mova para outro Box.",
+                    size=11.5, weight=ft.FontWeight.W_600, color="#10B981",
+                )
+            else:
+                corpo_valores = ft.Text("Sem fatura a pagar", size=14, weight=ft.FontWeight.BOLD, color=cor_st)
+                barra = ft.ProgressBar(value=0, color=cor_st, bgcolor=T.SURFACE_ALT, height=8)
+                linha_falta = ft.Text("Nenhuma fatura em aberto com valor.", size=11.5, color=T.TEXT_MUTED)
+                if sit.guardado > DF.CENT:
+                    linha_falta.value = f"Você ainda tem {formatar_moeda(sit.guardado)} guardados — pode retirar ou mover."
         else:
             corpo_valores = ft.Row([
                 ft.Column([ft.Text("Guardado", size=10.5, color=T.TEXT_MUTED),
@@ -303,15 +322,24 @@ def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = Non
                 size=12, weight=ft.FontWeight.W_600, color=cor_st if sit.falta > 0 else T.PRIMARY)
 
         info_venc = ft.Text(
-            f"{_texto_dias(sit)} · {_fmt_data(sit.vencimento)}" if sit.vencimento else "Sem vencimento definido",
+            ("Fatura quitada" if sit.fatura_paga else "Sem vencimento definido")
+            if not sit.vencimento
+            else f"{_texto_dias(sit)} · {_fmt_data(sit.vencimento)}",
             size=11.5, color=T.TEXT_MUTED)
 
-        acoes = ft.Row(spacing=6, run_spacing=6, wrap=True, controls=[
-            _botao("Guardar", ft.Icons.ADD_ROUNDED, lambda b=box: abrir_aportar(b), T.PRIMARY, True),
-            _botao("Retirar", ft.Icons.OUTPUT_ROUNDED, lambda b=box: abrir_retirar(b), T.WARNING),
-            _botao("Mover p/ outro Box", ft.Icons.SWAP_HORIZ_ROUNDED, lambda b=box: abrir_mover(b), T.INFO),
-            _botao("Pagar Fatura", ft.Icons.PAYMENTS_ROUNDED, lambda b=box: abrir_pagar(b), "#8B5CF6"),
-        ])
+        if sit.neutro:
+            # Fatura já paga/zerada com saldo sobrando: apenas Retirar e Mover (nunca +Guardar ou Pagar Fatura)
+            acoes = ft.Row(spacing=6, run_spacing=6, wrap=True, controls=[
+                _botao("Retirar", ft.Icons.OUTPUT_ROUNDED, lambda b=box: abrir_retirar(b), T.WARNING),
+                _botao("Mover p/ outro Box", ft.Icons.SWAP_HORIZ_ROUNDED, lambda b=box: abrir_mover(b), T.INFO),
+            ])
+        else:
+            acoes = ft.Row(spacing=6, run_spacing=6, wrap=True, controls=[
+                _botao("Guardar", ft.Icons.ADD_ROUNDED, lambda b=box: abrir_aportar(b), T.PRIMARY, True),
+                _botao("Retirar", ft.Icons.OUTPUT_ROUNDED, lambda b=box: abrir_retirar(b), T.WARNING),
+                _botao("Mover p/ outro Box", ft.Icons.SWAP_HORIZ_ROUNDED, lambda b=box: abrir_mover(b), T.INFO),
+                _botao("Pagar Fatura", ft.Icons.PAYMENTS_ROUNDED, lambda b=box: abrir_pagar(b), "#8B5CF6"),
+            ])
 
         return ft.Container(
             col={"xs": 12, "sm": 12, "md": 6, "lg": 4},
@@ -376,20 +404,29 @@ def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = Non
     def buscar():
         """I/O puro (pode rodar em thread). Retorna (boxes, cartoes_sem_box)."""
         try:
-            return db.listar_boxes_fatura(), db.listar_cartoes_sem_box_fatura()
+            est_p = obter_estado_periodo_atual(page)
+            mes_r = est_p.get("mes")
+            ano_r = est_p.get("ano")
+            return db.listar_boxes_fatura(mes_ref=mes_r, ano_ref=ano_r), db.listar_cartoes_sem_box_fatura()
         except Exception as ex:
             print(f"[DemBoxFatura] erro ao carregar: {ex}")
             return [], []
 
     def recarregar(dados=None):
-        boxes, sem_box = dados if dados is not None else buscar()
-        boxes_cache[:] = boxes
-        grid.controls = [_card(b) for b in boxes]
+        boxes_todos, sem_box = dados if dados is not None else buscar()
+        boxes_cache[:] = boxes_todos
+        boxes_visiveis = DF.filtrar_boxes_visiveis(boxes_todos)
+        grid.controls = [_card(b) for b in boxes_visiveis]
         _desenhar_banner(sem_box)
-        titulo.visible = bool(boxes or sem_box)
-        resumo = DF.somar_resumo(b["situacao"] for b in boxes)
-        totais.update(guardado=resumo["guardado"], meta=resumo["meta"], falta=resumo["falta"], qtd=len(boxes),
-                      abatido=round(sum(DF.calcular_abatido(b["movimentos"]) for b in boxes), 2))
+        titulo.visible = bool(boxes_visiveis or sem_box)
+        resumo = DF.somar_resumo(b["situacao"] for b in boxes_visiveis)
+        totais.update(
+            guardado=resumo["guardado"],
+            meta=resumo["meta"],
+            falta=resumo["falta"],
+            qtd=len(boxes_visiveis),
+            abatido=round(sum(DF.calcular_abatido(b["movimentos"]) for b in boxes_todos), 2),
+        )
         for c in (titulo, coluna_banner, grid, raiz):
             _safe(c)
 

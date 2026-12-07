@@ -22,6 +22,7 @@ CENT = 0.005
 DIAS_RISCO = 3
 
 STATUS_NEUTRO = "neutro"
+STATUS_PAGA_COM_SALDO = "paga_com_saldo"
 STATUS_AGUARDANDO = "aguardando"
 STATUS_COBERTO = "coberto"
 STATUS_PARCIAL = "parcial"
@@ -29,6 +30,7 @@ STATUS_RISCO = "risco"
 
 ROTULOS_STATUS = {
     STATUS_NEUTRO: "Sem fatura a pagar",
+    STATUS_PAGA_COM_SALDO: "🟢 Fatura já paga",
     STATUS_AGUARDANDO: "⏳ Aguardando",
     STATUS_COBERTO: "🟢 Coberto",
     STATUS_PARCIAL: "🟡 Parcial",
@@ -81,29 +83,83 @@ def calcular_agendado_pendente(movimentos: Iterable[dict]) -> float:
     ), 2)
 
 
-def restante_fatura(fatura: dict) -> float:
-    """Restante a pagar = total - pagamentos já feitos (nunca negativo)."""
+def fatura_esta_paga(fatura: Optional[dict]) -> bool:
+    """
+    Fonte única de verdade para saber se uma fatura está quitada/paga,
+    independentemente de ter sido paga via Cartões, Calendário/Transações ou DemBox.
+    """
+    if not isinstance(fatura, dict):
+        return False
+    status_str = str(fatura.get("status") or "").strip().lower()
+    if status_str in ("paga", "pago", "quitada"):
+        return True
+    if fatura.get("data_pagamento") or fatura.get("pagamento_lancamento_id"):
+        return True
     total = _f(fatura.get("valor_total"))
-    pago = _f(fatura.get("valor_pago_parcial", fatura.get("valor_pago")))
-    if (fatura.get("status") or "") == "paga":
+    pago_direto = _f(fatura.get("valor_pago"))
+    pago_parcial = _f(fatura.get("valor_pago_parcial"))
+    pago_efetivo = max(pago_direto, pago_parcial)
+    if total > CENT and (pago_efetivo + CENT >= total):
+        return True
+    if fatura.get("todas_despesas_pagas") is True and total > CENT:
+        return True
+    return False
+
+
+def restante_fatura(fatura: dict) -> float:
+    """Restante a pagar = total - pagamentos já feitos (nunca negativo). Fatura paga -> 0.0."""
+    if fatura_esta_paga(fatura):
         return 0.0
+    total = _f(fatura.get("valor_total"))
+    pago = max(_f(fatura.get("valor_pago")), _f(fatura.get("valor_pago_parcial")))
     return round(max(0.0, total - pago), 2)
 
 
-def escolher_fatura_relevante(faturas: Iterable[dict], hoje: Optional[date] = None) -> Optional[dict]:
-    """Fechada com vencimento mais próximo não paga; senão a aberta atual."""
+def escolher_fatura_relevante(
+    faturas: Iterable[dict],
+    hoje: Optional[date] = None,
+    *,
+    mes_ref: Optional[int] = None,
+    ano_ref: Optional[int] = None,
+) -> Optional[dict]:
+    """
+    Seleciona a fatura relevante em aberto:
+    - Quando `mes_ref` e `ano_ref` são informados (competência filtrada na UI):
+      se a fatura daquele mês existe e já está paga, retorna None (não salta para
+      parcelas distantes de outros anos); se está em aberto com restante > 0, retorna ela.
+    - Caso contrário: fechada com vencimento mais próximo não paga; senão aberta atual.
+    """
     hoje = hoje or date.today()
-    candidatas = [f for f in (faturas or []) if (f.get("status") or "") != "paga"]
+    lista = [f for f in (faturas or []) if isinstance(f, dict)]
+
+    if mes_ref is not None and ano_ref is not None:
+        do_mes = [
+            f for f in lista
+            if int(f.get("mes") or 0) == int(mes_ref) and int(f.get("ano") or 0) == int(ano_ref)
+        ]
+        if do_mes:
+            nao_pagas_mes = [f for f in do_mes if not fatura_esta_paga(f) and restante_fatura(f) > CENT]
+            if nao_pagas_mes:
+                return nao_pagas_mes[0]
+            # Fatura da competência selecionada já foi paga ou está zerada
+            return None
+
+    candidatas = [f for f in lista if not fatura_esta_paga(f)]
     fechadas, abertas = [], []
     for f in candidatas:
         fech, venc = _d(f.get("data_fechamento")), _d(f.get("data_vencimento"))
         if venc is None:
             continue
+        if mes_ref is not None and ano_ref is not None:
+            # Se filtrou uma competência sem fatura própria, não puxar faturas de outro ano distante
+            if venc.year > int(ano_ref) + 1 or (venc.year == int(ano_ref) + 1 and venc.month > 2 and int(mes_ref) < 11):
+                continue
         (fechadas if (fech is not None and fech <= hoje) else abertas).append((venc, f))
     # Fechada com restante > 0 tem prioridade
     fechadas = [(v, f) for v, f in fechadas if restante_fatura(f) > CENT]
     if fechadas:
         return min(fechadas, key=lambda t: t[0])[1]
+    abertas = [(v, f) for v, f in abertas if restante_fatura(f) > CENT]
     if abertas:
         return min(abertas, key=lambda t: t[0])[1]
     return None
@@ -122,25 +178,55 @@ class SituacaoBox:
     agendado_pendente: float
     fatura_id: Optional[str]
     neutro: bool
+    fatura_paga: bool = False
+    ocultar: bool = False
 
 
 def calcular_situacao(
     faturas: Iterable[dict],
     movimentos: Iterable[dict],
     hoje: Optional[date] = None,
+    *,
+    mes_ref: Optional[int] = None,
+    ano_ref: Optional[int] = None,
 ) -> SituacaoBox:
     hoje = hoje or date.today()
+    lista_faturas = [f for f in (faturas or []) if isinstance(f, dict)]
     guardado = calcular_saldo_guardado(movimentos)
     pendente = calcular_agendado_pendente(movimentos)
-    rel = escolher_fatura_relevante(faturas, hoje)
+    rel = escolher_fatura_relevante(lista_faturas, hoje, mes_ref=mes_ref, ano_ref=ano_ref)
     meta = restante_fatura(rel) if rel else 0.0
     venc = _d(rel.get("data_vencimento")) if rel else None
     dias = (venc - hoje).days if venc else None
 
     if meta <= CENT:
-        return SituacaoBox(guardado, 0.0, 0.0, 0.0, venc, dias, STATUS_NEUTRO,
-                           ROTULOS_STATUS[STATUS_NEUTRO], pendente,
-                           rel.get("id") if rel else None, True)
+        if mes_ref is not None and ano_ref is not None:
+            fatura_paga_ref = any(
+                int(f.get("mes") or 0) == int(mes_ref)
+                and int(f.get("ano") or 0) == int(ano_ref)
+                and fatura_esta_paga(f)
+                for f in lista_faturas
+            )
+        else:
+            fatura_paga_ref = any(fatura_esta_paga(f) for f in lista_faturas)
+
+        if guardado <= CENT:
+            # Fatura já paga (ou zerada) e sem dinheiro retido no Box -> ocultar automaticamente
+            return SituacaoBox(
+                guardado, 0.0, 0.0, 0.0, venc, dias,
+                STATUS_NEUTRO, ROTULOS_STATUS[STATUS_NEUTRO], pendente,
+                rel.get("id") if rel else None, True,
+                fatura_paga=fatura_paga_ref, ocultar=True,
+            )
+
+        # Fatura já paga, mas ainda existe saldo guardado > 0 -> estado neutro/verde seguro
+        st_sobra = STATUS_PAGA_COM_SALDO if fatura_paga_ref else STATUS_NEUTRO
+        return SituacaoBox(
+            guardado, 0.0, 0.0, 1.0 if fatura_paga_ref else 0.0, venc, dias,
+            st_sobra, ROTULOS_STATUS[st_sobra], pendente,
+            rel.get("id") if rel else None, True,
+            fatura_paga=fatura_paga_ref, ocultar=False,
+        )
 
     falta = round(max(0.0, meta - guardado), 2)
     pct = max(0.0, min(1.0, guardado / meta))
@@ -152,8 +238,24 @@ def calcular_situacao(
         status = STATUS_AGUARDANDO
     else:
         status = STATUS_PARCIAL
-    return SituacaoBox(guardado, meta, falta, pct, venc, dias, status,
-                       ROTULOS_STATUS[status], pendente, rel.get("id"), False)
+    return SituacaoBox(
+        guardado, meta, falta, pct, venc, dias, status,
+        ROTULOS_STATUS[status], pendente, rel.get("id"), False,
+        fatura_paga=False, ocultar=False,
+    )
+
+
+def filtrar_boxes_visiveis(boxes: Iterable[dict]) -> list[dict]:
+    """Oculta automaticamente boxes cuja fatura já está paga/zerada e sem saldo retido (`ocultar=True`)."""
+    visiveis = []
+    for b in boxes or []:
+        if not isinstance(b, dict):
+            continue
+        sit = b.get("situacao")
+        if isinstance(sit, SituacaoBox) and sit.ocultar:
+            continue
+        visiveis.append(b)
+    return visiveis
 
 
 def validar_retirada(saldo: float, valor: float) -> tuple[bool, str]:
