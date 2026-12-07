@@ -602,6 +602,25 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
             on_sucesso=_apos_cronograma,
         )
 
+    def _data_referencia_periodo() -> date:
+        """Retorna a data canônica dentro do período selecionado no filtro da UI.
+        - Se hoje está dentro do período filtrado: retorna date.today().
+        - Se o período filtrado é passado (ex.: Novembro): retorna data_fim (ex.: 30/11).
+        - Se o período filtrado é futuro: retorna data_inicio (ex.: 01/01).
+        Nunca vaza para outro mês quando o usuário opera fora do mês atual.
+        """
+        est = obter_estado_periodo_atual(page)
+        dt_ini = est.get("data_inicio")
+        dt_fim = est.get("data_fim")
+        hoje_d = date.today()
+        if isinstance(dt_ini, date) and isinstance(dt_fim, date):
+            if dt_ini <= hoje_d <= dt_fim:
+                return hoje_d
+            if dt_fim < hoje_d:
+                return dt_fim
+            return dt_ini
+        return hoje_d
+
     # ── Modal de Guardar Dinheiro / Aporte Adicional (Etapa A - 1 Clique) ──────
     def abrir_modal_provisionar(caixinha: dict, ao_concluir=None):
         from views.widgets.dembox_abastecer_modal import abrir_modal_abastecer_dembox
@@ -616,6 +635,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
             db=db,
             cx=caixinha,
             on_sucesso=_apos_abastecer,
+            data_inicial=_data_referencia_periodo(),
         )
         return
         cid = str(caixinha.get("id"))
@@ -933,8 +953,11 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
     def abrir_modal_ajustar_saldo(caixinha: dict, ao_concluir=None):
         cid = str(caixinha.get("id"))
         nome = caixinha.get("nome", "DemBox")
-        saldo_atual = round(float(caixinha.get("saldo_atual", 0) or 0), 2)
+        saldo_atual = round(float(caixinha.get("saldo_disponivel", caixinha.get("saldo_atual", 0)) or 0), 2)
         conta_padrao = str(caixinha.get("conta_id") or "")
+        dt_ref_ajuste = _data_referencia_periodo()
+        competencia_lbl = dt_ref_ajuste.strftime("%m/%Y")
+        data_br_lbl = dt_ref_ajuste.strftime("%d/%m/%Y")
 
         try:
             contas = db.listar_contas() or []
@@ -1093,7 +1116,11 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                     novo_saldo=val_novo,
                     alterar_banco=alterar_bco,
                     conta_id=sel_conta[0] if alterar_bco else None,
-                    descricao=(txt_motivo.value or "").strip(),
+                    descricao=(txt_motivo.value or "").strip() or (
+                        f"Fechamento mensal {competencia_lbl} · {nome}" if abs(val_novo) < 0.005 else ""
+                    ),
+                    data_ajuste=dt_ref_ajuste.isoformat(),
+                    saldo_referencia=saldo_atual,
                 )
                 fechar_dialogo(page, modal_aj)
                 if abs(float(res.get("diferenca", 0) or 0)) < 0.005:
@@ -1131,7 +1158,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                 controls=[
                                     ft.Column([
-                                        ft.Text("Saldo atual no DemBox:", size=11, color=T.TEXT_MUTED),
+                                        ft.Text(f"Saldo em {competencia_lbl} (ajuste em {data_br_lbl}):", size=11, color=T.TEXT_MUTED),
                                         ft.Text(formatar_moeda(saldo_atual), size=16, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY),
                                     ], spacing=1),
                                     ft.OutlinedButton(
@@ -1237,7 +1264,7 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
         campo_data_retirada = DatePickerField(
             page=page,
             label="Data da Retirada *",
-            data_inicial=date.today(),
+            data_inicial=_data_referencia_periodo(),
             mostrar_atalhos=True,
             atalhos=("ontem", "hoje"),
             titulo_modal="Data da Retirada",
@@ -1701,10 +1728,12 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                 mostrar_feedback(page, "Selecione o DemBox de destino.", "alerta")
                 return
             try:
+                dt_tr = _data_referencia_periodo().isoformat()
                 db.transferir_entre_demboxes(
                     origem_id=cid,
                     destino_id=dest_id,
                     valor=val,
+                    data=dt_tr,
                     descricao=txt_desc.value.strip() or f"Transferência de {nome}",
                 )
                 fechar_dialogo(page, dlg_tr)
@@ -1859,26 +1888,29 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
                 return
             orig = origem_sel[0]
             try:
+                dt_cob = _data_referencia_periodo().isoformat()
                 if hasattr(db, "cobrir_saldo_dembox"):
                     db.cobrir_saldo_dembox(
                         caixinha_id=cid,
                         valor=val,
-                        origem_tipo=orig,
+                        origem_tipo="mes" if orig == "mes_anterior" else orig,
                         conta_id=dd_conta.value if orig == "conta" else None,
-                        origem_caixinha_id=dd_box.value if orig == "dembox" else None,
+                        caixinha_origem_id=dd_box.value if orig == "dembox" else None,
                         mes_origem=_mes_relativo_iso(-1) if orig == "mes_anterior" else None,
+                        data=dt_cob,
                     )
                 elif orig == "dembox":
                     if not dd_box.value:
                         mostrar_feedback(page, "Selecione o DemBox de origem.", "alerta")
                         return
-                    db.transferir_entre_demboxes(dd_box.value, cid, val, f"Cobertura de saldo · {nome}")
+                    db.transferir_entre_demboxes(dd_box.value, cid, val, data=dt_cob, descricao=f"Cobertura de saldo · {nome}")
                 else:
                     db.injetar_saldo_caixinha(
                         caixinha_id=cid,
                         valor=val,
                         conta_id=dd_conta.value if orig == "conta" else None,
                         pote_id=caixinha.get("pote_id"),
+                        data_aporte=dt_cob,
                         descricao=f"Cobertura de saldo · {nome}",
                     )
                 fechar_dialogo(page, dlg_cob)

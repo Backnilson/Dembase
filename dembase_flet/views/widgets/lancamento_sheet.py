@@ -343,7 +343,12 @@ def abrir_lancamento(
             except (TypeError, ValueError):
                 pass
 
-        if pf.get("status") and not state.eh_credito:
+        if state.eh_credito:
+            # Compras no crédito (inclusive rascunhos /voz editados) NUNCA nascem como pagas;
+            # a fatura aberta é recalculada automaticamente por data_compra + dia_fechamento.
+            state.status_pago = False
+            state.status_manual = False
+        elif pf.get("status"):
             st_pf = str(pf["status"]).strip().lower()
             if st_pf in ("pago", "pendente"):
                 state.status_pago = (st_pf == "pago")

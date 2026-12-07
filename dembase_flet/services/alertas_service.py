@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import calendar
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from core import security as _sec
@@ -38,6 +38,7 @@ from services import supabase_client as db
 from services import trabalho_service
 
 _ALERTAS_CACHE_TTL = 15.0  # segundos
+_ALERTAS_CACHE_TTL = 15.0  # segundos
 _ALERTAS_CACHE: dict[str, Any] = _sec.SessionDictProxy("alertas_cache")
 
 
@@ -46,10 +47,59 @@ def _alertas_cache() -> dict[str, Any]:
 
 
 def invalidar_cache_alertas() -> None:
-    """Invalida o cache local em RAM dos avisos financeiros da sessão ativa."""
+    """Invalida o cache local em RAM dos avisos financeiros e dispensados da sessão ativa."""
     c = _alertas_cache()
     c["brutos"] = None
     c["expira"] = 0.0
+    c["dispensados_db"] = None
+    c["dispensados_expira"] = 0.0
+
+
+def _obter_dispensados_supabase(uid: str, forcar: bool = False) -> set[str]:
+    """Lê chaves dispensadas (permanentes ou snooze ativo) persistidas no Supabase."""
+    c = _alertas_cache()
+    agora_mono = time.monotonic()
+    if (
+        not forcar
+        and c.get("user_id") == uid
+        and c.get("dispensados_db") is not None
+        and agora_mono < float(c.get("dispensados_expira") or 0.0)
+    ):
+        return set(c["dispensados_db"])
+
+    ativos: set[str] = set()
+    try:
+        resp = (
+            db.supabase.table("alertas_dispensados")
+            .select("chave_ciclo, modo, expira_em")
+            .eq("user_id", uid)
+            .execute()
+        )
+        agora_utc = datetime.now(timezone.utc)
+        for row in resp.data or []:
+            if not isinstance(row, dict):
+                continue
+            chave = str(row.get("chave_ciclo") or "").strip()
+            if not chave:
+                continue
+            modo = str(row.get("modo") or "permanente").strip().lower()
+            exp_raw = row.get("expira_em")
+            if modo == "permanente" or not exp_raw:
+                ativos.add(chave)
+                continue
+            try:
+                exp_dt = datetime.fromisoformat(str(exp_raw).replace("Z", "+00:00"))
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                if exp_dt > agora_utc:
+                    ativos.add(chave)
+            except Exception:
+                ativos.add(chave)
+        c["dispensados_db"] = set(ativos)
+        c["dispensados_expira"] = agora_mono + _ALERTAS_CACHE_TTL
+    except Exception as ex:
+        print(f"[AlertasService] Aviso ao ler alertas_dispensados no Supabase: {ex}")
+    return ativos
 
 
 def _obter_user_id(user_id: Optional[str] = None) -> Optional[str]:
@@ -260,7 +310,9 @@ def listar_avisos_ativos(
         return []
 
     brutos = _coletar_alertas_brutos(uid, hoje=hoje, forcar=forcar)
-    dispensados = storage.obter_alertas_dispensados(page, uid)
+    dispensados_local = set(storage.obter_alertas_dispensados(page, uid) or ())
+    dispensados_db = _obter_dispensados_supabase(uid, forcar=forcar)
+    dispensados = dispensados_local | dispensados_db
     return filtrar_e_ordenar_alertas(brutos, chaves_dispensadas=dispensados)
 
 
@@ -304,16 +356,43 @@ def dispensar_aviso(
     user_id: Optional[str],
     chave_ciclo: str,
     dias_validade: int = 35,
+    modo: str = "permanente",
 ) -> dict[str, str]:
     """
-    Silencia/dispensa um aviso específico naquele ciclo e invalida cache se necessário.
+    Persiste a dispensa de um aviso no Supabase (por usuário e chave_ciclo) e no storage local:
+      - modo='adiado': adia temporariamente por `dias_validade` dias (ex.: 3 dias).
+      - modo='permanente': silencia definitivamente esta pendência (`expira_em = NULL`).
     """
     uid = _obter_user_id(user_id)
+    chave = str(chave_ciclo or "").strip()
+    modo_norm = "adiado" if str(modo or "").strip().lower() == "adiado" else "permanente"
+    dias_efetivos = max(1, int(dias_validade or 3)) if modo_norm == "adiado" else 3650
+
+    if uid and chave:
+        expira_iso: Optional[str] = None
+        if modo_norm == "adiado":
+            expira_iso = (datetime.now(timezone.utc) + timedelta(days=dias_efetivos)).isoformat()
+        payload = {
+            "user_id": uid,
+            "chave_ciclo": chave,
+            "modo": modo_norm,
+            "expira_em": expira_iso,
+            "atualizado_em": datetime.now(timezone.utc).isoformat(),
+        }
+        try:
+            db.supabase.table("alertas_dispensados").upsert(
+                payload,
+                on_conflict="user_id,chave_ciclo",
+            ).execute()
+        except Exception as ex:
+            print(f"[AlertasService] Aviso ao persistir alerta dispensado no Supabase: {ex}")
+
+    invalidar_cache_alertas()
     return storage.dispensar_alerta_ciclo(
         page=page,
         user_id=uid,
-        chave_ciclo=chave_ciclo,
-        dias_validade=dias_validade,
+        chave_ciclo=chave,
+        dias_validade=dias_efetivos,
     )
 
 

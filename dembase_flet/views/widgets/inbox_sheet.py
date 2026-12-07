@@ -1158,17 +1158,126 @@ def criar_conteudo_central_notificacoes(
             estado["ocupado_id"] = None
             _renderizar_lista()
 
-    async def _acao_dispensar_aviso(alerta: AlertaFinanceiro):
+    async def _executar_dispensa_aviso(alerta: AlertaFinanceiro, modo: str):
         try:
-            dispensar_aviso(page, None, alerta.chave_ciclo)
+            dias = 3 if modo == "adiado" else 3650
+            await asyncio.to_thread(
+                dispensar_aviso,
+                page,
+                None,
+                alerta.chave_ciclo,
+                dias,
+                modo,
+            )
             estado["avisos"] = [a for a in estado["avisos"] if a.chave_ciclo != alerta.chave_ciclo]
             invalidar_cache_alertas()
             qtd_total = len(estado["itens"]) + len(estado["avisos"])
             _notificar_badge_shell(page, on_changed, qtd_total)
-            mostrar_feedback(page, "Aviso dispensado neste ciclo.", "info")
+            msg = (
+                "Aviso adiado — vamos lembrar você novamente em 3 dias."
+                if modo == "adiado"
+                else "Pendência silenciada definitivamente."
+            )
+            mostrar_feedback(page, msg, "info")
             _renderizar_lista()
         except Exception as ex:
             mostrar_feedback(page, f"Erro ao dispensar aviso: {ex}", "erro")
+
+    async def _acao_dispensar_aviso(alerta: AlertaFinanceiro):
+        dlg_disp: dict[str, Optional[ft.AlertDialog]] = {"ref": None}
+
+        def _fechar_dlg(_=None):
+            if dlg_disp["ref"] is not None:
+                fechar_dialogo(page, dlg_disp["ref"])
+
+        async def _escolher(modo: str):
+            _fechar_dlg()
+            await _executar_dispensa_aviso(alerta, modo)
+
+        dialogo = ft.AlertDialog(
+            modal=True,
+            bgcolor=T.SURFACE,
+            shape=ft.RoundedRectangleBorder(radius=16),
+            title=ft.Row(
+                spacing=8,
+                controls=[
+                    ft.Icon(ft.Icons.NOTIFICATIONS_OFF_ROUNDED, color=T.WARNING, size=20),
+                    ft.Text(
+                        "Dispensar notificação",
+                        size=15.5,
+                        weight=ft.FontWeight.BOLD,
+                        color=T.TEXT_PRIMARY,
+                        expand=True,
+                    ),
+                ],
+            ),
+            content=ft.Container(
+                width=340,
+                content=ft.Column(
+                    tight=True,
+                    spacing=10,
+                    controls=[
+                        ft.Text(
+                            f'Como deseja tratar "{alerta.titulo}"?',
+                            size=12.5,
+                            color=T.TEXT_MUTED,
+                        ),
+                        ft.Container(
+                            padding=pad(h=12, v=10),
+                            border_radius=12,
+                            bgcolor=T.SURFACE_ALT,
+                            border=borda(1, T.BORDER),
+                            ink=True,
+                            on_click=lambda _: page.run_task(_escolher, "adiado"),
+                            content=ft.Row(
+                                spacing=10,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    ft.Icon(ft.Icons.SNOOZE_ROUNDED, size=19, color=T.INFO),
+                                    ft.Column(
+                                        spacing=1,
+                                        expand=True,
+                                        controls=[
+                                            ft.Text("Perguntar novamente depois", size=12.5, weight=ft.FontWeight.W_700, color=T.TEXT_PRIMARY),
+                                            ft.Text("Adia este aviso temporariamente (3 dias).", size=11, color=T.TEXT_MUTED),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                        ),
+                        ft.Container(
+                            padding=pad(h=12, v=10),
+                            border_radius=12,
+                            bgcolor=T.cor_com_opacidade(T.DESPESA, 0.08),
+                            border=borda(1, T.cor_com_opacidade(T.DESPESA, 0.35)),
+                            ink=True,
+                            on_click=lambda _: page.run_task(_escolher, "permanente"),
+                            content=ft.Row(
+                                spacing=10,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    ft.Icon(ft.Icons.DO_NOT_DISTURB_ON_ROUNDED, size=19, color=T.DESPESA),
+                                    ft.Column(
+                                        spacing=1,
+                                        expand=True,
+                                        controls=[
+                                            ft.Text("Não perguntar mais sobre esta pendência", size=12.5, weight=ft.FontWeight.W_700, color=T.DESPESA),
+                                            ft.Text("Dispensa definitiva salva na sua conta.", size=11, color=T.TEXT_MUTED),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                        ),
+                    ],
+                ),
+            ),
+            actions=[
+                ft.TextButton("Cancelar", on_click=_fechar_dlg),
+            ],
+            actions_alignment=ft.MainAxisAlignment.END,
+        )
+        dlg_disp["ref"] = dialogo
+        abrir_dialogo(page, dialogo)
 
     # Barra segmentada de 2 abas
     tab_aprovar_btn = ft.Container(

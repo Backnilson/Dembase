@@ -295,14 +295,14 @@ REGRAS OBRIGATÓRIAS:
 2. MÚLTIPLOS LANÇAMENTOS: Se o usuário citar 2 ou mais gastos/ganhos na mesma fala/texto, retorne TODOS em ordem no array `"lancamentos"` (1 objeto por lançamento).
 3. REGRA DE OURO DE CATEGORIA E SUBCATEGORIA (CRÍTICA):
    - Use `categorias`, `subcategorias` e `memoria_recente` (padrões anteriores do usuário) para classificar.
-   - Sempre infira a **Categoria macro** (`categoria_id`) existente mais adequada.
+   - Sempre infira a **Categoria macro** (`categoria_id`) existente mais adequada. Exemplos obrigatórios (quando a categoria existir em `categorias`): Uber / 99 / 99Pop / posto / gasolina / etanol / pedágio / estacionamento -> `Transporte`; mercado / supermercado / iFood / padaria / restaurante -> `Alimentação`; farmácia / drogaria / remédio -> `Saúde`.
    - **Subcategoria (`subcategoria_id`)**: preencha SOMENTE se existir claramente uma subcategoria correspondente em `subcategorias` daquela categoria. Se o item citado (ex.: "drogaria", "padaria") NÃO existir em `subcategorias`, retorne `"subcategoria_id": null`. JAMAIS invente ou chute subcategoria parecida.
 4. PERFIS DE TRABALHO (`perfis_trabalho` e `fontes_trabalho`):
    - Ganhos de app/trabalho (ex.: iFood, Uber, 99, evento) -> `tipo="Receita"`, preencha `perfil_trabalho_id`, `fonte_trabalho_id`, `categoria_id` = `cat` âncora do perfil, `subcategoria_id` = `sub` âncora (se houver) e `conta_id` = conta citada ou `c` padrão da fonte/perfil.
    - Despesas operacionais do trabalho (ex.: gasolina/óleo/manutenção do veículo do perfil) -> `tipo="Despesa"`, preencha `perfil_trabalho_id` e `categoria_id` = `cat` âncora do perfil.
 5. DATAS: Resolva "hoje", "ontem", "anteontem", "dia X" a partir de `hoje` ({contexto.data_referencia}) em `YYYY-MM-DD`. Se não citada, use `hoje`.
 6. FORMAS: `"Pix"`, `"Débito"`, `"Crédito"`, `"Dinheiro"`, `"Caixinha"` ou `null`.
-   - Crédito: `forma_movimentacao="Crédito"`, `cartao_id`, `total_parcelas` (>=1), `valor` = TOTAL da compra (ex: "3x de 100" -> `total_parcelas=3`, `valor=300.0`).
+   - Crédito: `forma_movimentacao="Crédito"`, `cartao_id`, `status="Pendente"` (SEMPRE Pendente — nunca Pago), `total_parcelas` (>=1), `valor` = TOTAL da compra (ex: "3x de 100" -> `total_parcelas=3`, `valor=300.0`).
    - DemBox/Caixinha: `forma_movimentacao="Caixinha"`, `caixinha_id`.
    - Receita: `pote_id=null`, `regra=null`, `cartao_id=null`, `caixinha_id=null`, `competencia_mes=null`.
 7. POTE 6 (Investimento/Liberdade): Identifique por `pos=6` em `potes`. Se citar "sobra do mês passado/anterior", use `"sobra_mes_anterior": true`.

@@ -58,6 +58,96 @@ _SOBA_MES_PASSADO_PATTERNS = (
     "referente ao mes anterior",
 )
 
+# Dicionário determinístico de reforço para auto-categorização de termos óbvios do cotidiano.
+# Só seleciona uma categoria se ela realmente existir em `contexto.categorias` do usuário.
+_KEYWORDS_CATEGORIA_MACRO: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (
+        ("transporte", "mobilidade", "veiculo", "carro", "moto"),
+        (
+            "uber", "99", "99pop", "99 pop", "cabify", "indriver", "taxi",
+            "posto", "gasolina", "etanol", "alcool", "diesel", "combustivel",
+            "abastecimento", "abasteci", "pedagio", "estacionamento", "zona azul",
+            "onibus", "metro", "bilhete unico", "passagem", "oficina",
+            "troca de oleo", "borracharia", "lava jato", "lavajato",
+        ),
+    ),
+    (
+        ("alimentacao", "comida", "mercado", "supermercado"),
+        (
+            "mercado", "supermercado", "hipermercado", "atacadao", "assai",
+            "carrefour", "pao de acucar", "ifood", "rappi", "padaria",
+            "acougue", "hortifruti", "feira", "restaurante", "lanchonete",
+            "lanche", "almoco", "jantar", "cafe", "pizzaria", "pizza",
+            "hamburguer", "mcdonalds", "burger king", "acai", "marmita",
+        ),
+    ),
+    (
+        ("saude", "farmacia", "medico"),
+        (
+            "farmacia", "drogaria", "droga raia", "drogasil", "pague menos",
+            "ultrafarma", "remedio", "medicamento", "consulta", "medico",
+            "dentista", "exame", "laboratorio", "hospital", "clinica",
+            "psicologo", "unimed", "plano de saude",
+        ),
+    ),
+    (
+        ("moradia", "casa", "habitacao"),
+        (
+            "aluguel", "condominio", "iptu", "energia", "conta de luz",
+            "enel", "cpfl", "conta de agua", "sabesp", "internet",
+            "vivo fibra", "comgas", "botijao de gas",
+        ),
+    ),
+    (
+        ("lazer", "entretenimento", "diversao"),
+        (
+            "cinema", "cinemark", "netflix", "spotify", "disney", "prime video",
+            "steam", "playstation", "xbox", "ingresso", "show", "airbnb", "hotel",
+        ),
+    ),
+    (
+        ("educacao", "estudos", "cursos"),
+        (
+            "faculdade", "escola", "curso", "udemy", "alura", "livro",
+            "livraria", "papelaria", "mensalidade escolar",
+        ),
+    ),
+)
+
+
+def _inferir_categoria_por_palavras_chave(
+    descricao: str,
+    categorias: list[dict[str, Any]],
+    filtro_fn=None,
+) -> Optional[dict[str, Any]]:
+    """
+    Infere deterministicamente a categoria macro existente do usuário para termos/marcas
+    óbvios do cotidiano (ex.: Uber -> Transporte, mercado/iFood -> Alimentação,
+    farmácia -> Saúde). Nunca inventa categorias fora da lista real do usuário.
+    """
+    desc_n = _norm(descricao)
+    if not desc_n or not categorias:
+        return None
+    for nomes_cat_alvo, termos in _KEYWORDS_CATEGORIA_MACRO:
+        encontrou = False
+        for termo in termos:
+            if re.search(rf"(?<![a-z0-9]){re.escape(termo)}(?![a-z0-9])", desc_n):
+                encontrou = True
+                break
+        if not encontrou:
+            continue
+        for nome_alvo in nomes_cat_alvo:
+            cat_match = _resolver_entidade(
+                None,
+                nome_alvo,
+                categorias,
+                filtro_fn=filtro_fn,
+                limiar_fuzzy=0.82,
+            )
+            if cat_match is not None and (filtro_fn is None or filtro_fn(cat_match)):
+                return cat_match
+    return None
+
 
 def _norm(texto: Any) -> str:
     if texto is None:
@@ -465,6 +555,21 @@ def validar_e_normalizar_rascunho(
                 if cat_mem is not None and _cat_mesmo_tipo(cat_mem):
                     categoria = cat_mem
                     break
+
+    # Fallback determinístico reforçado por termos/marcas óbvios (Uber -> Transporte, etc.)
+    # Atua apenas quando a IA não enviou categoria_id/categoria_nome (preserva anti-alucinação).
+    if (
+        categoria is None
+        and tipo == "Despesa"
+        and descricao
+        and not raw.get("categoria_id")
+        and not raw.get("categoria_nome")
+    ):
+        categoria = _inferir_categoria_por_palavras_chave(
+            descricao,
+            contexto.categorias,
+            filtro_fn=_cat_mesmo_tipo,
+        )
 
     # Subcategoria: REGRA DE OURO (apenas match estrito >= 0.90 dentro da categoria pai)
     cat_id_atual = str(categoria["id"]) if categoria else None

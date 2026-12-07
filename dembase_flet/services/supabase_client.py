@@ -26825,23 +26825,31 @@ def ajustar_saldo_caixinha(
     conta_id: str | None = None,
     descricao: str = "",
     data_ajuste: str | None = None,
+    saldo_referencia: float | None = None,
 ) -> dict:
     """
-    Ajusta ou zera o saldo real de um DemBox com duas modalidades seguras:
+    Ajusta ou zera o saldo real de um DemBox na competência especificada com duas modalidades seguras:
     - alterar_banco=False (padrão): Reconciliação puramente contábil no DemBox.
       Registra movimentação 'ajuste' com lancamento_id=None em caixinhas_teto_movimentacoes
-      e recalcula o saldo do box SEM alterar nenhuma conta bancária nem os 6 Potes.
+      na data `data_ajuste` (competência do mês filtrado) e recalcula o saldo SEM alterar contas,
+      SEM alterar os 6 Potes e NUNCA removendo/desvinculando lançamentos reais.
     - alterar_banco=True: Transfere a diferença entre o DemBox e a conta bancária escolhida.
+    - saldo_referencia: quando informado (ex.: saldo do mês filtrado na UI), calcula a diferença
+      estritamente em relação àquela competência em vez do saldo global acumulado.
     """
     from datetime import date as _date
 
-    alvo = round(max(0.0, float(novo_saldo or 0.0)), 2)
+    alvo = round(float(novo_saldo or 0.0), 2)
     cid = str(caixinha_id)
     c = obter_caixinha(cid)
     if not c:
         raise ValueError("DemBox não encontrado.")
 
-    ant_saldo = round(float(c.get("saldo_atual", 0) or 0), 2)
+    ant_saldo = (
+        round(float(saldo_referencia), 2)
+        if saldo_referencia is not None
+        else round(float(c.get("saldo_atual", 0) or 0), 2)
+    )
     diferenca = round(alvo - ant_saldo, 2)
     nome_cx = c.get("nome", "DemBox")
     dt_final = str(data_ajuste or _date.today().isoformat())[:10]
@@ -26879,7 +26887,7 @@ def ajustar_saldo_caixinha(
             valor=diferenca,
             descricao=desc_final,
             conta_id=str(conta_id),
-            data_injecao=dt_final,
+            data_aporte=dt_final,
         )
         return {
             "sucesso": True,
@@ -27529,6 +27537,7 @@ def cobrir_saldo_dembox(
     origem_tipo: str,
     conta_id: str | None = None,
     caixinha_origem_id: str | None = None,
+    origem_caixinha_id: str | None = None,
     mes_origem: str | None = None,
     data: str | None = None,
     descricao: str | None = None,
@@ -27537,7 +27546,7 @@ def cobrir_saldo_dembox(
     Cobre saldo negativo (ou reforça saldo) de um DemBox a partir de 3 origens:
       - 'conta': aporta da conta bancária informada (`conta_id`).
       - 'dembox': transfere de outro DemBox (`caixinha_origem_id`).
-      - 'mes': puxa sobra de outro mês (`mes_origem`).
+      - 'mes' / 'mes_anterior': puxa sobra de outro mês (`mes_origem`).
     """
     from datetime import date as _date
 
@@ -27548,6 +27557,7 @@ def cobrir_saldo_dembox(
         raise ValueError("Informe um valor maior que zero.")
 
     origem = str(origem_tipo or "").strip().lower()
+    cx_orig_final = caixinha_origem_id or origem_caixinha_id
     dt_str = str(data)[:10] if data else _date.today().isoformat()
     desc = str(descricao or "Cobertura de saldo DemBox").strip()
 
@@ -27574,17 +27584,17 @@ def cobrir_saldo_dembox(
         return {"sucesso": True, "origem_tipo": "conta", "resultado": res}
 
     if origem == "dembox":
-        if not caixinha_origem_id:
+        if not cx_orig_final:
             raise ValueError("Selecione o DemBox de origem.")
         return transferir_entre_demboxes(
-            origem_id=str(caixinha_origem_id),
+            origem_id=str(cx_orig_final),
             destino_id=str(caixinha_id),
             valor=val,
             data=dt_str,
             descricao=desc,
         )
 
-    if origem == "mes":
+    if origem in ("mes", "mes_anterior"):
         if not mes_origem:
             raise ValueError("Informe o mês de origem do saldo.")
         return transferir_saldo_mes_dembox(
