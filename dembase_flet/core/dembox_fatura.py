@@ -292,11 +292,13 @@ def calcular_pagamento(situacao: SituacaoBox, valor: float) -> dict:
     if valor > restante + CENT:
         return {"ok": False, "erro": "Valor maior que o restante da fatura."}
     debito_box = round(min(valor, max(0.0, situacao.guardado)), 2)
+    debito_conta = round(max(0.0, valor - debito_box), 2)
     return {
         "ok": True,
         "quitada": valor + CENT >= restante,
         "restante": round(max(0.0, restante - valor), 2),
         "debito_box": debito_box,
+        "debito_conta": debito_conta,
         "saldo_box": round(situacao.guardado - debito_box, 2),
     }
 

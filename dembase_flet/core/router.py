@@ -28,7 +28,7 @@ import flet as ft
 
 
 
-from core.constants import ROTA_NOTIFICACOES, ROTA_ONDAS, ROTA_VOZ, session_get, session_set
+from core.constants import ROTA_CONTAS_CARTOES, ROTA_NOTIFICACOES, ROTA_ONDAS, ROTA_VOZ, session_get, session_set
 
 from core import storage
 
@@ -279,19 +279,25 @@ def _build_lancamento(page: ft.Page, match: RouteMatch) -> ft.View:
 
 
 
+def _build_contas_cartoes(page: ft.Page, match: RouteMatch) -> ft.View:
+
+    from views.contas_cartoes_view import criar_view_contas_cartoes
+
+    v = criar_view_contas_cartoes(page, match)
+
+    v.route = match.rota_completa
+
+    return v
+
+
+
+
+
 def _build_contas(page: ft.Page, match: RouteMatch) -> ft.View:
 
-    from views.contas_view import criar_view_contas
+    from views.contas_cartoes_view import criar_view_contas_cartoes
 
-    sig = inspect.signature(criar_view_contas)
-
-    if len(sig.parameters) >= 2:
-
-        v = criar_view_contas(page, match)
-
-    else:
-
-        v = criar_view_contas(page)
+    v = criar_view_contas_cartoes(page, match)
 
     v.route = match.rota_completa
 
@@ -323,17 +329,9 @@ def _build_conta_detalhe(page: ft.Page, match: RouteMatch) -> ft.View:
 
 def _build_cartoes(page: ft.Page, match: RouteMatch) -> ft.View:
 
-    from views.cartoes_view import criar_view_cartoes
+    from views.contas_cartoes_view import criar_view_contas_cartoes
 
-    sig = inspect.signature(criar_view_cartoes)
-
-    if len(sig.parameters) >= 2:
-
-        v = criar_view_cartoes(page, match)
-
-    else:
-
-        v = criar_view_cartoes(page)
+    v = criar_view_contas_cartoes(page, match, secao_foco="cartoes")
 
     v.route = match.rota_completa
 
@@ -642,11 +640,13 @@ ROTAS_TABELA: list[RotaDef] = [
 
     RotaDef(ROTA_LANCAMENTO,            _build_lancamento,            pai=ROTA_DASHBOARD),
 
-    RotaDef(ROTA_CONTA_DETALHE,         _build_conta_detalhe,         pai=ROTA_CONTAS),
+    RotaDef(ROTA_CONTAS_CARTOES,        _build_contas_cartoes,        pai=ROTA_DASHBOARD),
+
+    RotaDef(ROTA_CONTA_DETALHE,         _build_conta_detalhe,         pai=ROTA_CONTAS_CARTOES),
 
     RotaDef(ROTA_CONTAS,                _build_contas,                pai=ROTA_DASHBOARD),
 
-    RotaDef(ROTA_CARTAO_DETALHE,        _build_cartao_detalhe,        pai=ROTA_CARTOES),
+    RotaDef(ROTA_CARTAO_DETALHE,        _build_cartao_detalhe,        pai=ROTA_CONTAS_CARTOES),
 
     RotaDef(ROTA_CARTOES,               _build_cartoes,               pai=ROTA_DASHBOARD),
 

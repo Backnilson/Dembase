@@ -172,28 +172,95 @@ def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = Non
             content=ft.Text(txt, size=11.5, color=cor, weight=ft.FontWeight.W_600),
         )
 
+    def _listar_contas_ativas() -> list[dict]:
+        try:
+            return db.listar_contas() or []
+        except Exception:
+            return []
+
+    def _conta_padrao_box(box: dict, contas: list[dict]) -> str | None:
+        ids_validos = {str(c["id"]) for c in contas if c.get("id")}
+        # Preferência 1: última conta usada em aportes deste box
+        for m in reversed(box.get("movimentos") or []):
+            cid = str(m.get("conta_id") or "").strip()
+            if cid and cid in ids_validos:
+                return cid
+        # Preferência 2: conta de débito vinculada ao cartão
+        cid_cartao = str((box.get("cartoes") or {}).get("conta_debito_id") or "").strip()
+        if cid_cartao and cid_cartao in ids_validos:
+            return cid_cartao
+        # Preferência 3: primeira conta ativa
+        return str(contas[0]["id"]) if contas else None
+
+    def _rotulo_conta(c: dict) -> str:
+        nome = str(c.get("nome") or "Conta")
+        saldo = c.get("saldo_atual")
+        if saldo is not None:
+            try:
+                return f"{nome} ({formatar_moeda(float(saldo))})"
+            except (TypeError, ValueError):
+                pass
+        return nome
+
     def abrir_aportar(box: dict):
         sit: DF.SituacaoBox = box["situacao"]
+        contas = _listar_contas_ativas()
+        if not contas:
+            mostrar_feedback(page, "Cadastre uma conta bancária para guardar no DemBox Fatura.", "alerta")
+            return
+        padrao = _conta_padrao_box(box, contas)
+        conta_sel = [padrao]
+        dd_conta = ft.Dropdown(
+            label="Debitar da conta *",
+            value=padrao,
+            options=[ft.dropdown.Option(key=str(c["id"]), text=_rotulo_conta(c)) for c in contas],
+        )
+        dd_conta.on_change = lambda e: conta_sel.__setitem__(0, dd_conta.value)
         campo = _campo_valor("Quanto guardar agora? (R$) *", sit.falta)
 
         def confirmar(btn, modal):
             v = _ler_valor(campo)
             if v is None:
                 return
-            _executar(f"aporte:{box['id']}", btn,
-                      lambda: (db.aportar_box_fatura(box["id"], v),
-                               f"{formatar_moeda(v)} guardados em '{box['nome']}'.")[1], modal)
+            if not conta_sel[0]:
+                mostrar_feedback(page, "Selecione a conta bancária de origem.", "alerta")
+                return
+            _executar(
+                f"aporte:{box['id']}",
+                btn,
+                lambda: (
+                    db.aportar_box_fatura(box["id"], v, conta_id=conta_sel[0]),
+                    f"{formatar_moeda(v)} guardados em '{box['nome']}' (debitado da conta).",
+                )[1],
+                modal,
+            )
 
         _dialogo(f"Guardar · {box['nome']}", ft.Icons.SAVINGS_ROUNDED, T.PRIMARY, [
             _info(f"Guardado: {formatar_moeda(sit.guardado)} · Fatura: {formatar_moeda(sit.fatura)} · "
                   f"Falta: {formatar_moeda(sit.falta)}"),
+            dd_conta,
             campo,
-            _info("Reserva o dinheiro sem criar nova despesa: a compra já foi contada nos Potes.", T.TEXT_MUTED),
+            _info(
+                "Debita o Saldo Atual da conta selecionada e reserva na DemBox sem criar nova despesa nos 6 Potes.",
+                T.TEXT_MUTED,
+            ),
         ], "Confirmar Aporte", confirmar)
 
     def abrir_retirar(box: dict):
         sit: DF.SituacaoBox = box["situacao"]
-        campo = _campo_valor("Quanto devolver ao Caixa Livre? (R$) *", max(0.0, sit.guardado))
+        contas = _listar_contas_ativas()
+        if not contas:
+            mostrar_feedback(page, "Cadastre uma conta bancária para receber a retirada.", "alerta")
+            return
+        padrao = _conta_padrao_box(box, contas)
+        conta_sel = [padrao]
+        dd_conta = ft.Dropdown(
+            label="Devolver para a conta *",
+            value=padrao,
+            options=[ft.dropdown.Option(key=str(c["id"]), text=_rotulo_conta(c)) for c in contas],
+        )
+        dd_conta.on_change = lambda e: conta_sel.__setitem__(0, dd_conta.value)
+        campo = _campo_valor("Quanto devolver para a conta? (R$) *", max(0.0, sit.guardado))
 
         def confirmar(btn, modal):
             v = _ler_valor(campo)
@@ -203,13 +270,24 @@ def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = Non
             if not ok:
                 mostrar_feedback(page, erro, "alerta")
                 return
-            _executar(f"retirada:{box['id']}", btn,
-                      lambda: (db.retirar_box_fatura(box["id"], v),
-                               f"{formatar_moeda(v)} devolvidos ao Caixa Livre.")[1], modal)
+            if not conta_sel[0]:
+                mostrar_feedback(page, "Selecione a conta bancária de destino.", "alerta")
+                return
+            _executar(
+                f"retirada:{box['id']}",
+                btn,
+                lambda: (
+                    db.retirar_box_fatura(box["id"], v, conta_id=conta_sel[0]),
+                    f"{formatar_moeda(v)} devolvidos para o saldo da conta.",
+                )[1],
+                modal,
+            )
 
         _dialogo(f"Retirar · {box['nome']}", ft.Icons.OUTPUT_ROUNDED, T.WARNING, [
             _info(f"Saldo guardado disponível: {formatar_moeda(sit.guardado)}"),
+            dd_conta,
             campo,
+            _info("Deduz da DemBox Fatura e devolve ao Saldo Atual da conta selecionada.", T.TEXT_MUTED),
         ], "Confirmar Retirada", confirmar)
 
     def abrir_mover(box: dict):
@@ -295,11 +373,27 @@ def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = Non
 
             _executar(f"pagar:{box['id']}", btn, acao, modal)
 
+        sim_inicial = DF.calcular_pagamento(sit, sit.fatura)
+        deb_box_ini = float(sim_inicial.get("debito_box") or 0.0)
+        deb_cta_ini = float(sim_inicial.get("debito_conta") or 0.0)
+        if deb_box_ini > DF.CENT and deb_cta_ini <= DF.CENT:
+            texto_regra_pag = (
+                f"Usa {formatar_moeda(deb_box_ini)} já guardados na DemBox Fatura. "
+                "A conta bancária NÃO será debitada novamente."
+            )
+        elif deb_box_ini > DF.CENT and deb_cta_ini > DF.CENT:
+            texto_regra_pag = (
+                f"Usa {formatar_moeda(deb_box_ini)} da DemBox e debita apenas a diferença "
+                f"({formatar_moeda(deb_cta_ini)}) da conta selecionada. Sem despesa nova nos Potes."
+            )
+        else:
+            texto_regra_pag = "Aceita pagamento parcial. Debita a conta selecionada; não cria despesa nos Potes."
+
         _dialogo(f"Pagar Fatura · {box['nome']}", ft.Icons.PAYMENTS_ROUNDED, "#8B5CF6", [
             _info(f"Fatura: {formatar_moeda(sit.fatura)} · vence {_fmt_data(sit.vencimento)} · "
                   f"Guardado: {formatar_moeda(sit.guardado)}"),
             dd, campo, campo_data_pag,
-            _info("Aceita pagamento parcial. Debita o box e a conta; não cria despesa nos Potes.", T.TEXT_MUTED),
+            _info(texto_regra_pag, T.TEXT_MUTED),
         ], "Confirmar Pagamento", confirmar)
 
     # ── Card ───────────────────────────────────────────────────────────────────

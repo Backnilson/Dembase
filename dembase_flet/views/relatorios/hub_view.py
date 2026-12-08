@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import calendar
 from datetime import date
+import unicodedata
 import flet as ft
 from core import theme as T
 from core.theme import pad, borda, mostrar_feedback
@@ -27,9 +28,22 @@ from core.nav import (
     ir_relatorio_fluxo,
 )
 from views.shell_view import criar_shell, ROTA_RELATORIOS
+from views.relatorios_view import (
+    formatar_rotulo_filtro_inicial,
+    ler_filtro_inicial_relatorio,
+    limpar_filtro_inicial_relatorio,
+)
 from views.widgets.clickable_card import clickable_card, kpi_clicavel
 from views.relatorios.registry import RELATORIOS_CATALOGO
 import services.supabase_client as db
+
+
+def _norm_texto_filtro(valor: str | None) -> str:
+    s = str(valor or "").strip().lower()
+    return "".join(
+        ch for ch in unicodedata.normalize("NFD", s)
+        if unicodedata.category(ch) != "Mn"
+    )
 
 
 def criar_view_hub_relatorios(
@@ -40,10 +54,33 @@ def criar_view_hub_relatorios(
     mobile = is_mobile(page)
     est_p = obter_estado_periodo_atual(page)
 
-    mes_sel = [est_p["mes"]]
-    ano_sel = [est_p["ano"]]
-    data_ini_sel = [est_p["data_inicio"].isoformat()]
-    data_fim_sel = [est_p["data_fim"].isoformat()]
+    periodo_original = {
+        "mes": est_p["mes"],
+        "ano": est_p["ano"],
+        "data_inicio": est_p["data_inicio"].isoformat(),
+        "data_fim": est_p["data_fim"].isoformat(),
+    }
+
+    filtro_inicial_sessao = ler_filtro_inicial_relatorio(page, consumir=True)
+    filtro_ativo: list[dict | None] = [filtro_inicial_sessao]
+
+    mes_ini = est_p["mes"]
+    ano_ini = est_p["ano"]
+    d_ini_ini = est_p["data_inicio"].isoformat()
+    d_fim_ini = est_p["data_fim"].isoformat()
+    if filtro_inicial_sessao and filtro_inicial_sessao.get("mes") and filtro_inicial_sessao.get("ano"):
+        m_f = int(filtro_inicial_sessao["mes"])
+        a_f = int(filtro_inicial_sessao["ano"])
+        ult_f = calendar.monthrange(a_f, m_f)[1]
+        mes_ini = m_f
+        ano_ini = a_f
+        d_ini_ini = date(a_f, m_f, 1).isoformat()
+        d_fim_ini = date(a_f, m_f, ult_f).isoformat()
+
+    mes_sel = [mes_ini]
+    ano_sel = [ano_ini]
+    data_ini_sel = [d_ini_ini]
+    data_fim_sel = [d_fim_ini]
 
     spinner = ft.ProgressRing(color=T.PRIMARY, width=20, height=20, stroke_width=2.2, visible=False)
 
@@ -57,6 +94,23 @@ def criar_view_hub_relatorios(
         color=T.TEXT_MUTED,
         size=12,
     )
+    txt_titulo_cat = ft.Text(
+        "Receitas por Categoria"
+        if (filtro_inicial_sessao and filtro_inicial_sessao.get("tipo") == "receita")
+        else "Despesas por Categoria",
+        color=T.TEXT_PRIMARY,
+        size=14.5,
+        weight=ft.FontWeight.BOLD,
+    )
+    txt_pilula_filtro = ft.Text(
+        f"Filtro: {formatar_rotulo_filtro_inicial(filtro_inicial_sessao)}" if filtro_inicial_sessao else "",
+        color=T.TEXT_PRIMARY,
+        size=12,
+        weight=ft.FontWeight.W_600,
+        max_lines=1,
+        overflow=ft.TextOverflow.ELLIPSIS,
+    )
+    view_ref: list[ft.View | None] = [None]
 
     col_categorias  = ft.Column(spacing=8, controls=[])
     col_regra5030   = ft.Column(spacing=10, controls=[])
@@ -178,12 +232,23 @@ def criar_view_hub_relatorios(
             txt_taxa_poupanca.value = f"{taxa_poup:.1f}%"
             txt_taxa_poupanca.color = T.RECEITA if taxa_poup >= 20 else (T.WARNING if taxa_poup >= 0 else T.DESPESA)
 
-            bloco_cat = (
-                pacote.get("despesas_por_categoria")
-                if isinstance(pacote, dict) and "despesas_por_categoria" in pacote
-                else await db.obter_despesas_por_categoria_async(m, a, data_inicio=di, data_fim=df)
-            )
-            _popular_categorias(bloco_cat, desp)
+            f_at = filtro_ativo[0]
+            eh_rec_filtro = bool(f_at and f_at.get("tipo") == "receita")
+            txt_titulo_cat.value = "Receitas por Categoria" if eh_rec_filtro else "Despesas por Categoria"
+            if eh_rec_filtro:
+                bloco_cat = (
+                    pacote.get("receitas_por_categoria")
+                    if isinstance(pacote, dict) and "receitas_por_categoria" in pacote
+                    else []
+                )
+                _popular_categorias(bloco_cat, rec)
+            else:
+                bloco_cat = (
+                    pacote.get("despesas_por_categoria")
+                    if isinstance(pacote, dict) and "despesas_por_categoria" in pacote
+                    else await db.obter_despesas_por_categoria_async(m, a, data_inicio=di, data_fim=df)
+                )
+                _popular_categorias(bloco_cat, desp)
 
             resumo_potes = await db.obter_resumo_potes_async(di, df)
             _popular_potes(resumo_potes)
@@ -232,12 +297,42 @@ def criar_view_hub_relatorios(
     def _popular_categorias(dados_cat: dict | list, total_desp: float):
         col_categorias.controls.clear()
         lista = dados_cat.get("categorias", []) if isinstance(dados_cat, dict) else (dados_cat or [])
+        f_at = filtro_ativo[0]
+        tipo_label = "Receita" if (f_at and f_at.get("tipo") == "receita") else "Despesa"
+        cat_filtro_nome = str(f_at.get("categoria") or "").strip() if f_at else ""
+        cat_filtro_id = str(f_at.get("categoria_id") or "").strip() if f_at else ""
+
+        if cat_filtro_nome or cat_filtro_id:
+            alvo_norm = _norm_texto_filtro(cat_filtro_nome)
+            filtrada = [
+                it for it in lista
+                if isinstance(it, dict) and (
+                    (cat_filtro_id and str(it.get("categoria_id") or it.get("id") or "").strip() == cat_filtro_id)
+                    or (alvo_norm and _norm_texto_filtro(it.get("categoria") or it.get("nome")) == alvo_norm)
+                )
+            ]
+            if not filtrada and alvo_norm:
+                filtrada = [
+                    it for it in lista
+                    if isinstance(it, dict) and alvo_norm in _norm_texto_filtro(it.get("categoria") or it.get("nome"))
+                ]
+            lista = filtrada
+
         if not lista:
+            msg_vazio = (
+                f"Nenhum lançamento encontrado para {cat_filtro_nome} neste período."
+                if cat_filtro_nome
+                else (
+                    "Nenhuma receita registrada neste período."
+                    if tipo_label == "Receita"
+                    else "Nenhuma despesa registrada neste período."
+                )
+            )
             col_categorias.controls.append(
                 ft.Container(
                     padding=pad(all_=20),
                     alignment=ft.Alignment(0, 0),
-                    content=ft.Text("Nenhuma despesa registrada neste período.", color=T.TEXT_MUTED, size=12.5),
+                    content=ft.Text(msg_vazio, color=T.TEXT_MUTED, size=12.5, text_align=ft.TextAlign.CENTER),
                 )
             )
             return
@@ -250,16 +345,24 @@ def criar_view_hub_relatorios(
             perc = (total_cat / total_desp) if total_desp > 0 else 0.0
             progresso = min(1.0, max(0.0, perc))
 
-            def _abrir_cat(_=None, cat_id=cid):
+            def _abrir_cat(_=None, cat_id=cid, tp=tipo_label):
                 if cat_id:
                     ctx_cat = ReportContext.from_query(page).com(
-                        tipo="Despesa",
+                        data_inicio=data_ini_sel[0],
+                        data_fim=data_fim_sel[0],
+                        tipo=tp,
                         categoria_id=str(cat_id),
                         origem="relatorios",
                     )
                     ir_relatorio_categoria(page, str(cat_id), ctx_cat)
                 else:
-                    ir_relatorio_lancamentos(page, tipo="Despesa", origem="relatorios")
+                    ir_relatorio_lancamentos(
+                        page,
+                        tipo=tp,
+                        data_inicio=data_ini_sel[0],
+                        data_fim=data_fim_sel[0],
+                        origem="relatorios",
+                    )
 
             col_categorias.controls.append(
                 ft.Container(
@@ -753,10 +856,16 @@ def criar_view_hub_relatorios(
                 ft.Row(
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     controls=[
-                        ft.Text("Despesas por Categoria", color=T.TEXT_PRIMARY, size=14.5, weight=ft.FontWeight.BOLD),
+                        txt_titulo_cat,
                         ft.TextButton(
                             content=ft.Text("Ver todas →", color=T.PRIMARY, size=11.5, weight=ft.FontWeight.W_600),
-                            on_click=lambda _: ir_relatorio_lancamentos(page, tipo="Despesa", origem="relatorios"),
+                            on_click=lambda _: ir_relatorio_lancamentos(
+                                page,
+                                tipo="Receita" if (filtro_ativo[0] and filtro_ativo[0].get("tipo") == "receita") else "Despesa",
+                                data_inicio=data_ini_sel[0],
+                                data_fim=data_fim_sel[0],
+                                origem="relatorios",
+                            ),
                         ),
                     ],
                 ),
@@ -943,10 +1052,103 @@ def criar_view_hub_relatorios(
         ],
     )
 
+    def _limpar_filtro_inicial(_=None):
+        filtro_ativo[0] = None
+        limpar_filtro_inicial_relatorio(page)
+        pilula_filtro_host.visible = False
+        txt_pilula_filtro.value = ""
+        txt_titulo_cat.value = "Despesas por Categoria"
+        if view_ref[0] is not None:
+            view_ref[0].filtro_inicial_ativo = None
+        carregar(
+            d_ini=periodo_original["data_inicio"],
+            d_fim=periodo_original["data_fim"],
+            mes=periodo_original["mes"],
+            ano=periodo_original["ano"],
+            inicial=False,
+        )
+
+    def _abrir_extrato_filtrado(_=None):
+        f_at = filtro_ativo[0] or {}
+        tp = "Receita" if f_at.get("tipo") == "receita" else ("Despesa" if f_at.get("tipo") == "despesa" else None)
+        cid = f_at.get("categoria_id")
+        if cid:
+            ctx_cat = ReportContext.from_query(page).com(
+                data_inicio=data_ini_sel[0],
+                data_fim=data_fim_sel[0],
+                tipo=tp or "Despesa",
+                categoria_id=str(cid),
+                origem="relatorios",
+            )
+            ir_relatorio_categoria(page, str(cid), ctx_cat)
+            return
+        ir_relatorio_lancamentos(
+            page,
+            tipo=tp,
+            data_inicio=data_ini_sel[0],
+            data_fim=data_fim_sel[0],
+            origem="relatorios",
+        )
+
+    btn_limpar_filtro = ft.GestureDetector(
+        mouse_cursor=ft.MouseCursor.CLICK,
+        content=ft.Container(
+            padding=pad(h=8, v=3),
+            border_radius=999,
+            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.14),
+            ink=True,
+            on_click=_limpar_filtro_inicial,
+            content=ft.Text(
+                "× Limpar",
+                color=T.PRIMARY,
+                size=11.5,
+                weight=ft.FontWeight.W_600,
+            ),
+        ),
+    )
+
+    btn_ver_extrato_filtro = ft.GestureDetector(
+        mouse_cursor=ft.MouseCursor.CLICK,
+        content=ft.Container(
+            padding=pad(h=8, v=3),
+            border_radius=999,
+            border=borda(1, T.BORDER),
+            bgcolor=T.SURFACE,
+            ink=True,
+            on_click=_abrir_extrato_filtrado,
+            content=ft.Text(
+                "Ver lançamentos ›",
+                color=T.TEXT_MUTED,
+                size=11.5,
+                weight=ft.FontWeight.W_500,
+            ),
+        ),
+    )
+
+    pilula_filtro_host = ft.Container(
+        visible=bool(filtro_inicial_sessao),
+        padding=pad(h=12, v=8),
+        border_radius=999,
+        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08),
+        border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.30)),
+        content=ft.Row(
+            spacing=8,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Icon(ft.Icons.FILTER_ALT_ROUNDED, color=T.PRIMARY, size=15),
+                txt_pilula_filtro,
+                btn_limpar_filtro,
+                btn_ver_extrato_filtro,
+            ],
+        ),
+    )
+
     conteudo = ft.Column(
         spacing=16,
         controls=[
             cabecalho,
+            pilula_filtro_host,
             ft.Column(
                 spacing=8,
                 controls=[
@@ -968,7 +1170,7 @@ def criar_view_hub_relatorios(
 
     carregar(inicial=True)
 
-    return criar_shell(
+    view = criar_shell(
         page,
         rota_ativa=ROTA_RELATORIOS,
         conteudo=conteudo,
@@ -976,3 +1178,7 @@ def criar_view_hub_relatorios(
         on_periodo_change=on_periodo,
         on_lancamento_saved=lambda: carregar(inicial=False),
     )
+    view_ref[0] = view
+    view.filtro_inicial_ativo = dict(filtro_inicial_sessao) if filtro_inicial_sessao else None
+    view.limpar_filtro_inicial = _limpar_filtro_inicial
+    return view

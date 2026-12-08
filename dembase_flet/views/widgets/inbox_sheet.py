@@ -26,7 +26,12 @@ from typing import Any, Callable, Optional
 
 import flet as ft
 
-from core.alertas import AlertaFinanceiro, ROTULO_URGENCIA
+from core.alertas import (
+    AlertaFinanceiro,
+    LIMIAR_DIAS_ATRASO_ANTIGO,
+    ROTULO_URGENCIA,
+    filtrar_avisos_antigos,
+)
 from core.constants import MESES_NOMES, formatar_data_br, formatar_moeda_input
 from core.nav import ir_caixinhas, ir_cartao, ir_cartoes, navegar
 from core.responsive import is_mobile
@@ -53,6 +58,7 @@ from services.alertas_service import (
     executar_acao_rapida_alerta,
     invalidar_cache_alertas,
     listar_avisos_ativos,
+    silenciar_avisos_em_lote,
 )
 from services.inbox_service import (
     descartar_inbox,
@@ -556,8 +562,10 @@ def _montar_card_rascunho(
 def _montar_card_aviso(
     alerta: AlertaFinanceiro,
     on_acao_rapida: Callable[[AlertaFinanceiro], Any],
-    on_dispensar: Callable[[AlertaFinanceiro], Any],
+    on_dispensar: Optional[Callable[[AlertaFinanceiro], Any]] = None,
     ocupado: bool = False,
+    on_adiar: Optional[Callable[[AlertaFinanceiro], Any]] = None,
+    on_silenciar_permanente: Optional[Callable[[AlertaFinanceiro], Any]] = None,
 ) -> ft.Container:
     cor_urg = _cor_urgencia(alerta.urgencia)
     bg_ic, fg_ic = estilo_badge_adaptativo(cor_urg)
@@ -627,20 +635,59 @@ def _montar_card_aviso(
         ),
     )
 
-    btn_dispensar = ft.TextButton(
-        content="Dispensar",
-        disabled=ocupado,
-        on_click=lambda _: on_dispensar(alerta),
-        style=ft.ButtonStyle(
-            color=T.TEXT_MUTED,
-            shape=ft.RoundedRectangleBorder(radius=10),
-            padding=pad(h=10, v=9),
-            text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_600),
-        ),
-    )
+    acoes_aviso: list[ft.Control] = [btn_acao]
+
+    if callable(on_adiar) or callable(on_silenciar_permanente):
+        if callable(on_adiar):
+            acoes_aviso.append(
+                ft.OutlinedButton(
+                    content="Adiar (3d)",
+                    disabled=ocupado,
+                    tooltip="Lembrar novamente em 3 dias",
+                    on_click=lambda _: on_adiar(alerta),
+                    style=ft.ButtonStyle(
+                        color=T.TEXT_MUTED,
+                        side=ft.BorderSide(1, T.BORDER),
+                        shape=ft.RoundedRectangleBorder(radius=10),
+                        padding=pad(h=10, v=9),
+                        text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_600),
+                    ),
+                )
+            )
+        if callable(on_silenciar_permanente):
+            acoes_aviso.append(
+                ft.TextButton(
+                    content="Não avisar mais",
+                    icon=ft.Icons.NOTIFICATIONS_OFF_OUTLINED,
+                    disabled=ocupado,
+                    tooltip="Silenciar definitivamente este aviso (não altera o lançamento)",
+                    on_click=lambda _: on_silenciar_permanente(alerta),
+                    style=ft.ButtonStyle(
+                        color=T.TEXT_MUTED,
+                        icon_color=T.TEXT_MUTED,
+                        shape=ft.RoundedRectangleBorder(radius=10),
+                        padding=pad(h=10, v=9),
+                        text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_600),
+                    ),
+                )
+            )
+    elif callable(on_dispensar):
+        acoes_aviso.append(
+            ft.TextButton(
+                content="Dispensar",
+                disabled=ocupado,
+                on_click=lambda _: on_dispensar(alerta),
+                style=ft.ButtonStyle(
+                    color=T.TEXT_MUTED,
+                    shape=ft.RoundedRectangleBorder(radius=10),
+                    padding=pad(h=10, v=9),
+                    text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_600),
+                ),
+            )
+        )
 
     acoes_row = ft.Row(
-        controls=[btn_acao, btn_dispensar],
+        controls=acoes_aviso,
         spacing=8,
         run_spacing=6,
         wrap=True,
@@ -923,6 +970,7 @@ def criar_conteudo_central_notificacoes(
                     )
                 )
             else:
+                avisos_antigos = filtrar_avisos_antigos(avisos, limiar_dias=LIMIAR_DIAS_ATRASO_ANTIGO)
                 ultima_urgencia: Optional[str] = None
                 for alerta in avisos:
                     if alerta.urgencia != ultima_urgencia:
@@ -948,12 +996,63 @@ def criar_conteudo_central_notificacoes(
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             )
                         )
+                        if alerta.urgencia == "critico" and avisos_antigos:
+                            qtd_ant = len(avisos_antigos)
+                            txt_ant = (
+                                "1 aviso com mais de 2 meses de atraso"
+                                if qtd_ant == 1
+                                else f"{qtd_ant} avisos com mais de 2 meses de atraso"
+                            )
+                            bg_ant, fg_ant = estilo_badge_adaptativo(T.WARNING)
+                            lista_container.controls.append(
+                                ft.Container(
+                                    content=ft.Row(
+                                        controls=[
+                                            ft.Icon(
+                                                ft.Icons.HISTORY_TOGGLE_OFF_ROUNDED,
+                                                size=16,
+                                                color=fg_ant,
+                                            ),
+                                            ft.Text(
+                                                txt_ant,
+                                                size=11.5,
+                                                weight=ft.FontWeight.W_600,
+                                                color=T.TEXT_PRIMARY,
+                                                expand=True,
+                                            ),
+                                            ft.OutlinedButton(
+                                                content="Silenciar antigos (+60d)",
+                                                disabled=bool(estado["ocupado_lote"] or estado["ocupado_id"]),
+                                                tooltip="Silenciar permanentemente todos os avisos com mais de 60 dias de atraso (sem alterar transações)",
+                                                on_click=lambda _, alvo=list(avisos_antigos): page.run_task(
+                                                    _acao_silenciar_antigos, alvo
+                                                ),
+                                                style=ft.ButtonStyle(
+                                                    color=fg_ant,
+                                                    side=ft.BorderSide(1, T.cor_com_opacidade(T.WARNING, 0.45)),
+                                                    shape=ft.RoundedRectangleBorder(radius=9),
+                                                    padding=pad(h=10, v=6),
+                                                    text_style=ft.TextStyle(size=11.5, weight=ft.FontWeight.W_700),
+                                                ),
+                                            ),
+                                        ],
+                                        spacing=8,
+                                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    ),
+                                    bgcolor=bg_ant,
+                                    border=borda(1, T.cor_com_opacidade(T.WARNING, 0.30)),
+                                    border_radius=10,
+                                    padding=pad(h=10, v=7),
+                                )
+                            )
                     lista_container.controls.append(
                         _montar_card_aviso(
                             alerta=alerta,
                             on_acao_rapida=lambda al: page.run_task(_acao_rapida_aviso, al),
                             on_dispensar=lambda al: page.run_task(_acao_dispensar_aviso, al),
-                            ocupado=(estado["ocupado_id"] == alerta.chave_ciclo),
+                            on_adiar=lambda al: page.run_task(_executar_dispensa_aviso, al, "adiado"),
+                            on_silenciar_permanente=lambda al: page.run_task(_executar_dispensa_aviso, al, "permanente"),
+                            ocupado=(estado["ocupado_lote"] or estado["ocupado_id"] == alerta.chave_ciclo),
                         )
                     )
 
@@ -1178,12 +1277,42 @@ def criar_conteudo_central_notificacoes(
             msg = (
                 "Aviso adiado — vamos lembrar você novamente em 3 dias."
                 if modo == "adiado"
-                else "Pendência silenciada definitivamente."
+                else "Aviso silenciado definitivamente (o lançamento não foi alterado)."
             )
             mostrar_feedback(page, msg, "info")
             _renderizar_lista()
         except Exception as ex:
             mostrar_feedback(page, f"Erro ao dispensar aviso: {ex}", "erro")
+
+    async def _acao_silenciar_antigos(avisos_antigos: list[AlertaFinanceiro]):
+        chaves = [a.chave_ciclo for a in (avisos_antigos or []) if a.chave_ciclo]
+        if not chaves:
+            return
+        estado["ocupado_lote"] = True
+        _renderizar_lista()
+        try:
+            qtd = await asyncio.to_thread(
+                silenciar_avisos_em_lote,
+                page,
+                None,
+                chaves,
+                "permanente",
+            )
+            chaves_set = set(chaves)
+            estado["avisos"] = [a for a in estado["avisos"] if a.chave_ciclo not in chaves_set]
+            invalidar_cache_alertas()
+            qtd_total = len(estado["itens"]) + len(estado["avisos"])
+            _notificar_badge_shell(page, on_changed, qtd_total)
+            mostrar_feedback(
+                page,
+                f"{qtd} aviso(s) antigo(s) (+60d) silenciado(s) definitivamente.",
+                "info",
+            )
+        except Exception as ex:
+            mostrar_feedback(page, f"Erro ao silenciar avisos antigos: {ex}", "erro")
+        finally:
+            estado["ocupado_lote"] = False
+            _renderizar_lista()
 
     async def _acao_dispensar_aviso(alerta: AlertaFinanceiro):
         dlg_disp: dict[str, Optional[ft.AlertDialog]] = {"ref": None}

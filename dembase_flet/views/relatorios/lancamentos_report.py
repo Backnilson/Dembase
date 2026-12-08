@@ -9,10 +9,14 @@ Relatório Geral de Lançamentos (/relatorios/lancamentos):
 """
 from __future__ import annotations
 
+import calendar
+from datetime import date
+import uuid
+
 import flet as ft
 
 from core import theme as T
-from core.theme import mostrar_feedback
+from core.theme import borda, mostrar_feedback, pad
 from core.constants import formatar_moeda, formatar_data_br
 from core.storage import obter_modo_faturas_relatorio, salvar_modo_faturas_relatorio_sync
 from core.responsive import is_mobile
@@ -20,6 +24,11 @@ from core.report_context import ReportContext
 from core.router import RouteMatch
 from core.nav import ir_relatorio_categoria
 from views.shell_view import criar_shell, ROTA_RELATORIOS
+from views.relatorios_view import (
+    formatar_rotulo_filtro_inicial,
+    ler_filtro_inicial_relatorio,
+    limpar_filtro_inicial_relatorio,
+)
 from views.widgets.lancamento_sheet import abrir_lancamento
 from views.widgets.report import (
     ReportScaffold,
@@ -44,7 +53,35 @@ def criar_view_relatorio_lancamentos(
     ctx_inicial: ReportContext,
 ) -> ft.View:
     mobile = is_mobile(page)
-    ctx_atual = [ctx_inicial]
+    ctx_base_original = ctx_inicial
+    filtro_inicial_sessao = ler_filtro_inicial_relatorio(page, consumir=True)
+    ctx_efetivo = ctx_inicial
+    if filtro_inicial_sessao:
+        alteracoes: dict = {}
+        if filtro_inicial_sessao.get("mes") and filtro_inicial_sessao.get("ano"):
+            m_f = int(filtro_inicial_sessao["mes"])
+            a_f = int(filtro_inicial_sessao["ano"])
+            ult_f = calendar.monthrange(a_f, m_f)[1]
+            alteracoes["data_inicio"] = date(a_f, m_f, 1)
+            alteracoes["data_fim"] = date(a_f, m_f, ult_f)
+        if filtro_inicial_sessao.get("tipo") == "receita":
+            alteracoes["tipo"] = "Receita"
+        elif filtro_inicial_sessao.get("tipo") == "despesa":
+            alteracoes["tipo"] = "Despesa"
+        cid_raw = filtro_inicial_sessao.get("categoria_id")
+        if cid_raw:
+            try:
+                alteracoes["categoria_id"] = str(uuid.UUID(str(cid_raw)))
+            except Exception:
+                if filtro_inicial_sessao.get("categoria"):
+                    alteracoes["busca"] = str(filtro_inicial_sessao["categoria"])
+        elif filtro_inicial_sessao.get("categoria"):
+            alteracoes["busca"] = str(filtro_inicial_sessao["categoria"])
+        if alteracoes:
+            ctx_efetivo = ctx_inicial.com(**alteracoes)
+
+    ctx_atual = [ctx_efetivo]
+    filtro_ativo_sessao = [filtro_inicial_sessao]
     limite_atual = [LIMITE_PAGINA]
     modo_faturas_atual = [obter_modo_faturas_relatorio(page, padrao="agrupar_faturas")]
 
@@ -318,8 +355,65 @@ def criar_view_relatorio_lancamentos(
         mobile=mobile,
     )
 
+    view_ref: list[ft.View | None] = [None]
+    txt_pilula_filtro = ft.Text(
+        f"Filtro: {formatar_rotulo_filtro_inicial(filtro_inicial_sessao)}" if filtro_inicial_sessao else "",
+        color=T.TEXT_PRIMARY,
+        size=12,
+        weight=ft.FontWeight.W_600,
+        max_lines=1,
+        overflow=ft.TextOverflow.ELLIPSIS,
+    )
+
+    def _limpar_filtro_inicial(_=None):
+        filtro_ativo_sessao[0] = None
+        limpar_filtro_inicial_relatorio(page)
+        pilula_filtro_host.visible = False
+        txt_pilula_filtro.value = ""
+        if view_ref[0] is not None:
+            view_ref[0].filtro_inicial_ativo = None
+        filter_bar.atualizar_contexto(ctx_base_original, emitir=True)
+
+    pilula_filtro_host = ft.Container(
+        visible=bool(filtro_inicial_sessao),
+        padding=pad(h=12, v=7),
+        border_radius=999,
+        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08),
+        border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.30)),
+        content=ft.Row(
+            spacing=8,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Icon(ft.Icons.FILTER_ALT_ROUNDED, color=T.PRIMARY, size=14),
+                txt_pilula_filtro,
+                ft.GestureDetector(
+                    mouse_cursor=ft.MouseCursor.CLICK,
+                    content=ft.Container(
+                        padding=pad(h=8, v=3),
+                        border_radius=999,
+                        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.14),
+                        ink=True,
+                        on_click=_limpar_filtro_inicial,
+                        content=ft.Text(
+                            "× Limpar",
+                            color=T.PRIMARY,
+                            size=11.5,
+                            weight=ft.FontWeight.W_600,
+                        ),
+                    ),
+                ),
+            ],
+        ),
+    )
+
+    header_wrapper = ft.Column(
+        spacing=10,
+        controls=[header, pilula_filtro_host],
+    )
+
     scaffold = ReportScaffold(
-        header=header,
+        header=header_wrapper,
         filter_bar=filter_bar,
         kpi_strip=kpi_container,
         graficos_row=graficos_row,
@@ -335,7 +429,7 @@ def criar_view_relatorio_lancamentos(
 
     carregar(inicial=True)
 
-    return criar_shell(
+    view = criar_shell(
         page=page,
         rota_ativa=ROTA_RELATORIOS,
         rota_view=match.rota_completa,
@@ -345,3 +439,7 @@ def criar_view_relatorio_lancamentos(
         on_periodo_change=_on_periodo_shell,
         on_lancamento_saved=lambda: carregar(inicial=False),
     )
+    view_ref[0] = view
+    view.filtro_inicial_ativo = dict(filtro_inicial_sessao) if filtro_inicial_sessao else None
+    view.limpar_filtro_inicial = _limpar_filtro_inicial
+    return view

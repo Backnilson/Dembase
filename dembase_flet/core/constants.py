@@ -13,6 +13,7 @@ from datetime import datetime, date
 ROTA_VOZ = "/voz"
 ROTA_NOTIFICACOES = "/notificacoes"
 ROTA_ONDAS = "/ondas"
+ROTA_CONTAS_CARTOES = "/contas-cartoes"
 
 # =============================================================================
 # DROPDOWNS E OPÇÕES DE NEGÓCIO

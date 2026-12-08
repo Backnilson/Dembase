@@ -70,6 +70,8 @@ ROTA_CONTAS      = "/contas"
 
 ROTA_CARTOES     = "/cartoes"
 
+ROTA_CONTAS_CARTOES = "/contas-cartoes"
+
 ROTA_CAIXINHAS   = "/caixinhas"
 
 ROTA_CATEGORIAS  = "/categorias"
@@ -89,16 +91,49 @@ ROTA_ONDAS       = "/ondas"
 
 _NAV_ITEMS = [
 
-    {"rota": ROTA_DASHBOARD,  "icone": ft.Icons.HOME_OUTLINED,            "icone_ativo": ft.Icons.HOME_ROUNDED,            "label": "Início"},
-    {"rota": ROTA_POTES,      "icone": ft.Icons.DONUT_LARGE_OUTLINED,     "icone_ativo": ft.Icons.DONUT_LARGE_ROUNDED,     "label": "6 Potes"},
-    {"rota": ROTA_CAIXINHAS,  "icone": ft.Icons.INVENTORY_2_OUTLINED,     "icone_ativo": ft.Icons.INVENTORY_2_ROUNDED,     "label": "DemBoxes"},
-    {"rota": ROTA_ONDAS,      "icone": ft.Icons.WAVES_ROUNDED,            "icone_ativo": ft.Icons.WAVES_ROUNDED,           "label": "Plano de Ondas"},
-    {"rota": ROTA_CONTAS,     "icone": ft.Icons.ACCOUNT_BALANCE_OUTLINED, "icone_ativo": ft.Icons.ACCOUNT_BALANCE_ROUNDED, "label": "Contas"},
-    {"rota": ROTA_CARTOES,    "icone": ft.Icons.CREDIT_CARD_OUTLINED,     "icone_ativo": ft.Icons.CREDIT_CARD_ROUNDED,     "label": "Cartões"},
-    {"rota": ROTA_CALENDARIO, "icone": ft.Icons.CALENDAR_TODAY_OUTLINED,  "icone_ativo": ft.Icons.CALENDAR_TODAY_ROUNDED,  "label": "Calendário"},
-    {"rota": ROTA_RELATORIOS, "icone": ft.Icons.BAR_CHART_ROUNDED,        "icone_ativo": ft.Icons.BAR_CHART_ROUNDED,       "label": "Relatórios"},
+    {"rota": ROTA_DASHBOARD,      "icone": ft.Icons.HOME_OUTLINED,            "icone_ativo": ft.Icons.HOME_ROUNDED,            "label": "Início"},
+    {"rota": ROTA_CAIXINHAS,      "icone": ft.Icons.INVENTORY_2_OUTLINED,     "icone_ativo": ft.Icons.INVENTORY_2_ROUNDED,     "label": "DemBoxes"},
+    {"rota": ROTA_ONDAS,          "icone": ft.Icons.WAVES_ROUNDED,            "icone_ativo": ft.Icons.WAVES_ROUNDED,           "label": "Plano de Ondas"},
+    {"rota": ROTA_CONTAS_CARTOES, "icone": ft.Icons.CREDIT_CARD_OUTLINED,     "icone_ativo": ft.Icons.CREDIT_CARD_ROUNDED,     "label": "Contas & Cartões"},
+    {"rota": ROTA_CALENDARIO,     "icone": ft.Icons.CALENDAR_TODAY_OUTLINED,  "icone_ativo": ft.Icons.CALENDAR_TODAY_ROUNDED,  "label": "Calendário"},
+    {"rota": ROTA_RELATORIOS,     "icone": ft.Icons.BAR_CHART_ROUNDED,        "icone_ativo": ft.Icons.BAR_CHART_ROUNDED,       "label": "Relatórios"},
 
 ]
+
+_TITULOS_ROTAS_DESKTOP: dict[str, str] = {
+    ROTA_DASHBOARD:      "Início",
+    ROTA_CAIXINHAS:      "DemBoxes",
+    ROTA_ONDAS:          "Plano de Ondas",
+    ROTA_CONTAS_CARTOES: "Contas & Cartões",
+    ROTA_CONTAS:         "Contas & Cartões",
+    ROTA_CARTOES:        "Contas & Cartões",
+    ROTA_CALENDARIO:     "Calendário",
+    ROTA_RELATORIOS:     "Relatórios",
+    ROTA_CONFIG:         "Configurações",
+    ROTA_CATEGORIAS:     "Categorias",
+    ROTA_INVESTIMENTOS:  "Meu Cofre",
+    "/notificacoes":     "Notificações",
+    "/voz":              "Lançamento por Voz",
+}
+
+
+def resolver_titulo_topbar_desktop(
+    rota_ativa: str,
+    titulo: str | None = None,
+    nome_curto: str = "Usuário",
+) -> str:
+    """Resolve dinamicamente o título da Top Bar Desktop conforme a rota ativa."""
+    if titulo:
+        return str(titulo)
+    rota_limpa = str(rota_ativa or ROTA_DASHBOARD).split("?", 1)[0].rstrip("/") or ROTA_DASHBOARD
+    if rota_limpa == ROTA_DASHBOARD:
+        return f"Olá, {nome_curto}!"
+    if rota_limpa in _TITULOS_ROTAS_DESKTOP:
+        return _TITULOS_ROTAS_DESKTOP[rota_limpa]
+    for prefixo, rotulo in _TITULOS_ROTAS_DESKTOP.items():
+        if prefixo != ROTA_DASHBOARD and rota_limpa.startswith(prefixo + "/"):
+            return rotulo
+    return next((i["label"] for i in _NAV_ITEMS if i["rota"] == rota_limpa), "Início")
 
 
 
@@ -677,6 +712,11 @@ def criar_shell(
 
 
     def _ao_salvar_lancamento():
+        try:
+            from services.dashboard_service import invalidate_dashboard_cache
+            invalidate_dashboard_cache(page)
+        except Exception:
+            pass
 
         if callable(on_lancamento_saved):
 
@@ -784,6 +824,11 @@ def criar_shell(
 
     def _ao_mudar_inbox():
         _atualizar_inbox_badge()
+        try:
+            from services.dashboard_service import invalidate_dashboard_cache
+            invalidate_dashboard_cache(page)
+        except Exception:
+            pass
         if callable(on_lancamento_saved):
             try:
                 on_lancamento_saved()
@@ -842,6 +887,11 @@ def criar_shell(
     _atualizar_inbox_badge()
 
     def _ao_atualizar_demo(acao: str) -> None:
+        try:
+            from services.dashboard_service import invalidate_dashboard_cache
+            invalidate_dashboard_cache(page)
+        except Exception:
+            pass
         _atualizar_label_periodo_externo()
         _atualizar_inbox_badge()
         # Se estava em tela com ID dinâmico (ex: /trabalho/:id, /contas/:id, /cartoes/:id)
@@ -858,7 +908,8 @@ def criar_shell(
                 on_periodo_change(
                     est_novo["data_inicio"].isoformat(),
                     est_novo["data_fim"].isoformat(),
-                    est_novo,
+                    est_novo["mes"],
+                    est_novo["ano"],
                 )
                 return
             except Exception as ex_demo:
@@ -1104,9 +1155,16 @@ def criar_shell(
         notch_shape = ft.CircularRectangleNotchShape()
 
         def _tab_bottom(rota: str, icone_ativo, icone_inativo, label: str) -> ft.Container:
-            ativo = (rota_ativa == rota) or (
-                rota != ROTA_DASHBOARD and str(rota_efetiva or "").startswith(rota + "/")
-            )
+            if rota == ROTA_CARTOES:
+                ativo = (
+                    rota_ativa in (ROTA_CARTOES, ROTA_CONTAS, ROTA_CONTAS_CARTOES)
+                    or str(rota_efetiva or "").startswith("/cartoes")
+                    or str(rota_efetiva or "").startswith("/contas")
+                )
+            else:
+                ativo = (rota_ativa == rota) or (
+                    rota != ROTA_DASHBOARD and str(rota_efetiva or "").startswith(rota + "/")
+                )
             cor = tokens_m["PRIMARY"] if ativo else tokens_m["TEXT_MUTED"]
             return ft.Container(
                 data=f"bottom_tab_{label.lower()}",
@@ -1207,6 +1265,13 @@ def criar_shell(
                 return rota_ativa == ROTA_CONFIG and "aba=potes" not in efetiva
             if rota_item == ROTA_DASHBOARD:
                 return rota_ativa == ROTA_DASHBOARD
+            if rota_item == ROTA_CONTAS_CARTOES:
+                return (
+                    rota_ativa in (ROTA_CONTAS_CARTOES, ROTA_CONTAS, ROTA_CARTOES)
+                    or efetiva.startswith("/contas-cartoes")
+                    or efetiva.startswith("/contas/")
+                    or efetiva.startswith("/cartoes/")
+                )
             return rota_ativa == rota_item or efetiva.startswith(rota_item + "/")
 
         def _nav_item(
@@ -1312,15 +1377,18 @@ def criar_shell(
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
             controls=[
                 ft.Container(
+                    data="desktop_sidebar_logo_box",
                     width=36,
                     height=36,
-                    bgcolor=tk["primary"],
-                    border_radius=T.RADIUS_SUBCARD,
+                    border_radius=10,
+                    clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                     alignment=ft.Alignment(0, 0),
-                    content=ft.Icon(
-                        ft.Icons.AUTO_GRAPH_ROUNDED,
-                        color=tk["surface"] if eh_dark else "#FFFFFF",
-                        size=20,
+                    content=ft.Image(
+                        src="icons/icon-192.png",
+                        width=36,
+                        height=36,
+                        fit=ft.BoxFit.CONTAIN,
+                        border_radius=10,
                     ),
                 ),
                 txt_brand_sidebar,
@@ -1692,12 +1760,8 @@ def criar_shell(
             ),
         )
 
-        # Esquerda da Top Bar: "Olá, <primeiro_nome>!" + "<Mês> de <Ano>" (sem frase motivacional)
-        titulo_header = (
-            f"Olá, {nome_curto}!"
-            if (rota_ativa == ROTA_DASHBOARD and not titulo)
-            else (titulo or next((i["label"] for i in _NAV_ITEMS if i["rota"] == rota_ativa), "Início"))
-        )
+        # Esquerda da Top Bar: "Olá, <primeiro_nome>!" na Home ou nome dinâmico da rota ativa
+        titulo_header = resolver_titulo_topbar_desktop(rota_efetiva, titulo=titulo, nome_curto=nome_curto)
 
         controles_esq_header: list[ft.Control] = []
         if mostrar_voltar:

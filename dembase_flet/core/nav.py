@@ -220,9 +220,38 @@ def ir_voz(page: ft.Page) -> None:
     navegar(page, ROTA_VOZ)
 
 
+def ir_contas_cartoes(
+    page: ft.Page,
+    ctx: ReportContext | None = None,
+    secao: str | None = None,
+    conta_id: str | None = None,
+) -> None:
+    q = _periodo_base_query(page, ctx)
+    if secao:
+        q["secao"] = str(secao)
+    if conta_id:
+        q["conta"] = str(conta_id)
+    navegar(page, montar_url("/contas-cartoes", q))
+
+
 def ir_notificacoes(page: ft.Page, aba: str = "para_aprovar") -> None:
     from core.constants import ROTA_NOTIFICACOES
     aba_norm = str(aba or "para_aprovar").strip().lower()
     if aba_norm not in ("para_aprovar", "avisos"):
         aba_norm = "para_aprovar"
     navegar(page, montar_url(ROTA_NOTIFICACOES, {"aba": aba_norm}))
+
+
+def ir_contas_cartoes(
+    page: ft.Page,
+    ctx: ReportContext | None = None,
+    secao: str | None = None,
+    conta_id: str | None = None,
+) -> None:
+    from core.constants import ROTA_CONTAS_CARTOES
+    q = _periodo_base_query(page, ctx)
+    if secao:
+        q["secao"] = str(secao)
+    if conta_id:
+        q["conta"] = str(conta_id)
+    navegar(page, montar_url(ROTA_CONTAS_CARTOES, q))

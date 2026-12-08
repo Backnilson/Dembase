@@ -26,6 +26,7 @@ from datetime import date, datetime
 from typing import Any, Iterable, Mapping, Optional
 
 JANELA_DIAS_PROXIMO: int = 3
+LIMIAR_DIAS_ATRASO_ANTIGO: int = 60
 LIMIAR_MANUTENCAO_PCT: float = 90.0
 LIMIAR_MANUTENCAO_KM_RESTANTES: float = 100.0
 
@@ -828,3 +829,31 @@ def filtrar_e_ordenar_alertas(
 
     filtrados.sort(key=_sort_key)
     return filtrados
+
+
+def eh_aviso_antigo(
+    alerta: AlertaFinanceiro,
+    limiar_dias: int = LIMIAR_DIAS_ATRASO_ANTIGO,
+) -> bool:
+    """
+    Retorna True quando o aviso representa uma conta/pendência atrasada há
+    estritamente mais de `limiar_dias` dias (padrão: > 60 dias / 2 meses).
+    """
+    if not isinstance(alerta, AlertaFinanceiro):
+        return False
+    if alerta.urgencia != "critico":
+        return False
+    if alerta.dias_restantes is None:
+        return False
+    return int(alerta.dias_restantes) < -int(limiar_dias)
+
+
+def filtrar_avisos_antigos(
+    alertas: Optional[Iterable[AlertaFinanceiro]],
+    limiar_dias: int = LIMIAR_DIAS_ATRASO_ANTIGO,
+) -> list[AlertaFinanceiro]:
+    """Filtra todos os avisos com atraso superior a `limiar_dias` dias."""
+    return [
+        a for a in (alertas or ())
+        if eh_aviso_antigo(a, limiar_dias=limiar_dias)
+    ]

@@ -193,7 +193,7 @@ def construir_card_hero_e_resumo(ctx: dict[str, Any], tokens: dict[str, Any]) ->
                     color=tokens["PRIMARY"],
                 ),
                 ft.Text(
-                    "Protegido · contas fixas e meta já reservadas ›",
+                    "Carregando resumo do período..." if carregando else "Protegido · contas fixas e meta já reservadas ›",
                     size=12,
                     color=tokens["TEXT_MUTED"],
                     max_lines=1,

@@ -24,6 +24,7 @@ Cobre obrigatoriamente:
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 import math
 from types import SimpleNamespace
 
@@ -690,42 +691,41 @@ def test_auditoria_anti_gray_box_shell_desktop(monkeypatch, is_dark: bool, colla
 # 3. INTERATIVIDADE DOS COMPONENTES DESKTOP
 # =============================================================================
 
-def test_carrossel_mini_dashboards_alterna_3_slides_ida_e_volta():
+def test_carrossel_mini_dashboards_alterna_2_slides_e_card_fixo_caixa_livre():
     page = _FakePage(width=1280, height=800, is_dark=True)
     estado = _estado_dezembro_2026_completo()
     dash = dv.construir_dashboard_desktop(page, estado, is_dark=True)
     carrossel = dash.carousel_card
+    caixa_livre = dash.caixa_livre_card
     assert carrossel is not None
+    assert caixa_livre is not None
 
-    # Slide 0 inicial
+    # Card fixo Caixa Livre / Prazeres na coluna esquerda
+    txts_cl = " | ".join(_extrair_textos(caixa_livre))
+    assert "Caixa Livre / Prazeres" in txts_cl
+    assert "Ver detalhes ›" in txts_cl
+    assert "Já gasto:" in txts_cl
+    _auditar_arvore_flet_anti_gray_box(caixa_livre, "caixa_livre_prazeres_card")
+
+    # Slide 0 inicial: Meta Guardar (Liberdade)
     assert carrossel.slide_index == 0
     titulo_0 = carrossel.slide_title
     assert "Meta" in titulo_0 or "Guardar" in titulo_0 or "Liberdade" in titulo_0
     _auditar_arvore_flet_anti_gray_box(carrossel, "carousel_slide_0")
 
-    # Avançar para Slide 1 via botão ">" (ou next_slide)
+    # Avançar para Slide 1: Pendências & Alertas
     carrossel.next_slide()
     assert carrossel.slide_index == 1
     titulo_1 = carrossel.slide_title
     assert titulo_1 != titulo_0
-    assert "Caixa Livre" in titulo_1 or "Prazeres" in titulo_1
+    assert "Pendências" in titulo_1 or "Alertas" in titulo_1
     _auditar_arvore_flet_anti_gray_box(carrossel, "carousel_slide_1")
 
-    # Avançar para Slide 2
-    carrossel.next_slide()
-    assert carrossel.slide_index == 2
-    titulo_2 = carrossel.slide_title
-    assert titulo_2 not in (titulo_0, titulo_1)
-    assert "Pendências" in titulo_2 or "Alertas" in titulo_2
-    _auditar_arvore_flet_anti_gray_box(carrossel, "carousel_slide_2")
-
-    # Wrap-around de 2 -> 0
+    # Wrap-around de 1 -> 0 (2 slides apenas)
     carrossel.next_slide()
     assert carrossel.slide_index == 0
 
-    # Voltar via prev_slide 0 -> 2 -> 1 -> 0
-    carrossel.prev_slide()
-    assert carrossel.slide_index == 2
+    # Voltar via prev_slide 0 -> 1 -> 0
     carrossel.prev_slide()
     assert carrossel.slide_index == 1
     carrossel.prev_slide()
@@ -984,3 +984,568 @@ def test_home_mobile_360px_zero_regressao(monkeypatch):
     assert view_m.bottom_appbar is not None
     assert view_m.floating_action_button is not None
     _auditar_arvore_flet_anti_gray_box(view_m, "shell_mobile_360")
+
+
+# =============================================================================
+# 6. HOTFIX + POLIMENTO DESKTOP (BOOT HIDRATADO, RECENTES <= HOJE, SIDEBAR/TOPBAR)
+# =============================================================================
+
+def test_transacoes_recentes_exclui_datas_futuras_e_ordena_desc():
+    """
+    Dado hoje = 08/12/2026 com lançamentos em 04/12, 07/12, 26/12 e 30/12,
+    retorna APENAS os de <= 08/12 em ordem decrescente (07/12, 04/12),
+    excluindo 26/12 e 30/12 e preservando conta/cartão.
+    """
+    hoje_sim = date(2026, 12, 8)
+    pacote_cal = {
+        "dias": [
+            {
+                "data": "2026-12-04",
+                "no_periodo_filtro": True,
+                "lancamentos": [
+                    {"id": "l-04", "descricao": "Mercado", "valor": 120.50, "tipo": "Despesa", "data": "2026-12-04", "conta_nome": "Itaú"},
+                ],
+            },
+            {
+                "data": "2026-12-07",
+                "no_periodo_filtro": True,
+                "lancamentos": [
+                    {"id": "l-07", "descricao": "Restaurante", "valor": 65.00, "tipo": "Despesa", "data": "2026-12-07", "conta_nome": "Santander"},
+                ],
+            },
+            {
+                "data": "2026-12-26",
+                "no_periodo_filtro": True,
+                "lancamentos": [
+                    {"id": "l-26", "descricao": "Seguro - Moto", "valor": 180.00, "tipo": "Despesa", "data": "2026-12-26", "conta_nome": "Santander"},
+                ],
+            },
+            {
+                "data": "2026-12-30",
+                "no_periodo_filtro": True,
+                "lancamentos": [
+                    {"id": "l-30", "descricao": "Uber", "valor": 45.00, "tipo": "Despesa", "data": "2026-12-30", "conta_nome": "Santander"},
+                ],
+            },
+        ]
+    }
+    rec = dv.extrair_transacoes_recentes_desktop(pacote_cal, None, limite=5, hoje_ref=hoje_sim)
+    assert [r["id"] for r in rec] == ["l-07", "l-04"]
+    assert rec[0]["data"] == "2026-12-07"
+    assert rec[0]["subtitulo"] == "07/12 · Santander"
+    assert rec[1]["data"] == "2026-12-04"
+    assert rec[1]["subtitulo"] == "04/12 · Itaú"
+
+    # Mês futuro sem movimentações realizadas -> lista vazia + estado amigável no card
+    pacote_futuro = {
+        "dias": [
+            {
+                "data": "2027-01-15",
+                "no_periodo_filtro": True,
+                "lancamentos": [
+                    {"id": "l-fut", "descricao": "Aluguel", "valor": 1200.0, "tipo": "Despesa", "data": "2027-01-15", "conta_nome": "Santander"},
+                ],
+            }
+        ]
+    }
+    rec_fut = dv.extrair_transacoes_recentes_desktop(pacote_futuro, None, limite=5, hoje_ref=hoje_sim)
+    assert rec_fut == []
+
+    from views.widgets.desktop_estrategico_historico import build_transacoes_recentes_card
+    card_vazio = build_transacoes_recentes_card(transacoes=[], is_dark=True)
+    assert "Nenhuma movimentação realizada ainda neste período." in " | ".join(_extrair_textos(card_vazio))
+
+
+def test_sidebar_desktop_sem_6_potes_e_topbar_dinamica(monkeypatch):
+    """
+    Confirma que '6 Potes' foi removido da Sidebar Desktop e que o título
+    da Top Bar acompanha dinamicamente a rota ativa (ex.: Configurações).
+    """
+    import services.supabase_client as db
+
+    labels_sidebar = [i["label"] for i in shell_view._NAV_ITEMS]
+    assert "6 Potes" not in labels_sidebar
+    assert labels_sidebar == [
+        "Início",
+        "DemBoxes",
+        "Plano de Ondas",
+        "Contas & Cartões",
+        "Calendário",
+        "Relatórios",
+    ]
+
+    assert shell_view.resolver_titulo_topbar_desktop("/dashboard", nome_curto="Denilson") == "Olá, Denilson!"
+    assert shell_view.resolver_titulo_topbar_desktop("/configuracoes", nome_curto="Denilson") == "Configurações"
+    assert shell_view.resolver_titulo_topbar_desktop("/configuracoes?aba=potes", nome_curto="Denilson") == "Configurações"
+    assert shell_view.resolver_titulo_topbar_desktop("/caixinhas", nome_curto="Denilson") == "DemBoxes"
+    assert shell_view.resolver_titulo_topbar_desktop("/ondas", nome_curto="Denilson") == "Plano de Ondas"
+    assert shell_view.resolver_titulo_topbar_desktop("/contas-cartoes", nome_curto="Denilson") == "Contas & Cartões"
+    assert shell_view.resolver_titulo_topbar_desktop("/contas", nome_curto="Denilson") == "Contas & Cartões"
+    assert shell_view.resolver_titulo_topbar_desktop("/cartoes", nome_curto="Denilson") == "Contas & Cartões"
+    assert shell_view.resolver_titulo_topbar_desktop("/calendario", nome_curto="Denilson") == "Calendário"
+    assert shell_view.resolver_titulo_topbar_desktop("/relatorios", nome_curto="Denilson") == "Relatórios"
+
+    monkeypatch.setattr(db, "ler_perfil", lambda: {"nome": "Denilson"})
+    monkeypatch.setattr(shell_view, "criar_barra_modo_demo_mobile", lambda *a, **kw: None)
+    monkeypatch.setattr(shell_view, "criar_badge_modo_demo_desktop", lambda *a, **kw: None)
+
+    page = _FakePage(web=True, width=1280, height=800, is_dark=True)
+    view_cfg = shell_view.criar_shell(page, rota_ativa="/configuracoes", conteudo=ft.Text("Config"))
+    topbar_title = _encontrar_por_data(view_cfg, "desktop_topbar_greeting")
+    assert topbar_title is not None
+    assert topbar_title.value == "Configurações"
+    _auditar_arvore_flet_anti_gray_box(view_cfg, "shell_config_desktop")
+
+
+def test_seis_potes_exibe_rodape_resumo_sem_gray_box():
+    """Confirma que o card Seus 6 Potes exibe o rodapé de resumo e passa no validador Anti-Gray-Box."""
+    page = _FakePage(width=1280, height=800, is_dark=True)
+    estado = _estado_dezembro_2026_completo()
+    dash = dv.construir_dashboard_desktop(page, estado, is_dark=True)
+    txts = " | ".join(_extrair_textos(dash.potes_card))
+    assert "Base do mês:" in txts
+    assert "Comprometido:" in txts
+    _auditar_arvore_flet_anti_gray_box(dash.potes_card, "seis_potes_com_rodape")
+
+
+def test_dashboard_desktop_boot_hidratado_nao_inicia_zerado(monkeypatch):
+    """
+    Na primeira carga de `criar_view_dashboard` em Desktop com usuário autenticado
+    e dados reais mockados, os KPIs já renderizam hidratados (receitas > 0, despesas > 0),
+    nunca presos em R$ 0,00.
+    """
+    import services.supabase_client as db
+
+    monkeypatch.setattr(db, "ler_perfil", lambda: {"nome": "Denilson"})
+    monkeypatch.setattr(shell_view, "criar_barra_modo_demo_mobile", lambda *a, **kw: None)
+    monkeypatch.setattr(shell_view, "criar_badge_modo_demo_desktop", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        db,
+        "obter_dashboard_periodo",
+        lambda di, df: {
+            "overview": {"receitas": 4200.0, "despesas": 1850.0, "total_faturas": 614.95, "qtd_receitas": 3, "qtd_despesas": 12},
+            "despesas_por_categoria": {"categorias": [{"categoria": "Moradia", "total": 1200.0}]},
+            "receitas_por_categoria": {"categorias": [{"categoria": "Salário", "total": 4200.0}]},
+            "frequencia_diaria": [],
+        },
+    )
+    monkeypatch.setattr(db, "obter_resumo_caixinhas", lambda *a, **kw: {"caixinhas": [], "demboxes": []})
+    monkeypatch.setattr(db, "obter_balanco_6_meses", lambda *a, **kw: [])
+    monkeypatch.setattr(db, "obter_resumo_cartoes", lambda *a, **kw: {"cartoes": [], "total_faturas_mes": 614.95})
+    monkeypatch.setattr(db, "obter_resumo_potes", lambda *a, **kw: {"total_gasto": 1850.0, "potes": _estado_dezembro_2026_completo()["potes"]})
+    monkeypatch.setattr(db, "obter_calendario_financeiro_mes", lambda *a, **kw: {"dias": [], "kpis": {}, "saldo_contas_consolidado": 398.85})
+    monkeypatch.setattr(db, "recalcular_modo_calendario", lambda *a, **kw: None)
+    monkeypatch.setattr(db, "obter_saldo_consolidado_contas", lambda *a, **kw: 398.85)
+
+    page = _FakePage(web=False, width=1280, height=800, is_dark=True)
+    view = dv.criar_view_dashboard(page)
+    txts = " | ".join(_extrair_textos(view))
+
+    assert "4.200,00" in txts
+    assert "1.850,00" in txts
+    assert _encontrar_por_data(view, "desktop_loading_banner") is None
+    _auditar_arvore_flet_anti_gray_box(view, "dashboard_desktop_boot_hidratado")
+
+
+# =============================================================================
+# 7. REFINAMENTO DESKTOP — CALENDÁRIO 4 FILTROS, LAYOUT NIVELADO, PALETA, LOGO
+#    E DRILL-DOWN CLICÁVEL (CATEGORIAS DO MÊS + HISTÓRICO -> RELATÓRIOS)
+# =============================================================================
+
+def _encontrar_chip_calendario(raiz, chave: str):
+    for c in _percorrer_controles(raiz):
+        d = getattr(c, "data", None)
+        if isinstance(d, dict) and d.get("filtro_calendario") == chave:
+            return c
+    return None
+
+
+def _encontrar_seletor_saldo_calendario(raiz, modo_id: str):
+    for c in _percorrer_controles(raiz):
+        d = getattr(c, "data", None)
+        if isinstance(d, dict) and d.get("modo_saldo_calendario") == modo_id:
+            return c
+    return None
+
+
+@pytest.mark.parametrize("is_dark", [True, False], ids=["dark", "light"])
+def test_calendario_4_filtros_movimento_saldo_cabecalho_1_linha_sem_heatmap_nem_teto(is_dark: bool):
+    """
+    Valida a reformulação do Calendário Financeiro no Dashboard Desktop:
+    1) Cabeçalho em 1 única linha (`wrap=False` no Desktop);
+    2) Mapa de Calor e banner 'Teto Seguro' completamente ausentes;
+    3) Rodapé exibe 'Base do mês:' e 'Comprometido:' + seletor 'Movimento | Com Saldo';
+    4) Desmarcar 'Cofrinhos' oculta só pílulas de DemBox mantendo Entradas/Saídas/Investimentos;
+    5) Deixar só 'Cofrinhos' ativo exibe só pílulas de DemBox ocultando Entradas/Saídas/Investimentos;
+    6) Alternar 'Movimento' | 'Com Saldo' alterna o modo e passa no auditor Anti-Gray-Box.
+    """
+    page = _FakePage(width=1280, height=800, is_dark=is_dark)
+    estado = _estado_dezembro_2026_completo()
+    # Injeta um lançamento de Investimento no dia 05/12 para validar os 4 filtros simultaneamente
+    estado["pacote_cal"]["dias"][1]["lancamentos"].append(
+        {
+            "id": "l-inv-tesouro",
+            "data": "2026-12-05",
+            "tipo": "Despesa",
+            "subtipo": "Investimento",
+            "categoria_nome": "Investimento",
+            "pote_posicao": 6,
+            "valor": 650.0,
+            "descricao": "Aporte Tesouro",
+            "status": "Pago",
+            "conta_nome": "Inter",
+        }
+    )
+
+    dash = dv.construir_dashboard_desktop(page, estado, is_dark=is_dark, tokens=T.get_desktop_tokens(is_dark))
+    cal = dash.calendario_card
+    assert cal is not None
+
+    # 1) Cabeçalho em 1 linha no Desktop (wrap=False)
+    col_cal = cal.content
+    assert isinstance(col_cal, ft.Column)
+    cabecalho = col_cal.controls[0]
+    assert isinstance(cabecalho, ft.Row)
+    assert bool(getattr(cabecalho, "wrap", False)) is False
+
+    # 2) Sem Mapa de Calor e sem banner Teto Seguro; rodapé consolidado presente
+    txts_ini = " | ".join(_extrair_textos(cal))
+    assert "Calendário Financeiro" in txts_ini
+    assert "Mapa de Calor" not in txts_ini
+    assert "Teto Seguro" not in txts_ini
+    assert "Base do mês:" in txts_ini
+    assert "Comprometido:" in txts_ini
+    assert "Movimento" in txts_ini
+    assert "Com Saldo" in txts_ini
+
+    # Todos os 4 filtros presentes e ativos por padrão
+    for chave in ("entradas", "saidas", "investimentos", "cofrinhos"):
+        chip = _encontrar_chip_calendario(cal, chave)
+        assert chip is not None, f"Chip '{chave}' ausente no cabeçalho do calendário"
+        assert chip.data.get("ativo") is True
+
+    def _contar_pilulas_tipo(ctrl, tipo: str) -> int:
+        if tipo == "cofrinhos":
+            return sum(
+                1
+                for c in _percorrer_controles(ctrl)
+                if isinstance(c, ft.Icon) and getattr(c, "icon", None) == ft.Icons.SAVINGS_ROUNDED
+            )
+        return sum(
+            1
+            for c in _percorrer_controles(ctrl)
+            if isinstance(getattr(c, "data", None), dict) and c.data.get("tipo_pilula") == tipo
+        )
+
+    # Inicialmente todos os 4 tipos de pílulas visíveis (entradas, saídas, investimentos, cofrinhos)
+    assert _contar_pilulas_tipo(cal, "entradas") >= 1
+    assert _contar_pilulas_tipo(cal, "saidas") >= 1
+    assert _contar_pilulas_tipo(cal, "investimentos") >= 1
+    assert _contar_pilulas_tipo(cal, "cofrinhos") >= 1
+    assert "74" in txts_ini
+
+    # 3) Desmarcar Cofrinhos oculta só pílulas de DemBox mantendo Entradas/Saídas/Investimentos
+    chip_cof = _encontrar_chip_calendario(cal, "cofrinhos")
+    _disparar_click(chip_cof)
+    assert _encontrar_chip_calendario(cal, "cofrinhos").data.get("ativo") is False
+    assert _contar_pilulas_tipo(cal, "cofrinhos") == 0
+    assert _contar_pilulas_tipo(cal, "entradas") >= 1
+    assert _contar_pilulas_tipo(cal, "saidas") >= 1
+    assert _contar_pilulas_tipo(cal, "investimentos") >= 1
+    _auditar_arvore_flet_anti_gray_box(cal, f"cal_sem_cofrinhos[dark={is_dark}]")
+
+    # 4) Reativar Cofrinhos e desmarcar Entradas, Saídas e Investimentos -> exibe SÓ DemBox
+    _disparar_click(_encontrar_chip_calendario(cal, "cofrinhos"))
+    _disparar_click(_encontrar_chip_calendario(cal, "entradas"))
+    _disparar_click(_encontrar_chip_calendario(cal, "saidas"))
+    _disparar_click(_encontrar_chip_calendario(cal, "investimentos"))
+    assert _contar_pilulas_tipo(cal, "cofrinhos") >= 1
+    assert _contar_pilulas_tipo(cal, "entradas") == 0
+    assert _contar_pilulas_tipo(cal, "saidas") == 0
+    assert _contar_pilulas_tipo(cal, "investimentos") == 0
+    _auditar_arvore_flet_anti_gray_box(cal, f"cal_so_cofrinhos[dark={is_dark}]")
+
+    # 5) Alternar Movimento | Com Saldo no rodapé funciona
+    btn_com_saldo = _encontrar_seletor_saldo_calendario(cal, "com_saldo")
+    assert btn_com_saldo is not None
+    _disparar_click(btn_com_saldo)
+    assert _encontrar_seletor_saldo_calendario(cal, "com_saldo").data.get("ativo") is True
+    assert storage.obter_modo_saldo_calendario(page) == "com_saldo"
+    assert _contar_pilulas_tipo(cal, "saldo_acum") >= 1
+    _auditar_arvore_flet_anti_gray_box(cal, f"cal_com_saldo[dark={is_dark}]")
+
+    btn_mov = _encontrar_seletor_saldo_calendario(cal, "movimento")
+    assert btn_mov is not None
+    _disparar_click(btn_mov)
+    assert _encontrar_seletor_saldo_calendario(cal, "movimento").data.get("ativo") is True
+    assert storage.obter_modo_saldo_calendario(page) == "isolado"
+    assert _contar_pilulas_tipo(cal, "saldo_acum") == 0
+
+
+@pytest.mark.parametrize("is_dark", [True, False], ids=["dark", "light"])
+def test_layout_nivelado_faixa2_transacoes_recentes_e_faixa4_potes_meta_caixa_livre(is_dark: bool):
+    """
+    Valida o nivelamento das Faixas 2 e 4:
+    - Faixa 2 (`desktop_faixa2_row`): Transações Recentes na coluna esquerda (`desktop_faixa2_operacional_col`)
+      com lista de altura finita (`height > 0`) e `scroll=ft.ScrollMode.AUTO` (sem Unbounded height);
+    - Faixa 4 (`desktop_faixa4_row`): Seus 6 Potes à esquerda (408px) nivelado com
+      Meta: Guardar (212px) + gap (16px) + Caixa Livre / Prazeres (180px) = 408px à direita.
+    """
+    page = _FakePage(width=1280, height=800, is_dark=is_dark)
+    estado = _estado_dezembro_2026_completo()
+    # Popula 12 transações realizadas para exercitar o scroll finito na Faixa 2
+    estado["transacoes_recentes"] = [
+        {
+            "id": f"tx-{i}",
+            "descricao": f"Compra {i}",
+            "valor": 45.0 + i,
+            "tipo": "Despesa" if i % 3 else "Receita",
+            "data": f"2026-12-{max(1, 12 - i):02d}",
+            "conta_nome": "Inter",
+        }
+        for i in range(12)
+    ]
+
+    dash = dv.construir_dashboard_desktop(page, estado, is_dark=is_dark, tokens=T.get_desktop_tokens(is_dark))
+
+    faixa2 = _encontrar_por_data(dash, "desktop_faixa2_row")
+    faixa2_col = _encontrar_por_data(dash, "desktop_faixa2_operacional_col")
+    faixa4 = _encontrar_por_data(dash, "desktop_faixa4_row")
+    faixa4_col = _encontrar_por_data(dash, "desktop_faixa4_controle_col")
+
+    assert faixa2 is not None and faixa2_col is not None
+    assert faixa4 is not None and faixa4_col is not None
+
+    # Faixa 2 contém Faturas & Contas Próximas + Transações Recentes
+    txts_f2 = " | ".join(_extrair_textos(faixa2_col))
+    assert "Faturas & Contas Próximas" in txts_f2
+    assert "Transações Recentes" in txts_f2
+    assert "Meta: Guardar" not in txts_f2
+
+    # Lista rolável de Transações Recentes possui altura finita explícita e scroll AUTO
+    scroll_cols_f2 = [
+        c for c in _percorrer_controles(dash.transacoes_card)
+        if isinstance(c, ft.Column) and getattr(c, "scroll", None) == ft.ScrollMode.AUTO
+    ]
+    assert len(scroll_cols_f2) >= 1
+    assert isinstance(scroll_cols_f2[0].height, (int, float)) and scroll_cols_f2[0].height > 0
+
+    # Faixa 4 contém Seus 6 Potes à esquerda e Meta: Guardar + Caixa Livre / Prazeres à direita
+    txts_f4 = " | ".join(_extrair_textos(faixa4))
+    assert "Seus 6 Potes" in txts_f4
+    assert "Caixa Livre / Prazeres" in txts_f4
+    assert "Transações Recentes" not in txts_f4
+    assert _encontrar_por_data(faixa4_col, "desktop_mini_dashboards_carousel") is not None
+    assert _encontrar_por_data(faixa4_col, "desktop_caixa_livre_prazeres_card") is not None
+
+    # Nivelamento exato: 408px == 212px + 16px + 180px
+    assert dash.potes_card.height == 408
+    assert dash.carousel_card.height == 212
+    assert dash.caixa_livre_card.height == 180
+
+    _auditar_arvore_flet_anti_gray_box(dash, f"layout_nivelado_f2_f4[dark={is_dark}]")
+
+
+def test_logo_oficial_sidebar_desktop_e_asset_real_em_disco(monkeypatch):
+    """
+    Confirma que a Sidebar Desktop carrega o logo oficial real do DemBase via ft.Image
+    apontando para um arquivo existente em disco (`dembase_flet/assets/icons/icon-192.png`).
+    """
+    from pathlib import Path
+    import services.supabase_client as db
+
+    monkeypatch.setattr(db, "ler_perfil", lambda: {"nome": "Denilson"})
+    monkeypatch.setattr(shell_view, "criar_barra_modo_demo_mobile", lambda *a, **kw: None)
+    monkeypatch.setattr(shell_view, "criar_badge_modo_demo_desktop", lambda *a, **kw: None)
+
+    page = _FakePage(web=True, width=1280, height=800, is_dark=True)
+    view = shell_view.criar_shell(page, rota_ativa="/dashboard", conteudo=ft.Text("Dash"))
+
+    logo_box = _encontrar_por_data(view, "desktop_sidebar_logo_box")
+    assert logo_box is not None
+    imgs = [c for c in _percorrer_controles(logo_box) if isinstance(c, ft.Image)]
+    assert len(imgs) == 1
+    img = imgs[0]
+    assert img.src == "icons/icon-192.png"
+    assert img.fit == ft.BoxFit.CONTAIN
+
+    # Verifica que o asset realmente existe em disco dentro de dembase_flet/assets/
+    assets_dir = Path(__file__).resolve().parent.parent / "assets"
+    asset_path = assets_dir / img.src
+    assert asset_path.is_file(), f"Asset de logo não encontrado em disco: {asset_path}"
+    assert asset_path.stat().st_size > 0
+
+
+@pytest.mark.parametrize("is_dark", [True, False], ids=["dark", "light"])
+def test_categorias_paleta_donut_lista_exata_hover_e_drilldown_sessao(is_dark: bool):
+    """
+    Valida Categorias do Mês:
+    1) Mesma cor exata entre fatia `cv.Arc` do Donut, bolinha da legenda e `ft.ProgressBar`;
+    2) Hover (`set_hover_categoria`) atualiza centro do Donut com Nome + Valor + % e restaura ao sair;
+    3) Clique em categoria grava `relatorio_filtro_inicial` correto em `page.session` e navega para `/relatorios`.
+    """
+    from views.relatorios_view import SESSION_KEY_FILTRO_RELATORIO, ler_filtro_inicial_relatorio
+    from views.widgets.desktop_categorias_demboxes import PALETA_CATEGORIAS_MES
+
+    page = _FakePage(width=1280, height=800, is_dark=is_dark)
+    estado = _estado_dezembro_2026_completo()
+    dash = dv.construir_dashboard_desktop(page, estado, is_dark=is_dark, tokens=T.get_desktop_tokens(is_dark))
+    cat_card = dash.categorias_card
+    assert cat_card is not None
+
+    # 1) Cores batem exatamente entre Donut (cv.Arc), bolinha da legenda e ProgressBar
+    canvases = [c for c in _percorrer_controles(cat_card) if isinstance(c, cv.Canvas)]
+    assert len(canvases) == 1
+    arcs = [s for s in (canvases[0].shapes or []) if isinstance(s, cv.Arc)]
+    bars = [c for c in _percorrer_controles(cat_card) if isinstance(c, ft.ProgressBar)]
+    assert len(arcs) == 5
+    assert len(bars) == 5
+    for idx in range(5):
+        cor_esperada = PALETA_CATEGORIAS_MES[idx]
+        assert arcs[idx].paint.color == cor_esperada
+        assert bars[idx].color == cor_esperada
+    assert list(cat_card.cores_categorias.values()) == list(PALETA_CATEGORIAS_MES[:5])
+
+    # 2) Hover em Moradia (índice 0) atualiza centro do Donut e restaura ao sair
+    cat_card.set_hover_categoria(0)
+    assert isinstance(cat_card.categoria_em_foco, dict)
+    assert cat_card.categoria_em_foco.get("categoria") == "Moradia"
+    txts_hov = " | ".join(_extrair_textos(cat_card))
+    assert "Moradia" in txts_hov
+    assert "1.550,00" in txts_hov
+    assert "total no mês" not in txts_hov
+    _auditar_arvore_flet_anti_gray_box(cat_card, f"categorias_hover[dark={is_dark}]")
+
+    cat_card.set_hover_categoria(None)
+    assert cat_card.categoria_em_foco is None
+    assert "total no mês" in " | ".join(_extrair_textos(cat_card))
+
+    # 3) Clique na categoria Moradia grava relatorio_filtro_inicial na sessão
+    linha_moradia = _encontrar_clicavel_por_texto(cat_card, "Moradia")
+    assert linha_moradia is not None
+    _disparar_click(linha_moradia)
+
+    filtro_salvo = page.session.get(SESSION_KEY_FILTRO_RELATORIO)
+    assert isinstance(filtro_salvo, dict)
+    assert filtro_salvo["tipo"] == "despesa"
+    assert filtro_salvo["categoria"] == "Moradia"
+    assert filtro_salvo["mes"] == 12
+    assert filtro_salvo["ano"] == 2026
+    assert ler_filtro_inicial_relatorio(page, consumir=False)["categoria"] == "Moradia"
+
+
+@pytest.mark.parametrize("is_dark", [True, False], ids=["dark", "light"])
+def test_historico_financeiro_hover_e_clique_mes_grava_filtro_sessao(is_dark: bool):
+    """
+    Valida Histórico Financeiro vivo e clicável:
+    - Hover em um mês atualiza `.mes_em_foco` e exibe Entradas/Saídas/Saldo na faixa de inspeção;
+    - Clique no mês grava `relatorio_filtro_inicial = {"mes": 10, "ano": 2026, ...}` na sessão.
+    """
+    from views.relatorios_view import SESSION_KEY_FILTRO_RELATORIO
+
+    page = _FakePage(width=1280, height=800, is_dark=is_dark)
+    estado = _estado_dezembro_2026_completo()
+    dash = dv.construir_dashboard_desktop(page, estado, is_dark=is_dark, tokens=T.get_desktop_tokens(is_dark))
+    hist_card = dash.historico_card
+    assert hist_card is not None
+
+    col_out = _encontrar_por_data(hist_card, "historico_mes_2026_10")
+    assert col_out is not None
+    assert callable(col_out.on_hover)
+    assert callable(col_out.on_click)
+
+    # Hover ativa foco e exibe Entradas/Saídas/Saldo
+    col_out.on_hover(SimpleNamespace(data="true", control=col_out))
+    assert hist_card.mes_em_foco is not None
+    assert hist_card.mes_em_foco["mes"] == 10
+    assert hist_card.mes_em_foco["ano"] == 2026
+    txts_hov = " | ".join(_extrair_textos(hist_card.hover_info_host))
+    assert "Out/26" in txts_hov
+    assert "Entradas" in txts_hov
+    assert "Saídas" in txts_hov
+    assert "Saldo" in txts_hov
+    _auditar_arvore_flet_anti_gray_box(hist_card, f"historico_hover[dark={is_dark}]")
+
+    # Sair do hover limpa foco
+    col_out.on_hover(SimpleNamespace(data="false", control=col_out))
+    assert hist_card.mes_em_foco is None
+
+    # Clique no mês grava relatorio_filtro_inicial na sessão
+    _disparar_click(col_out)
+    filtro = page.session.get(SESSION_KEY_FILTRO_RELATORIO)
+    assert isinstance(filtro, dict)
+    assert filtro["mes"] == 10
+    assert filtro["ano"] == 2026
+
+
+def test_relatorios_hub_consome_e_limpa_filtro_inicial_categoria_e_mes(monkeypatch):
+    """
+    Valida ponta a ponta que `views/relatorios_view.py` -> `views/relatorios/hub_view.py`:
+    1) Consome `relatorio_filtro_inicial` de Categoria (tipo + categoria + mes/ano) e exibe pílula 'Filtro: ...';
+    2) Limpar filtro via `× Limpar` remove o estado ativo sem erro;
+    3) Consome `relatorio_filtro_inicial` de Mês/Ano vindo do Histórico Financeiro e limpa sem erro.
+    """
+    import services.supabase_client as db
+    from views import relatorios_view as rv
+    from views.relatorios import hub_view
+
+    monkeypatch.setattr(db, "ler_perfil", lambda: {"nome": "Denilson"})
+    monkeypatch.setattr(shell_view, "criar_barra_modo_demo_mobile", lambda *a, **kw: None)
+    monkeypatch.setattr(shell_view, "criar_badge_modo_demo_desktop", lambda *a, **kw: None)
+
+    async def _noop_async(*a, **kw):
+        return {}
+
+    monkeypatch.setattr(db, "obter_dashboard_periodo_async", _noop_async, raising=False)
+    monkeypatch.setattr(db, "obter_overview_dashboard_async", _noop_async, raising=False)
+    monkeypatch.setattr(db, "obter_despesas_por_categoria_async", _noop_async, raising=False)
+    monkeypatch.setattr(db, "obter_resumo_potes_async", _noop_async, raising=False)
+    monkeypatch.setattr(db, "obter_balanco_6_meses_async", _noop_async, raising=False)
+
+    # Evita erro de event loop inativo ao chamar carregar() dentro de criar_view_hub_relatorios
+    class _SyncPage(_FakePage):
+        def run_task(self, handler, *args, **kwargs):
+            return None
+
+    # 1) Cenário Categoria (vindo de Categorias do Mês)
+    page_cat = _SyncPage(web=True, width=1280, height=800, is_dark=True)
+    rv.salvar_filtro_inicial_relatorio(
+        page_cat,
+        tipo="despesa",
+        categoria="Moradia",
+        categoria_id="cat-mor",
+        mes=12,
+        ano=2026,
+    )
+    view_cat = rv.criar_view_relatorios(page_cat)
+    # Chave foi consumida da sessão ao abrir
+    assert page_cat.session.get(rv.SESSION_KEY_FILTRO_RELATORIO) is None
+    assert view_cat.filtro_inicial_ativo is not None
+    assert view_cat.filtro_inicial_ativo["categoria"] == "Moradia"
+    txts_cat = " | ".join(_extrair_textos(view_cat))
+    assert "Filtro:" in txts_cat
+    assert "Moradia" in txts_cat
+    assert "× Limpar" in txts_cat
+    _auditar_arvore_flet_anti_gray_box(view_cat, "hub_relatorios_filtro_categoria")
+
+    # Clicar em × Limpar limpa o filtro sem erro
+    btn_limpar = _encontrar_clicavel_por_texto(view_cat, "× Limpar")
+    assert btn_limpar is not None
+    _disparar_click(btn_limpar)
+    assert view_cat.filtro_inicial_ativo is None
+
+    # 2) Cenário Mês/Ano (vindo do Histórico Financeiro)
+    page_mes = _SyncPage(web=True, width=1280, height=800, is_dark=False)
+    rv.salvar_filtro_inicial_relatorio(page_mes, mes=10, ano=2026, label="Out/26")
+    view_mes = hub_view.criar_view_hub_relatorios(page_mes)
+    assert page_mes.session.get(rv.SESSION_KEY_FILTRO_RELATORIO) is None
+    assert view_mes.filtro_inicial_ativo is not None
+    assert view_mes.filtro_inicial_ativo["mes"] == 10
+    assert view_mes.filtro_inicial_ativo["ano"] == 2026
+    txts_mes = " | ".join(_extrair_textos(view_mes))
+    assert "Filtro: Out/26" in txts_mes
+    assert "01/10/2026" in txts_mes
+    _auditar_arvore_flet_anti_gray_box(view_mes, "hub_relatorios_filtro_mes")
+
+    view_mes.limpar_filtro_inicial()
+    assert view_mes.filtro_inicial_ativo is None

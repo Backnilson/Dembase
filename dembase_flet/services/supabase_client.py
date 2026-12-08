@@ -1965,6 +1965,36 @@ def invalidar_cache(tipo: str | None = None) -> None:
 
         _CACHE_RAM["perfil"] = {"dados": None, "expira_em": 0.0}
 
+    # Invalidação determinística do snapshot consolidado do Dashboard na sessão ativa
+    if (
+        tipo is None
+        or tipo in (
+            "dashboard",
+            "lancamentos",
+            "caixinhas",
+            "resumo_caixinhas",
+            "potes",
+            "potes_resumo",
+            "cartoes",
+            "faturas",
+            "contas",
+            "categorias",
+            "subcategorias",
+            "calendario",
+            "perfil",
+            "membros",
+            "perfis_trabalho",
+            "trabalho",
+            "ondas",
+            "alertas",
+        )
+        or str(tipo).startswith("cofres_investimento")
+    ):
+        _snaps_dash = _CACHE_RAM.get("dashboard_snapshots")
+        if isinstance(_snaps_dash, dict):
+            _snaps_dash.clear()
+        _CACHE_RAM["_dashboard_cache_epoch"] = int(_CACHE_RAM.get("_dashboard_cache_epoch") or 0) + 1
+
 
 
 
@@ -4559,6 +4589,10 @@ def fazer_login(email: str, password: str, *, client_id: str | None = None):
 
     _sec.LOGIN_RATE_LIMITER.registrar_sucesso(chave_email)
     _sec.LOGIN_RATE_LIMITER.registrar_sucesso(chave_client)
+    try:
+        invalidar_cache(None)
+    except Exception:
+        pass
     return resp
 
 
@@ -6792,20 +6826,8 @@ def criar_conta(dados: dict):
 
         recalcular_saldos_usuario(user.id)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    invalidar_cache("contas")
+    invalidar_cache("dashboard")
     return resp
 
 
@@ -7497,7 +7519,10 @@ def atualizar_conta(conta_id: str, dados: dict):
 def deletar_conta(conta_id: str):
     """Soft delete — preserva histórico de lançamentos (com filtro de dono Anti-IDOR)."""
     q = supabase.table("contas").update({"ativo": False}).eq("id", conta_id)
-    return _aplicar_filtro_dono(q).execute()
+    resp = _aplicar_filtro_dono(q).execute()
+    invalidar_cache("contas")
+    invalidar_cache("dashboard")
+    return resp
 
 
 
@@ -7577,55 +7602,13 @@ def atualizar_saldo_conta(conta_id: str, saldo_atual: float, saldo_previsto: flo
 
 
 
-    return supabase.table("contas").update({
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    resp = supabase.table("contas").update({
         "saldo_atual": saldo_atual,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         "saldo_previsto": saldo_previsto,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     }).eq("id", conta_id).execute()
+    invalidar_cache("contas")
+    invalidar_cache("dashboard")
+    return resp
 
 
 
@@ -10175,37 +10158,9 @@ def listar_cartoes(forcar_atualizacao: bool = False) -> list:
 
 
 
-    dados = resp.data or []
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    dados = [_normalizar_campos_cartao_dict(item) for item in (resp.data or [])]
 
     salvar_cache("cartoes", dados, ttl=TTL_CADASTROS_BASE)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     return dados
 
@@ -10639,377 +10594,88 @@ def normalizar_bandeira_cartao(bandeira: str | None) -> str:
 
 
 
-def criar_cartao(dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    """
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    dados: nome, bandeira, cor, icone, limite_total,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-           dia_vencimento, dia_fechamento, conta_debito_id (opcional)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    """
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def _normalizar_campos_cartao_dict(row: dict) -> dict:
+    """Garante presença dos novos campos visuais/vínculo no dict do cartão sem quebrar dados legados."""
+    if not isinstance(row, dict):
+        return row
+    item = dict(row)
+    conta_vinculada = item.get("conta_id") or item.get("conta_debito_id") or None
+    item["conta_id"] = str(conta_vinculada) if conta_vinculada else None
+    item.setdefault("ultimos_digitos", None)
+    if not item.get("bandeira"):
+        item["bandeira"] = "outro"
+    item.setdefault("cor_primaria", None)
+    item.setdefault("cor_secundaria", None)
+    item.setdefault("cor_terciaria", None)
+    return item
+
+
+def _preparar_payload_cartao(dados: dict, is_create: bool = False) -> dict:
+    """Normaliza e sanitiza os campos de criação/atualização de cartão (incluindo visual e vínculo)."""
+    from core.card_styles import normalize_hex_color, sanitize_ultimos_digitos
 
     payload = dict(dados)
 
+    if is_create or "bandeira" in payload:
+        payload["bandeira"] = normalizar_bandeira_cartao(payload.get("bandeira"))
+
+    if "ultimos_digitos" in payload:
+        payload["ultimos_digitos"] = sanitize_ultimos_digitos(payload.get("ultimos_digitos"))
+
+    if "conta_id" in payload:
+        cid = str(payload["conta_id"]).strip() if payload["conta_id"] else None
+        payload["conta_id"] = cid
+        if "conta_debito_id" not in payload:
+            payload["conta_debito_id"] = cid
+    elif "conta_debito_id" in payload:
+        cid = str(payload["conta_debito_id"]).strip() if payload["conta_debito_id"] else None
+        payload["conta_debito_id"] = cid
+        payload["conta_id"] = cid
+
+    for campo_cor in ("cor_primaria", "cor_secundaria", "cor_terciaria"):
+        if campo_cor in payload:
+            raw_cor = payload.get(campo_cor)
+            payload[campo_cor] = normalize_hex_color(raw_cor) if raw_cor else None
+
+    if payload.get("cor_primaria") and (is_create or "cor" not in payload or not payload.get("cor")):
+        payload["cor"] = payload["cor_primaria"]
+
+    return payload
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-    payload["bandeira"] = normalizar_bandeira_cartao(payload.get("bandeira"))
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def criar_cartao(dados: dict):
+    """
+    dados: nome, bandeira, cor, icone, limite_total,
+           dia_vencimento, dia_fechamento,
+           conta_id / conta_debito_id (opcional),
+           ultimos_digitos (opcional),
+           cor_primaria, cor_secundaria, cor_terciaria (opcionais)
+    """
+    payload = _preparar_payload_cartao(dados, is_create=True)
 
     user = usuario_atual()
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     if user:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         payload["user_id"] = user.id
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     # limite_disponivel começa igual ao limite_total
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     payload.setdefault("limite_disponivel", payload.get("limite_total", 0))
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     resp = supabase.table("cartoes").insert(payload).execute()
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    invalidar_cache('cartoes')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    invalidar_cache('dashboard')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    invalidar_cache("cartoes")
+    invalidar_cache("contas")
+    invalidar_cache("dashboard")
 
     return resp
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def atualizar_cartao(cartao_id: str, dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    invalidar_cache('cartoes')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    invalidar_cache('dashboard')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    payload = dict(dados)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if "bandeira" in payload:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        payload["bandeira"] = normalizar_bandeira_cartao(payload["bandeira"])
-
-
+    invalidar_cache("cartoes")
+    invalidar_cache("contas")
+    invalidar_cache("dashboard")
+
+    payload = _preparar_payload_cartao(dados, is_create=False)
 
     resp = supabase.table("cartoes").update(payload).eq("id", cartao_id).execute()
 
@@ -11021,6 +10687,10 @@ def atualizar_cartao(cartao_id: str, dados: dict):
             print(f"[atualizar_cartao] Falha na cascata de faturas: {ex}")
             raise
         invalidar_cache()
+    else:
+        invalidar_cache("cartoes")
+        invalidar_cache("contas")
+        invalidar_cache("dashboard")
 
     return resp
 
@@ -11105,54 +10775,15 @@ def sincronizar_faturas_do_cartao(cartao_id: str, cliente=None) -> int:
 
 
 def deletar_cartao(cartao_id: str):
+    invalidar_cache("cartoes")
+    invalidar_cache("contas")
+    invalidar_cache("dashboard")
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    invalidar_cache('cartoes')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    invalidar_cache('dashboard')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("cartoes").update({"ativo": False}).eq("id", cartao_id).execute()
+    resp = supabase.table("cartoes").update({"ativo": False}).eq("id", cartao_id).execute()
+    invalidar_cache("cartoes")
+    invalidar_cache("contas")
+    invalidar_cache("dashboard")
+    return resp
 
 
 
@@ -11297,22 +10928,7 @@ def obter_cartao(cartao_id: str) -> dict | None:
 
 
         if resp and resp.data:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            return resp.data
+            return _normalizar_campos_cartao_dict(resp.data)
 
 
 
@@ -13250,22 +12866,11 @@ def criar_ou_obter_fatura(cartao_id: str, mes: int, ano: int, data_vencimento: s
 
 
 def atualizar_fatura(fatura_id: str, dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("faturas").update(dados).eq("id", fatura_id).execute()
+    resp = supabase.table("faturas").update(dados).eq("id", fatura_id).execute()
+    invalidar_cache("faturas")
+    invalidar_cache("cartoes")
+    invalidar_cache("dashboard")
+    return resp
 
 
 
@@ -13513,19 +13118,14 @@ def pagar_fatura(fatura_id: str, valor_pago: float, conta_id: Optional[str] = No
 
 
 
-    return supabase.table("faturas").update({
-
-
-
+    resp = supabase.table("faturas").update({
         "valor_pago": valor_pago,
-
-
-
         "status": "paga",
-
-
-
     }).eq("id", fatura_id).execute()
+    invalidar_cache("faturas")
+    invalidar_cache("cartoes")
+    invalidar_cache("dashboard")
+    return resp
 
 
 
@@ -13701,8 +13301,8 @@ def _resolver_conta_reembolso_cartao(cartao_id: str | None) -> str | None:
         return None
     try:
         c = obter_cartao(str(cartao_id))
-        if isinstance(c, dict) and c.get("conta_debito_id"):
-            return str(c["conta_debito_id"])
+        if isinstance(c, dict) and (c.get("conta_id") or c.get("conta_debito_id")):
+            return str(c.get("conta_id") or c.get("conta_debito_id"))
     except Exception:
         pass
     return None
@@ -15448,22 +15048,10 @@ def criar_recorrente(dados: dict):
 
 
 def desativar_recorrente(recorrente_id: str):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("transacoes_recorrentes").update({"ativo": False}).eq("id", recorrente_id).execute()
+    resp = supabase.table("transacoes_recorrentes").update({"ativo": False}).eq("id", recorrente_id).execute()
+    invalidar_cache("lancamentos")
+    invalidar_cache("dashboard")
+    return resp
 
 
 
@@ -19172,21 +18760,41 @@ def obter_resumo_cartoes(mes: int = None, ano: int = None) -> dict:
 
     resp = supabase.rpc("get_resumo_cartoes", params).execute()
 
+    data = resp.data or {"total_limite": 0, "total_disponivel": 0, "total_faturas": 0, "cartoes": []}
+    if isinstance(data, dict) and isinstance(data.get("cartoes"), list):
+        cartoes_res = list(data["cartoes"])
+        precisa_enriquecer = any(
+            isinstance(c, dict) and (
+                "conta_id" not in c
+                or "ultimos_digitos" not in c
+                or "cor_primaria" not in c
+            )
+            for c in cartoes_res
+        )
+        mapa_cartoes: dict[str, dict] = {}
+        if precisa_enriquecer:
+            try:
+                for c_full in listar_cartoes():
+                    if isinstance(c_full, dict) and c_full.get("id"):
+                        mapa_cartoes[str(c_full["id"])] = c_full
+            except Exception:
+                mapa_cartoes = {}
+        enriquecidos = []
+        for c in cartoes_res:
+            if not isinstance(c, dict):
+                enriquecidos.append(c)
+                continue
+            item = dict(c)
+            extra = mapa_cartoes.get(str(item.get("id") or ""))
+            if extra:
+                for campo in ("conta_id", "conta_debito_id", "ultimos_digitos", "cor_primaria", "cor_secundaria", "cor_terciaria"):
+                    if campo not in item or item.get(campo) is None:
+                        if extra.get(campo) is not None:
+                            item[campo] = extra.get(campo)
+            enriquecidos.append(_normalizar_campos_cartao_dict(item))
+        data = {**data, "cartoes": enriquecidos}
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return resp.data or {"total_limite": 0, "total_disponivel": 0, "total_faturas": 0, "cartoes": []}
+    return data
 
 
 
@@ -23981,21 +23589,8 @@ def registrar_distribuicao_receita(lancamento_id: str, itens: list[dict]) -> int
 
 
     ).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    invalidar_cache("potes")
+    invalidar_cache("dashboard")
     return resp.data or 0
 
 
@@ -28162,7 +27757,7 @@ def calcular_protecao_fluxo_caixa(
 
         "dias_criticos": [],
 
-
+        "sem_movimentos": True,
 
     }
 
@@ -29244,7 +28839,7 @@ def calcular_protecao_fluxo_caixa(
 
         "dias_criticos": dias_criticos,
 
-
+        "sem_movimentos": False,
 
     }
 
@@ -30104,43 +29699,17 @@ def obter_calendario_financeiro_mes(
 
 
 
-    except Exception:
-
-
-
+    except Exception as ex_cal_rpc1:
+        print(f"[SupabaseClient] Aviso get_calendario_financeiro_mes (periodo): {_sec.sanitizar_mensagem_log(ex_cal_rpc1)}")
         try:
-
-
-
             resp2 = supabase.rpc("get_calendario_financeiro_mes", {"p_mes": m, "p_ano": a}).execute()
-
-
-
             if isinstance(resp2.data, dict) and "dias" in resp2.data and not eh_multi_mes:
-
-
-
                 dados = {**vazio, **resp2.data}
-
-
-
                 if isinstance(resp2.data.get("kpis"), dict):
-
-
-
                     dados["kpis"] = {**vazio["kpis"], **resp2.data["kpis"]}
-
-
-
                 return _aplicar_filtro_periodo_ao_calendario(dados, d_ini_str, d_fim_str, saldo_base_inicial=saldo_base_inicial)
-
-
-
-        except Exception:
-
-
-
-            pass
+        except Exception as ex_cal_rpc2:
+            print(f"[SupabaseClient] Aviso get_calendario_financeiro_mes (mes/ano): {_sec.sanitizar_mensagem_log(ex_cal_rpc2)}")
 
 
 
@@ -30910,17 +30479,9 @@ def obter_calendario_financeiro_mes(
 
 
 
-    except Exception:
-
-
-
-        pass
-
-
-
-
-
-
+    except Exception as ex_cal_fb:
+        print(f"[SupabaseClient] Erro no fallback do calendário ({d_ini_str}..{d_fim_str}): {_sec.sanitizar_mensagem_log(ex_cal_fb)}")
+        vazio["_fallback_erro"] = _sec.sanitizar_mensagem_log(ex_cal_fb)
 
     return _aplicar_filtro_periodo_ao_calendario(vazio, d_ini_str, d_fim_str, saldo_base_inicial=saldo_base_inicial)
 
@@ -34222,25 +33783,53 @@ def _rpc_box_fatura(nome: str, params: dict) -> dict:
     return resp.data or {}
 
 
-def aportar_box_fatura(caixinha_id: str, valor: float, data: str | None = None, agendado: bool = False) -> dict:
-    return _rpc_box_fatura("dembox_fatura_registrar", {
-        "p_caixinha_id": str(caixinha_id), "p_tipo": "aporte", "p_valor": float(valor),
-        "p_data": data, "p_status": "pendente" if agendado else "efetivado",
-        "p_descricao": "Aporte agendado" if agendado else "Aporte",
+def aportar_box_fatura(
+    caixinha_id: str,
+    valor: float,
+    data: str | None = None,
+    agendado: bool = False,
+    conta_id: str | None = None,
+) -> dict:
+    res = _rpc_box_fatura("dembox_fatura_registrar", {
+        "p_caixinha_id": str(caixinha_id),
+        "p_tipo": "aporte",
+        "p_valor": float(valor),
+        "p_data": data,
+        "p_status": "pendente" if agendado else "efetivado",
+        "p_descricao": "Aporte agendado" if agendado else "Reserva DemBox Fatura",
+        "p_conta_id": str(conta_id) if conta_id else None,
     })
+    for tipo in ("contas", "lancamentos", "caixinhas", "resumo_caixinhas", "dashboard"):
+        invalidar_cache(tipo)
+    return res
 
 
-def retirar_box_fatura(caixinha_id: str, valor: float) -> dict:
-    return _rpc_box_fatura("dembox_fatura_registrar", {
-        "p_caixinha_id": str(caixinha_id), "p_tipo": "retirada", "p_valor": float(valor),
-        "p_data": None, "p_status": "efetivado", "p_descricao": "Retirada p/ Caixa Livre",
+def retirar_box_fatura(
+    caixinha_id: str,
+    valor: float,
+    conta_id: str | None = None,
+) -> dict:
+    res = _rpc_box_fatura("dembox_fatura_registrar", {
+        "p_caixinha_id": str(caixinha_id),
+        "p_tipo": "retirada",
+        "p_valor": float(valor),
+        "p_data": None,
+        "p_status": "efetivado",
+        "p_descricao": "Resgate DemBox Fatura",
+        "p_conta_id": str(conta_id) if conta_id else None,
     })
+    for tipo in ("contas", "lancamentos", "caixinhas", "resumo_caixinhas", "dashboard"):
+        invalidar_cache(tipo)
+    return res
 
 
 def mover_entre_boxes_fatura(origem_id: str, destino_id: str, valor: float) -> dict:
-    return _rpc_box_fatura("dembox_fatura_transferir", {
+    res = _rpc_box_fatura("dembox_fatura_transferir", {
         "p_origem": str(origem_id), "p_destino": str(destino_id), "p_valor": float(valor),
     })
+    for tipo in ("caixinhas", "resumo_caixinhas", "dashboard"):
+        invalidar_cache(tipo)
+    return res
 
 
 def pagar_fatura_box(caixinha_id: str, fatura_id: str, conta_id: str, valor: float, data: str | None = None) -> dict:

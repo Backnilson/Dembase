@@ -18,6 +18,7 @@ from typing import Any, Callable
 import flet as ft
 
 from core.constants import formatar_moeda
+from core.loading import skeleton_box
 from core.theme import (
     GUTTER_LG,
     GUTTER_MD,
@@ -112,6 +113,7 @@ def build_faturas_contas_card(
     max_itens: int = 4,
     privacy_hidden: bool = False,
     is_dark: bool = True,
+    is_loading: bool = False,
     tokens: dict[str, Any] | None = None,
     on_ver_tudo: Callable | None = None,
     on_item_click: Callable[[dict[str, Any]], Any] | None = None,
@@ -239,6 +241,7 @@ def build_faturas_contas_card(
         )
 
     card = ft.Container(
+        data="desktop_faturas_contas_card",
         bgcolor=tk["SURFACE"],
         border_radius=RADIUS_LG,
         border=borda(1, tk["BORDER"]),
@@ -266,7 +269,40 @@ def build_faturas_contas_card(
 
         itens = (lista_prox if ativo_prox else lista_aber)[:limite]
         controles: list[ft.Control] = []
-        if not itens:
+        if is_loading:
+            for idx_sk in range(3):
+                if idx_sk > 0:
+                    controles.append(ft.Divider(height=1, thickness=1, color=tk["BORDER"]))
+                controles.append(
+                    ft.Container(
+                        padding=pad(v=10),
+                        content=ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            spacing=GUTTER_SM,
+                            controls=[
+                                ft.Row(
+                                    spacing=GUTTER_MD,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    expand=True,
+                                    controls=[
+                                        skeleton_box(tk, width=32, height=32, border_radius=RADIUS_SM, is_dark=is_dark),
+                                        ft.Column(
+                                            spacing=6,
+                                            expand=True,
+                                            controls=[
+                                                skeleton_box(tk, width=120, height=12, border_radius=RADIUS_SM, is_dark=is_dark),
+                                                skeleton_box(tk, width=84, height=10, border_radius=RADIUS_SM, is_dark=is_dark),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+                                skeleton_box(tk, width=68, height=14, border_radius=RADIUS_SM, is_dark=is_dark),
+                            ],
+                        ),
+                    )
+                )
+        elif not itens:
             controles.append(_construir_vazio(aba))
         else:
             for idx, it in enumerate(itens):
@@ -345,11 +381,10 @@ def build_faturas_contas_card(
 
 
 # =============================================================================
-# 2. CARD INFERIOR — CARROSSEL CLICÁVEL DE MINI-DASHBOARDS (3 SLIDES)
+# 2. CARD INTERMEDIÁRIO — CARROSSEL CLICÁVEL DE MINI-DASHBOARDS (2 SLIDES)
 # =============================================================================
 _SLIDE_TITLES = [
     "Meta: Guardar (Liberdade)",
-    "Caixa Livre / Prazeres",
     "Pendências & Alertas",
 ]
 
@@ -360,13 +395,13 @@ def build_mini_dashboards_carousel(
     guardado_valor: float = 0.0,
     meta_guardar_valor: float = 0.0,
     on_separar_agora: Callable | None = None,
-    # Slide 1: Caixa Livre / Prazeres
+    # Parâmetros legados mantidos por compatibilidade (Caixa Livre agora é card fixo)
     caixa_livre_valor: float = 0.0,
     caixa_livre_teto: float = 0.0,
     travar_pelo_pior_dia: bool = False,
     sugestao_guardar_pct: float | None = None,
     on_ver_detalhes_caixa: Callable | None = None,
-    # Slide 2: Pendências & Alertas
+    # Slide 1: Pendências & Alertas
     pendencias_qtd: int = 0,
     pendencias_valor: float = 0.0,
     pendencias_resumo: str | None = None,
@@ -376,27 +411,26 @@ def build_mini_dashboards_carousel(
     slide_inicial: int = 0,
     privacy_hidden: bool = False,
     is_dark: bool = True,
+    is_loading: bool = False,
     tokens: dict[str, Any] | None = None,
+    height: int | None = None,
     on_slide_change: Callable[[int], Any] | None = None,
 ) -> ft.Container:
     """
-    Card 'Carrossel Clicável de Mini-Dashboards' com 3 slides reais e controles
-    de navegação `<`, `>` e 3 bolinhas indicadoras (`• • •`).
+    Card 'Carrossel Clicável de Mini-Dashboards' com 2 slides reais e controles
+    de navegação `<`, `>` e 2 bolinhas indicadoras (`• •`):
+      - Slide 0: Meta: Guardar (Liberdade) + "Separar agora"
+      - Slide 1: Pendências & Alertas + "Revisar faturas"
     Expõe no controle retornado: `.slide_index`, `.slide_title`, `.set_slide(idx)`,
     `.next_slide()`, `.prev_slide()`.
     """
     tk = resolver_tokens_desktop(is_dark=is_dark, tokens=tokens)
-    cor_destaque_texto = tk["PRIMARY"] if is_dark else tk["ON_PRIMARY_CONTAINER"]
     cor_alerta_texto = tk["SECONDARY"] if is_dark else tk["ON_SECONDARY_CONTAINER"]
 
     v_guardado = _num(guardado_valor)
     v_meta = max(0.0, _num(meta_guardar_valor))
     pct_meta = (v_guardado / v_meta * 100.0) if v_meta > 0.005 else (100.0 if v_guardado > 0.005 else 0.0)
     faltam_meta = max(0.0, v_meta - v_guardado)
-
-    v_livre = _num(caixa_livre_valor)
-    v_teto_livre = max(0.0, _num(caixa_livre_teto))
-    pct_disp = (max(0.0, v_livre) / v_teto_livre * 100.0) if v_teto_livre > 0.005 else 0.0
 
     n_pend = max(0, int(pendencias_qtd or 0))
     v_pend = max(0.0, _num(pendencias_valor))
@@ -500,58 +534,8 @@ def build_mini_dashboards_carousel(
         ],
     )
 
-    # Slide 1 — Caixa Livre / Prazeres
-    dicas_slide1: list[str] = []
-    if travar_pelo_pior_dia:
-        dicas_slide1.append("Trava pelo Pior Dia ativa")
-    if sugestao_guardar_pct is not None:
-        dicas_slide1.append(f"Sugestão: guardar {int(round(_num(sugestao_guardar_pct)))}%")
-
-    controles_s1_info: list[ft.Control] = [
-        _barra_progresso(pct_disp / 100.0, tk["PRIMARY"], tk["SURFACE_ALT"], altura=8),
-        ft.Row(
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=GUTTER_SM,
-            controls=[
-                ft.Text(
-                    f"{_fmt(v_livre, privacy_hidden)} livres de {_fmt(v_teto_livre, privacy_hidden)}",
-                    size=13,
-                    color=tk["TEXT_MUTED"],
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                    expand=True,
-                ),
-                ft.Text(
-                    f"{pct_disp:.0f}% disponível",
-                    size=12,
-                    weight=ft.FontWeight.W_600,
-                    color=cor_destaque_texto,
-                ),
-            ],
-        ),
-    ]
-    if dicas_slide1:
-        controles_s1_info.append(
-            ft.Text(
-                " · ".join(dicas_slide1),
-                size=11,
-                color=tk["TEXT_MUTED"],
-                max_lines=1,
-                overflow=ft.TextOverflow.ELLIPSIS,
-            )
-        )
-
+    # Slide 1 — Pendências & Alertas
     slide_1 = ft.Column(
-        spacing=GUTTER_MD,
-        controls=[
-            ft.Column(spacing=GUTTER_SM, controls=controles_s1_info),
-            _btn_primario("Ver detalhes", on_ver_detalhes_caixa),
-        ],
-    )
-
-    # Slide 2 — Pendências & Alertas
-    slide_2 = ft.Column(
         spacing=GUTTER_MD,
         controls=[
             ft.Column(
@@ -585,8 +569,34 @@ def build_mini_dashboards_carousel(
         ],
     )
 
-    slides = [slide_0, slide_1, slide_2]
-    estado = {"idx": int(slide_inicial or 0) % 3}
+    if is_loading:
+        slide_skeleton = ft.Column(
+            spacing=GUTTER_MD,
+            controls=[
+                ft.Column(
+                    spacing=GUTTER_SM,
+                    controls=[
+                        ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            spacing=GUTTER_SM,
+                            controls=[
+                                skeleton_box(tk, width=148, height=24, border_radius=RADIUS_SM, is_dark=is_dark),
+                                skeleton_box(tk, width=44, height=20, border_radius=RADIUS_FULL, is_dark=is_dark),
+                            ],
+                        ),
+                        skeleton_box(tk, height=8, border_radius=RADIUS_FULL, is_dark=is_dark),
+                        skeleton_box(tk, width=180, height=12, border_radius=RADIUS_SM, is_dark=is_dark),
+                    ],
+                ),
+                skeleton_box(tk, height=40, border_radius=RADIUS_MD, is_dark=is_dark),
+            ],
+        )
+        slides = [slide_skeleton, slide_skeleton]
+    else:
+        slides = [slide_0, slide_1]
+    total_slides = len(slides)
+    estado = {"idx": int(slide_inicial or 0) % total_slides}
 
     titulo_txt = ft.Text(
         _SLIDE_TITLES[estado["idx"]],
@@ -605,12 +615,15 @@ def build_mini_dashboards_carousel(
             border_radius=RADIUS_FULL,
             bgcolor=tk["PRIMARY"] if i == estado["idx"] else tk["OUTLINE_VARIANT"],
         )
-        for i in range(3)
+        for i in range(total_slides)
     ]
 
     corpo_host = ft.Container(content=slides[estado["idx"]])
+    altura_segura = int(height) if (isinstance(height, (int, float)) and math.isfinite(height) and height > 0) else None
 
     card = ft.Container(
+        data="desktop_mini_dashboards_carousel",
+        height=altura_segura,
         bgcolor=tk["SURFACE"],
         border_radius=RADIUS_LG,
         border=borda(1, tk["BORDER"]),
@@ -619,7 +632,7 @@ def build_mini_dashboards_carousel(
     )
 
     def _aplicar_slide(idx: int, notificar: bool = True) -> None:
-        novo = int(idx) % 3
+        novo = int(idx) % total_slides
         estado["idx"] = novo
         titulo_txt.value = _SLIDE_TITLES[novo]
         for i, dot in enumerate(dots):
@@ -656,6 +669,11 @@ def build_mini_dashboards_carousel(
 
     card.content = ft.Column(
         spacing=GUTTER_MD,
+        alignment=(
+            ft.MainAxisAlignment.SPACE_BETWEEN
+            if altura_segura is not None
+            else ft.MainAxisAlignment.START
+        ),
         controls=[
             ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -688,17 +706,235 @@ def build_mini_dashboards_carousel(
 
 
 # =============================================================================
-# 3. COLUNA COMBINADA (5/12)
+# 3. CARD FIXO INFERIOR — CAIXA LIVRE / PRAZERES
+# =============================================================================
+def build_caixa_livre_prazeres_card(
+    *,
+    caixa_livre_valor: float = 0.0,
+    caixa_livre_teto: float = 0.0,
+    ja_gasto_valor: float = 0.0,
+    travar_pelo_pior_dia: bool = False,
+    privacy_hidden: bool = False,
+    is_dark: bool = True,
+    is_loading: bool = False,
+    tokens: dict[str, Any] | None = None,
+    height: int | None = None,
+    on_ver_detalhes: Callable | None = None,
+) -> ft.Container:
+    """
+    Card fixo 'Caixa Livre / Prazeres' exibido na coluna direita (5/12) da Faixa 4,
+    nivelado com Seus 6 Potes.
+    """
+    tk = resolver_tokens_desktop(is_dark=is_dark, tokens=tokens)
+    cor_link = tk["PRIMARY"] if is_dark else tk["ON_PRIMARY_CONTAINER"]
+    altura_segura = int(height) if (isinstance(height, (int, float)) and math.isfinite(height) and height > 0) else None
+
+    v_livre = _num(caixa_livre_valor)
+    v_teto = max(0.0, _num(caixa_livre_teto))
+    v_gasto = max(0.0, _num(ja_gasto_valor))
+    if v_teto > 0.005:
+        pct_disp = max(0.0, min(100.0, (max(0.0, v_livre) / v_teto) * 100.0))
+    else:
+        pct_disp = 100.0 if v_livre > 0.005 else 0.0
+
+    cor_barra = tk["ERROR"] if v_livre < -0.005 else tk["PRIMARY"]
+    cor_valor = tk["ERROR"] if v_livre < -0.005 else tk["TEXT_PRIMARY"]
+    badge_bg = tk["ERROR_CONTAINER"] if v_livre < -0.005 else tk["PRIMARY_CONTAINER"]
+    badge_fg = tk["ON_ERROR_CONTAINER"] if v_livre < -0.005 else tk["ON_PRIMARY_CONTAINER"]
+    badge_txt = "Em déficit" if v_livre < -0.005 else f"{pct_disp:.0f}% disponível"
+
+    trava_txt = "Travar pelo Pior Dia: ativo" if travar_pelo_pior_dia else "Travar pelo Pior Dia: livre"
+
+    link_detalhes = ft.Container(
+        ink=callable(on_ver_detalhes),
+        border_radius=RADIUS_SM,
+        padding=pad(h=4, v=2),
+        on_click=(lambda e: _invocar(on_ver_detalhes, e)) if callable(on_ver_detalhes) else None,
+        content=ft.Text(
+            "Ver detalhes ›",
+            size=12,
+            weight=ft.FontWeight.W_600,
+            color=cor_link,
+        ),
+    )
+
+    if is_loading:
+        return ft.Container(
+            data="desktop_caixa_livre_prazeres_card",
+            height=altura_segura,
+            bgcolor=tk["SURFACE"],
+            border_radius=RADIUS_LG,
+            border=borda(1, tk["BORDER"]),
+            shadow=_sombra_card(is_dark),
+            padding=pad(all_=GUTTER_LG),
+            content=ft.Column(
+                spacing=GUTTER_MD,
+                alignment=(
+                    ft.MainAxisAlignment.SPACE_BETWEEN
+                    if altura_segura is not None
+                    else ft.MainAxisAlignment.START
+                ),
+                controls=[
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=GUTTER_SM,
+                        controls=[
+                            ft.Text(
+                                "Caixa Livre / Prazeres",
+                                size=15,
+                                weight=ft.FontWeight.W_600,
+                                color=tk["TEXT_PRIMARY"],
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                                expand=True,
+                            ),
+                            skeleton_box(tk, width=78, height=20, border_radius=RADIUS_FULL, is_dark=is_dark),
+                        ],
+                    ),
+                    skeleton_box(tk, width=170, height=24, border_radius=RADIUS_SM, is_dark=is_dark),
+                    skeleton_box(tk, height=8, border_radius=RADIUS_FULL, is_dark=is_dark),
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=GUTTER_SM,
+                        controls=[
+                            skeleton_box(tk, width=150, height=12, border_radius=RADIUS_SM, is_dark=is_dark),
+                            link_detalhes,
+                        ],
+                    ),
+                ],
+            ),
+        )
+
+    return ft.Container(
+        data="desktop_caixa_livre_prazeres_card",
+        height=altura_segura,
+        bgcolor=tk["SURFACE"],
+        border_radius=RADIUS_LG,
+        border=borda(1, tk["BORDER"]),
+        shadow=_sombra_card(is_dark),
+        padding=pad(all_=GUTTER_LG),
+        content=ft.Column(
+            spacing=GUTTER_MD,
+            alignment=(
+                ft.MainAxisAlignment.SPACE_BETWEEN
+                if altura_segura is not None
+                else ft.MainAxisAlignment.START
+            ),
+            controls=[
+                ft.Row(
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=GUTTER_SM,
+                    controls=[
+                        ft.Text(
+                            "Caixa Livre / Prazeres",
+                            size=15,
+                            weight=ft.FontWeight.W_600,
+                            color=tk["TEXT_PRIMARY"],
+                            max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                            expand=True,
+                        ),
+                        ft.Container(
+                            bgcolor=badge_bg,
+                            border_radius=RADIUS_FULL,
+                            padding=pad(h=10, v=3),
+                            content=ft.Text(
+                                badge_txt,
+                                size=11,
+                                weight=ft.FontWeight.W_600,
+                                color=badge_fg,
+                            ),
+                        ),
+                    ],
+                ),
+                ft.Row(
+                    spacing=6,
+                    vertical_alignment=ft.CrossAxisAlignment.END,
+                    controls=[
+                        ft.Text(
+                            f"{_fmt(v_livre, privacy_hidden)} livres",
+                            size=22,
+                            weight=ft.FontWeight.BOLD,
+                            color=cor_valor,
+                            max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                        ),
+                        ft.Text(
+                            f"de {_fmt(v_teto, privacy_hidden)}",
+                            size=12,
+                            color=tk["TEXT_MUTED"],
+                            max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                            expand=True,
+                        ),
+                    ],
+                ),
+                _barra_progresso(pct_disp / 100.0, cor_barra, tk["SURFACE_ALT"], altura=8),
+                ft.Row(
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=GUTTER_SM,
+                    controls=[
+                        ft.Text(
+                            f"Já gasto: {_fmt(v_gasto, privacy_hidden)} · {trava_txt}",
+                            size=11.5,
+                            color=tk["TEXT_MUTED"],
+                            max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                            expand=True,
+                        ),
+                        link_detalhes,
+                    ],
+                ),
+            ],
+        ),
+    )
+
+
+# =============================================================================
+# 4. COLUNA OPERACIONAL FAIXA 2 (5/12) E COLUNA CONTROLE FAIXA 4 (5/12)
 # =============================================================================
 def build_desktop_operacional_column(
     *,
     faturas_card: ft.Control,
-    carousel_card: ft.Control,
+    transacoes_card: ft.Control | None = None,
+    carousel_card: ft.Control | None = None,
+    caixa_livre_card: ft.Control | None = None,
     col: dict[str, int] | None = None,
 ) -> ft.Column:
-    """Empilha os 2 cards operacionais na coluna esquerda (5/12) da Faixa 2."""
+    """
+    Empilha os cards operacionais na coluna esquerda (5/12) da Faixa 2:
+    Faturas & Contas Próximas no topo + Transações Recentes roláveis abaixo.
+    """
+    if transacoes_card is not None:
+        controles = [c for c in (faturas_card, transacoes_card) if c is not None]
+    else:
+        controles = [c for c in (faturas_card, carousel_card, caixa_livre_card) if c is not None]
     return ft.Column(
+        data="desktop_faixa2_operacional_col",
         col=col or {"xs": 12, "lg": 5},
         spacing=GUTTER_LG,
-        controls=[faturas_card, carousel_card],
+        controls=controles,
+    )
+
+
+def build_desktop_controle_estrategico_column(
+    *,
+    carousel_card: ft.Control | None = None,
+    caixa_livre_card: ft.Control | None = None,
+    col: dict[str, int] | None = None,
+) -> ft.Column:
+    """
+    Empilha Meta: Guardar (Liberdade) (carrossel 2 slides) + Caixa Livre / Prazeres
+    na coluna direita (5/12) da Faixa 4, nivelada com Seus 6 Potes.
+    """
+    controles = [c for c in (carousel_card, caixa_livre_card) if c is not None]
+    return ft.Column(
+        data="desktop_faixa4_controle_col",
+        col=col or {"xs": 12, "lg": 5},
+        spacing=GUTTER_LG,
+        controls=controles,
     )

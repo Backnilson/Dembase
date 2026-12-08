@@ -175,7 +175,7 @@ def salvar_config_dinamica_db(
 ) -> dict:
     """Persiste as configurações dinâmicas dos potes e Caixa Livre no banco."""
     try:
-        return db.salvar_config_dinamica_potes_mes(
+        res = db.salvar_config_dinamica_potes_mes(
             mes,
             ano,
             pct_investimento=pct_investimento,
@@ -186,6 +186,8 @@ def salvar_config_dinamica_db(
             dias_aporte_preferidos=dias_aporte_preferidos,
             extras_dispensados=extras_dispensados,
         )
+        db.invalidar_cache("dashboard")
+        return res
     except Exception:
         return {}
 
@@ -205,6 +207,7 @@ def salvar_pct_investimento_db(mes: int, ano: int, pct_investimento: float) -> N
     """Persiste no banco a proporção do Caixa Livre (Liberdade vs Prazeres) para o mês."""
     try:
         db.salvar_config_caixa_livre_mes(mes, ano, round(max(0.0, min(100.0, float(pct_investimento))), 1))
+        db.invalidar_cache("dashboard")
     except Exception:
         pass
 
@@ -235,7 +238,10 @@ def salvar_configuracao(
         for i, p_dec in zip(itens, percs_dec)
     ]
     try:
-        return P.potes_de_registros(db.salvar_potes(payload, mes=mes, ano=ano))
+        res = P.potes_de_registros(db.salvar_potes(payload, mes=mes, ano=ano))
+        db.invalidar_cache("potes")
+        db.invalidar_cache("dashboard")
+        return res
     except Exception as ex:
         # Última barreira: o banco também rejeita configurações divergentes
         raise P.ErroPotes([_mensagem_banco(ex)]) from ex

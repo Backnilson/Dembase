@@ -18,6 +18,7 @@ import flet as ft
 
 from core import theme as T
 from core.constants import formatar_moeda
+from core.loading import skeleton_box
 from core.theme import (
     GUTTER_LG,
     GUTTER_MD,
@@ -164,6 +165,7 @@ def build_desktop_kpi_strip(
     protegido_texto: str = "Protegido · contas fixas reservadas",
     privacy_hidden: bool = False,
     is_dark: bool = True,
+    is_loading: bool = False,
     tokens: dict[str, Any] | None = None,
     on_click_livre: Callable | None = None,
     on_click_receitas: Callable | None = None,
@@ -230,6 +232,57 @@ def build_desktop_kpi_strip(
     if not privacy_hidden and v_livre < -0.005:
         cor_rodape_livre = tk["ERROR"]
 
+    valor_livre_ctrl: ft.Control = (
+        skeleton_box(tk, width=156, height=28, border_radius=RADIUS_SM, is_dark=is_dark)
+        if is_loading
+        else ft.Text(
+            _fmt_moeda(v_livre, privacy_hidden),
+            size=28,
+            weight=ft.FontWeight.BOLD,
+            color=cor_valor_livre,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+    )
+
+    rodape_livre_ctrl: ft.Control = (
+        ft.Row(
+            spacing=6,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                skeleton_box(tk, width=14, height=14, border_radius=RADIUS_FULL, is_dark=is_dark),
+                ft.Text(
+                    "Carregando...",
+                    size=12,
+                    color=tk["TEXT_MUTED"],
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                    expand=True,
+                ),
+            ],
+        )
+        if is_loading
+        else ft.Row(
+            spacing=6,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Icon(
+                    ft.Icons.VERIFIED_USER_OUTLINED,
+                    size=15,
+                    color=cor_rodape_livre,
+                ),
+                ft.Text(
+                    str(protegido_texto or "Protegido · contas fixas reservadas"),
+                    size=12,
+                    color=cor_rodape_livre,
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                    expand=True,
+                ),
+            ],
+        )
+    )
+
     kpi_livre = ft.Container(
         col=col_kpi,
         height=card_height,
@@ -238,9 +291,9 @@ def build_desktop_kpi_strip(
         border=borda(1, T.cor_com_opacidade(tk["PRIMARY"], 0.40)),
         shadow=sombra,
         padding=pad(all_=GUTTER_LG),
-        ink=callable(on_click_livre),
-        on_click=(lambda e: _invocar(on_click_livre, e)) if callable(on_click_livre) else None,
-        tooltip="Ver detalhes de Caixa Livre e blindagem do Pior Dia" if callable(on_click_livre) else None,
+        ink=(not is_loading) and callable(on_click_livre),
+        on_click=(lambda e: _invocar(on_click_livre, e)) if ((not is_loading) and callable(on_click_livre)) else None,
+        tooltip="Ver detalhes de Caixa Livre e blindagem do Pior Dia" if ((not is_loading) and callable(on_click_livre)) else None,
         content=ft.Column(
             spacing=GUTTER_SM,
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -280,33 +333,8 @@ def build_desktop_kpi_strip(
                         ),
                     ],
                 ),
-                ft.Text(
-                    _fmt_moeda(v_livre, privacy_hidden),
-                    size=28,
-                    weight=ft.FontWeight.BOLD,
-                    color=cor_valor_livre,
-                    max_lines=1,
-                    overflow=ft.TextOverflow.ELLIPSIS,
-                ),
-                ft.Row(
-                    spacing=6,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    controls=[
-                        ft.Icon(
-                            ft.Icons.VERIFIED_USER_OUTLINED,
-                            size=15,
-                            color=cor_rodape_livre,
-                        ),
-                        ft.Text(
-                            str(protegido_texto or "Protegido · contas fixas reservadas"),
-                            size=12,
-                            color=cor_rodape_livre,
-                            max_lines=1,
-                            overflow=ft.TextOverflow.ELLIPSIS,
-                            expand=True,
-                        ),
-                    ],
-                ),
+                valor_livre_ctrl,
+                rodape_livre_ctrl,
             ],
         ),
     )
@@ -323,6 +351,29 @@ def build_desktop_kpi_strip(
         cor_icone_bg: str,
         on_click: Callable | None,
     ) -> ft.Container:
+        valor_ctrl: ft.Control = (
+            skeleton_box(tk, width=136, height=28, border_radius=RADIUS_SM, is_dark=is_dark)
+            if is_loading
+            else ft.Text(
+                _fmt_moeda(valor, privacy_hidden),
+                size=28,
+                weight=ft.FontWeight.BOLD,
+                color=cor_valor,
+                max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            )
+        )
+        legenda_ctrl: ft.Control = (
+            skeleton_box(tk, width=104, height=12, border_radius=RADIUS_SM, is_dark=is_dark)
+            if is_loading
+            else ft.Text(
+                legenda,
+                size=12,
+                color=tk["TEXT_MUTED"],
+                max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS,
+            )
+        )
         return ft.Container(
             col=col_kpi,
             height=card_height,
@@ -331,8 +382,8 @@ def build_desktop_kpi_strip(
             border=borda(1, tk["BORDER"]),
             shadow=sombra,
             padding=pad(all_=GUTTER_LG),
-            ink=callable(on_click),
-            on_click=(lambda e: _invocar(on_click, e)) if callable(on_click) else None,
+            ink=(not is_loading) and callable(on_click),
+            on_click=(lambda e: _invocar(on_click, e)) if ((not is_loading) and callable(on_click)) else None,
             content=ft.Column(
                 spacing=GUTTER_SM,
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -354,21 +405,8 @@ def build_desktop_kpi_strip(
                             _icone_box(icone, cor_valor, cor_icone_bg),
                         ],
                     ),
-                    ft.Text(
-                        _fmt_moeda(valor, privacy_hidden),
-                        size=28,
-                        weight=ft.FontWeight.BOLD,
-                        color=cor_valor,
-                        max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                    ),
-                    ft.Text(
-                        legenda,
-                        size=12,
-                        color=tk["TEXT_MUTED"],
-                        max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                    ),
+                    valor_ctrl,
+                    legenda_ctrl,
                 ],
             ),
         )

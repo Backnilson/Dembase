@@ -366,6 +366,10 @@ def marcar_inbox_aprovado(
             .execute()
         )
         invalidar_cache_inbox()
+        try:
+            db.invalidar_cache("dashboard")
+        except Exception:
+            pass
         return True
     except Exception as ex:
         print(f"[InboxService] Erro ao marcar inbox aprovado ({inbox_id}): {ex}")
@@ -387,6 +391,10 @@ def descartar_inbox(inbox_id: str) -> bool:
             .execute()
         )
         invalidar_cache_inbox()
+        try:
+            db.invalidar_cache("dashboard")
+        except Exception:
+            pass
         return True
     except Exception as ex:
         print(f"[InboxService] Erro ao descartar inbox ({inbox_id}): {ex}")

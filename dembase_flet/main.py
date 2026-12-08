@@ -113,6 +113,23 @@ async def main(page: ft.Page):
     page.title   = "DemBase Finanças"
     page.padding = 0
 
+    # Ícone oficial do DemBase na barra de título da janela (modo desktop)
+    if not getattr(page, "web", False) and getattr(page, "platform", None) not in (
+        ft.PagePlatform.ANDROID,
+        ft.PagePlatform.IOS,
+    ):
+        try:
+            import os as _os
+            _icon_path = _os.path.join(
+                _os.path.dirname(_os.path.abspath(__file__)),
+                "assets",
+                "icons",
+                "icon-192.png",
+            )
+            page.window.icon = _icon_path if _os.path.exists(_icon_path) else "icons/icon-192.png"
+        except Exception:
+            pass
+
     # Captura a rota inicial (ex.: atalho PWA/web para /voz) antes da Splash Screen
     _rota_inicial_raw = getattr(page, "route", None) or "/"
     _path_inicial, _ = separar_rota(_rota_inicial_raw)

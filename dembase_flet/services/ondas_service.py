@@ -1511,6 +1511,12 @@ def salvar_alocacao_manual_onda(
     else:
         alocs[chave] = alvo
     db.salvar_ondas_config_mes(int(ano), int(mes), alocacoes_manuais=alocs, page=page)
+    if hasattr(db, "invalidar_cache"):
+        try:
+            db.invalidar_cache("ondas")
+            db.invalidar_cache("dashboard")
+        except Exception:
+            pass
     return True
 
 
@@ -1530,6 +1536,12 @@ def salvar_config_ponte_virada(
         ponte_virada_dias=_clamp_dias_ponte(dias),
         page=page,
     )
+    if hasattr(db, "invalidar_cache"):
+        try:
+            db.invalidar_cache("ondas")
+            db.invalidar_cache("dashboard")
+        except Exception:
+            pass
     return True
 
 
@@ -1544,7 +1556,7 @@ def reservar_em_dembox_ponte(
     data_aporte: str | None = None,
 ) -> dict:
     """Cria/reutiliza de forma idempotente a DemBox Ponte da semana alvo e injeta o aporte Pago."""
-    return db.garantir_dembox_ponte(
+    res = db.garantir_dembox_ponte(
         ano=int(ano),
         mes=int(mes),
         onda_destino_id=str(onda_destino_id),
@@ -1553,6 +1565,13 @@ def reservar_em_dembox_ponte(
         conta_id=conta_id,
         data_aporte=data_aporte,
     )
+    if hasattr(db, "invalidar_cache"):
+        for tipo_cache in ("caixinhas", "resumo_caixinhas", "dashboard", "calendario", "potes_resumo"):
+            try:
+                db.invalidar_cache(tipo_cache)
+            except Exception:
+                pass
+    return res
 
 
 def abastecer_dembox_direto(

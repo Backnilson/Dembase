@@ -25,11 +25,16 @@ import random
 import asyncio
 
 from calendar import monthrange
+from datetime import date, datetime
 
 import flet as ft
 from core import nav_guard
 from core import auth_flow
-from core.loading import PLACEHOLDER_CARREGANDO, finalizar_placeholders
+from core.loading import (
+    PLACEHOLDER_CARREGANDO,
+    construir_card_erro_dashboard,
+    finalizar_placeholders,
+)
 
 from core import theme as T
 
@@ -951,23 +956,70 @@ def extrair_faturas_contas_desktop(
     }
 
 
+def _normalizar_data_ui(valor) -> date | None:
+    """Normaliza str ISO, DD/MM/YYYY, date ou datetime (com/sem tz) para date puro."""
+    if valor is None:
+        return None
+    if isinstance(valor, datetime):
+        return valor.date()
+    if isinstance(valor, date):
+        return valor
+    s = str(valor).strip()
+    if not s:
+        return None
+    if len(s) >= 10 and s[4] == "-" and s[7] == "-":
+        try:
+            return date.fromisoformat(s[:10])
+        except ValueError:
+            return None
+    if len(s) >= 10 and s[2] == "/" and s[5] == "/":
+        try:
+            return datetime.strptime(s[:10], "%d/%m/%Y").date()
+        except ValueError:
+            return None
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).date()
+    except ValueError:
+        return None
+
+
 def extrair_transacoes_recentes_desktop(
     pacote_cal_data: dict | None,
     ultimo_pacote: dict | None = None,
     limite: int = 5,
+    hoje_ref: date | None = None,
 ) -> list[dict]:
     """
-    Extrai os `limite` lançamentos mais recentes do período (ordenados por data desc),
-    sem hardcode, a partir dos dados já carregados no calendário/pacote.
+    Extrai os `limite` lançamentos mais recentes já ocorridos (`data <= hoje`)
+    dentro do período (ordenados por `data DESC`, desempate por `created_at DESC` / `id DESC`),
+    normalizando datas mistas (`str` ISO, `date`, `datetime` com/sem tz) sem hardcode e
+    excluindo agendamentos/datas futuras.
     """
+    hoje_alvo = _normalizar_data_ui(hoje_ref) or hoje()
     itens: list[dict] = []
     vistos: set[str] = set()
 
+    def _chave_ordem(x: dict) -> tuple[str, str, str]:
+        return (
+            str(x.get("data") or "")[:10],
+            str(x.get("created_at") or x.get("criado_em") or ""),
+            str(x.get("id") or ""),
+        )
+
     if isinstance(ultimo_pacote, dict) and isinstance(ultimo_pacote.get("transacoes_recentes"), list):
         for l in ultimo_pacote["transacoes_recentes"]:
-            if isinstance(l, dict):
-                itens.append(dict(l))
+            if not isinstance(l, dict):
+                continue
+            dt_obj = _normalizar_data_ui(l.get("data"))
+            if dt_obj is None or dt_obj > hoje_alvo:
+                continue
+            it_cp = dict(l)
+            it_cp["data"] = dt_obj.isoformat()
+            if not it_cp.get("conta_nome") and it_cp.get("conta_ou_cartao"):
+                it_cp["conta_nome"] = it_cp["conta_ou_cartao"]
+            itens.append(it_cp)
         if itens:
+            itens.sort(key=_chave_ordem, reverse=True)
             return itens[:limite]
 
     if isinstance(pacote_cal_data, dict):
@@ -976,13 +1028,18 @@ def extrair_transacoes_recentes_desktop(
         for info_dia in dias_list:
             if not isinstance(info_dia, dict):
                 continue
-            dt_k = str(info_dia.get("data") or "")[:10]
+            dt_k = _normalizar_data_ui(info_dia.get("data"))
+            dt_k_iso = dt_k.isoformat() if dt_k else ""
             if info_dia.get("no_periodo_filtro") is False:
                 continue
             for idx_l, l in enumerate(info_dia.get("lancamentos") or []):
                 if not isinstance(l, dict):
                     continue
-                lid = str(l.get("id") or f"{dt_k}-{idx_l}-{l.get('descricao', '')}-{l.get('valor', 0)}")
+                dt_obj = _normalizar_data_ui(l.get("data")) or dt_k
+                if dt_obj is None or dt_obj > hoje_alvo:
+                    continue
+                dt_iso = dt_obj.isoformat()
+                lid = str(l.get("id") or f"{dt_k_iso or dt_iso}-{idx_l}-{l.get('descricao', '')}-{l.get('valor', 0)}")
                 if lid in vistos:
                     continue
                 vistos.add(lid)
@@ -1003,7 +1060,6 @@ def extrair_transacoes_recentes_desktop(
                     or l.get("forma_movimentacao")
                     or ("DemBox" if l.get("caixinha_id") else "Conta")
                 ).strip()
-                dt_iso = str(l.get("data") or dt_k or "")[:10]
                 data_br = formatar_data_br(dt_iso)[:5] if dt_iso else "--/--"
                 cor = str(
                     l.get("categoria_cor")
@@ -1016,6 +1072,9 @@ def extrair_transacoes_recentes_desktop(
                     "descricao": titulo,
                     "data": dt_iso,
                     "data_br": data_br,
+                    "created_at": str(l.get("created_at") or l.get("criado_em") or ""),
+                    "conta_nome": str(l.get("conta_nome") or "").strip() or origem,
+                    "cartao_nome": str(l.get("cartao_nome") or "").strip(),
                     "conta_ou_cartao": origem,
                     "subtitulo": f"{data_br} · {origem}",
                     "valor": round(val, 2),
@@ -1024,7 +1083,7 @@ def extrair_transacoes_recentes_desktop(
                     "neutro_caixinha": bool(l.get("neutro_caixinha")),
                 })
 
-    itens.sort(key=lambda x: (str(x.get("data") or ""), str(x.get("id") or "")), reverse=True)
+    itens.sort(key=_chave_ordem, reverse=True)
     return itens[:limite]
 
 
@@ -1241,7 +1300,7 @@ def montar_estado_dashboard_desktop(
     )
 
     demboxes_info = extrair_demboxes_desktop(r_caixinhas, r_potes_ui)
-    transacoes_rec = extrair_transacoes_recentes_desktop(cal_d, pac_d, limite=5)
+    transacoes_rec = extrair_transacoes_recentes_desktop(cal_d, pac_d, limite=15)
 
     hist_lista = list(historico_12m) if isinstance(historico_12m, list) and historico_12m else list(pac_d.get("balanco_6_meses") or [])
 
@@ -1315,7 +1374,9 @@ def construir_dashboard_desktop(
     from views.widgets.desktop_operacional_cards import (
         build_faturas_contas_card,
         build_mini_dashboards_carousel,
+        build_caixa_livre_prazeres_card,
         build_desktop_operacional_column,
+        build_desktop_controle_estrategico_column,
     )
     from views.widgets.desktop_categorias_demboxes import (
         build_categorias_mes_card,
@@ -1325,10 +1386,19 @@ def construir_dashboard_desktop(
     from views.widgets.desktop_estrategico_historico import (
         build_seis_potes_card,
         build_transacoes_recentes_card,
-        build_desktop_estrategico_row,
         build_historico_financeiro_card,
         build_desktop_footer,
     )
+    import inspect as _inspect
+
+    def _filtrar_kwargs(fn, kw: dict) -> dict:
+        try:
+            params = _inspect.signature(fn).parameters
+            if any(p.kind == _inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                return kw
+            return {k: v for k, v in kw.items() if k in params}
+        except Exception:
+            return kw
 
     est = estado_desktop if isinstance(estado_desktop, dict) else {}
     cbs = callbacks if isinstance(callbacks, dict) else {}
@@ -1340,6 +1410,53 @@ def construir_dashboard_desktop(
         alvo_tema = is_dark if is_dark is not None else page
         tk = T.get_desktop_tokens(alvo_tema)
     dark_flag = bool(tk.get("is_dark", True)) if is_dark is None else bool(is_dark)
+    is_loading = bool(est.get("carregando", False))
+    error_msg = str(est.get("error_msg") or "").strip()
+    tem_dados = bool(est.get("tem_dados", False))
+
+    pg_w = float(getattr(page, "width", 1280) or 1280)
+    largura_max = 1240 if pg_w >= 1520 else None
+
+    # ── ESTADO DE ERRO REAL (nunca finge saldo R$ 0,00) ──────────────────────
+    footer_card = build_desktop_footer(
+        on_gerenciar_click=cbs.get("on_gerenciar_home"),
+        tokens=tk,
+        is_dark=dark_flag,
+    )
+    error_card: ft.Control | None = None
+    if error_msg and not is_loading:
+        error_card = construir_card_erro_dashboard(
+            error_msg,
+            on_retry=cbs.get("on_retry"),
+            is_dark=dark_flag,
+            tokens=tk,
+        )
+        if not tem_dados:
+            wrapper_erro = ft.Container(
+                data="desktop_dashboard_root",
+                alignment=ft.Alignment(0, -1),
+                padding=pad(h=4, v=4),
+                content=ft.Container(
+                    width=largura_max,
+                    content=ft.Column(
+                        spacing=20,
+                        controls=[error_card, footer_card],
+                    ),
+                ),
+            )
+            wrapper_erro.error_card = error_card
+            wrapper_erro.kpi_strip = None
+            wrapper_erro.faturas_card = None
+            wrapper_erro.carousel_card = None
+            wrapper_erro.caixa_livre_card = None
+            wrapper_erro.calendario_card = None
+            wrapper_erro.categorias_card = None
+            wrapper_erro.demboxes_card = None
+            wrapper_erro.potes_card = None
+            wrapper_erro.transacoes_card = None
+            wrapper_erro.historico_card = None
+            wrapper_erro.footer_card = footer_card
+            return wrapper_erro
 
     # ── FAIXA 1: 4 KPIs (sempre no topo — locked) ─────────────────────────────
     kpi_strip = build_desktop_kpi_strip(
@@ -1354,6 +1471,7 @@ def construir_dashboard_desktop(
         protegido_texto=str(est.get("protegido_texto") or "Protegido · contas fixas reservadas"),
         privacy_hidden=privacy_hidden,
         is_dark=dark_flag,
+        is_loading=is_loading,
         tokens=tk,
         on_click_livre=cbs.get("on_click_livre"),
         on_click_receitas=cbs.get("on_click_receitas"),
@@ -1363,11 +1481,16 @@ def construir_dashboard_desktop(
         on_click_modo=cbs.get("on_click_modo"),
     )
 
-    faixas: list[ft.Control] = [kpi_strip]
-    if painel_sobra_control is not None:
+    faixas: list[ft.Control] = []
+    if error_card is not None:
+        faixas.append(error_card)
+    faixas.append(kpi_strip)
+    if (not is_loading) and (not error_msg) and painel_sobra_control is not None:
         faixas.append(painel_sobra_control)
 
     # ── FAIXA 2: Núcleo Operacional (5/12) + Calendário Financeiro (7/12) ────
+    # Esquerda (5/12): Faturas & Contas Próximas (topo) + Transações Recentes (abaixo, rolável)
+    # Direita  (7/12): Calendário Financeiro
     mostrar_faturas = bool(hab.get("faturas_contas", True))
     mostrar_foco = bool(hab.get("foco_dinamico", True))
 
@@ -1375,80 +1498,95 @@ def construir_dashboard_desktop(
         itens_proximas=list(est.get("faturas_proximas") or []),
         itens_abertas=list(est.get("faturas_todas_abertas") or []),
         aba_inicial="proximas",
-        max_itens=4,
+        max_itens=3,
         privacy_hidden=privacy_hidden,
         is_dark=dark_flag,
+        is_loading=is_loading,
         tokens=tk,
         on_ver_tudo=cbs.get("on_ver_faturas"),
         on_item_click=cbs.get("on_item_fatura_click"),
     )
 
-    qtd_p15 = int(est.get("qtd_pendencias_15d", 0) or 0)
-    tot_p15 = float(est.get("total_pendencias_15d", 0.0) or 0.0)
-    if qtd_p15 == 1:
-        resumo_pend = "1 fatura ou conta vence nos próximos 15 dias"
-    elif qtd_p15 > 1:
-        resumo_pend = f"{qtd_p15} faturas/contas vencem nos próximos 15 dias"
-    else:
-        resumo_pend = "Nenhuma fatura ou conta próxima do vencimento"
-
-    carousel_card = build_mini_dashboards_carousel(
-        guardado_valor=float(est.get("meta_liberdade_guardado", 0.0) or 0.0),
-        meta_guardar_valor=float(est.get("meta_liberdade_alvo", 0.0) or 0.0),
-        on_separar_agora=cbs.get("on_separar_agora"),
-        caixa_livre_valor=float(est.get("livre_gastar", 0.0) or 0.0),
-        caixa_livre_teto=float(est.get("prazeres_limite", 0.0) or 0.0),
-        travar_pelo_pior_dia=bool(est.get("travado_pior_dia", False)),
-        sugestao_guardar_pct=est.get("sugestao_guardar_pct"),
-        on_ver_detalhes_caixa=cbs.get("on_click_livre"),
-        pendencias_qtd=qtd_p15,
-        pendencias_valor=tot_p15,
-        pendencias_resumo=resumo_pend,
-        on_revisar_faturas=cbs.get("on_ver_faturas"),
-        slide_inicial=0,
-        privacy_hidden=privacy_hidden,
-        is_dark=dark_flag,
-        tokens=tk,
+    transacoes_card = build_transacoes_recentes_card(
+        **_filtrar_kwargs(
+            build_transacoes_recentes_card,
+            {
+                "transacoes": list(est.get("transacoes_recentes") or []),
+                "max_itens": 15,
+                "list_height": 248,
+                "privacy_hidden": privacy_hidden,
+                "is_dark": dark_flag,
+                "is_loading": is_loading,
+                "tokens": tk,
+                "on_ver_todas": cbs.get("on_ver_transacoes"),
+                "on_transacao_click": cbs.get("on_ver_transacoes"),
+                "col": None,
+            },
+        )
     )
+    if getattr(transacoes_card, "data", None) is None:
+        transacoes_card.data = "desktop_transacoes_recentes_card"
+
+    potes_lista_est = [p for p in (est.get("potes") or []) if isinstance(p, dict)]
+    base_mes_calc = round(
+        sum(max(0.0, float(p.get("previsto", p.get("limite", 0.0)) or 0.0)) for p in potes_lista_est[:6]),
+        2,
+    )
+    if base_mes_calc <= 0.005:
+        base_mes_calc = float(est.get("receitas", 0.0) or 0.0)
+    comprometido_calc = round(
+        sum(max(0.0, float(p.get("gasto", 0.0) or 0.0)) for p in potes_lista_est[:6]),
+        2,
+    )
+    if comprometido_calc <= 0.005:
+        comprometido_calc = float(est.get("despesas", 0.0) or 0.0)
 
     calendario_card = secao_calendario_dashboard(
-        page=page,
-        pacote_cal=est.get("pacote_cal") or {},
-        mes=int(est.get("mes") or hoje().month),
-        ano=int(est.get("ano") or hoje().year),
-        on_refresh=cbs.get("on_calendario_refresh"),
-        data_inicio=cbs.get("data_inicio"),
-        data_fim=cbs.get("data_fim"),
-        privacy_hidden=privacy_hidden,
-        tokens=tk,
+        **_filtrar_kwargs(
+            secao_calendario_dashboard,
+            {
+                "page": page,
+                "pacote_cal": est.get("pacote_cal") or {},
+                "mes": int(est.get("mes") or hoje().month),
+                "ano": int(est.get("ano") or hoje().year),
+                "on_refresh": cbs.get("on_calendario_refresh"),
+                "data_inicio": cbs.get("data_inicio"),
+                "data_fim": cbs.get("data_fim"),
+                "privacy_hidden": privacy_hidden,
+                "tokens": tk,
+                "is_loading": is_loading,
+                "base_mes": base_mes_calc,
+                "comprometido_mes": comprometido_calc,
+            },
+        )
     )
 
     controles_faixa2: list[ft.Control] = []
-    if mostrar_faturas and mostrar_foco:
+    if mostrar_faturas:
         col_op = build_desktop_operacional_column(
             faturas_card=faturas_card,
-            carousel_card=carousel_card,
+            transacoes_card=transacoes_card,
             col={"xs": 12, "lg": 5},
         )
         controles_faixa2.append(col_op)
         controles_faixa2.append(
             ft.Container(col={"xs": 12, "lg": 7}, content=calendario_card)
         )
-    elif mostrar_faturas or mostrar_foco:
-        unico_op = faturas_card if mostrar_faturas else carousel_card
-        controles_faixa2.append(
-            ft.Container(col={"xs": 12, "lg": 5}, content=unico_op)
+    else:
+        col_so_tx = ft.Column(
+            data="desktop_faixa2_operacional_col",
+            col={"xs": 12, "lg": 5},
+            spacing=16,
+            controls=[transacoes_card],
         )
+        controles_faixa2.append(col_so_tx)
         controles_faixa2.append(
             ft.Container(col={"xs": 12, "lg": 7}, content=calendario_card)
-        )
-    else:
-        controles_faixa2.append(
-            ft.Container(col={"xs": 12, "lg": 12}, content=calendario_card)
         )
 
     faixas.append(
         ft.ResponsiveRow(
+            data="desktop_faixa2_row",
             columns=12,
             spacing=16,
             run_spacing=16,
@@ -1461,16 +1599,25 @@ def construir_dashboard_desktop(
     demboxes_data = est.get("demboxes") if isinstance(est.get("demboxes"), dict) else {}
 
     categorias_card = build_categorias_mes_card(
-        categorias_despesas=list(est.get("despesas_por_categoria") or []),
-        categorias_receitas=list(est.get("receitas_por_categoria") or []),
-        total_despesas=float(est.get("despesas", 0.0) or 0.0),
-        total_receitas=float(est.get("receitas", 0.0) or 0.0),
-        modo_inicial="despesas",
-        top_n=5,
-        privacy_hidden=privacy_hidden,
-        is_dark=dark_flag,
-        tokens=tk,
-        on_categoria_click=cbs.get("on_categoria_click"),
+        **_filtrar_kwargs(
+            build_categorias_mes_card,
+            {
+                "categorias_despesas": list(est.get("despesas_por_categoria") or []),
+                "categorias_receitas": list(est.get("receitas_por_categoria") or []),
+                "total_despesas": float(est.get("despesas", 0.0) or 0.0),
+                "total_receitas": float(est.get("receitas", 0.0) or 0.0),
+                "modo_inicial": "despesas",
+                "top_n": 5,
+                "privacy_hidden": privacy_hidden,
+                "is_dark": dark_flag,
+                "is_loading": is_loading,
+                "tokens": tk,
+                "on_categoria_click": cbs.get("on_categoria_click"),
+                "page": page,
+                "mes": int(est.get("mes") or hoje().month),
+                "ano": int(est.get("ano") or hoje().year),
+            },
+        )
     )
 
     demboxes_card = build_meus_demboxes_card(
@@ -1482,6 +1629,7 @@ def construir_dashboard_desktop(
         pagina_inicial=0,
         privacy_hidden=privacy_hidden,
         is_dark=dark_flag,
+        is_loading=is_loading,
         tokens=tk,
         on_gerenciar_demboxes=cbs.get("on_gerenciar_demboxes"),
         on_abastecer=cbs.get("on_abastecer_dembox"),
@@ -1507,66 +1655,114 @@ def construir_dashboard_desktop(
             )
         )
 
-    # ── FAIXA 4: Seus 6 Potes (7/12) + Transações Recentes (5/12) ────────────
+    # ── FAIXA 4: Seus 6 Potes (7/12) + Meta: Guardar & Caixa Livre (5/12) ───
+    # Ambas as colunas niveladas na mesma altura final (408px: 212 + 16 + 180)
     mostrar_potes = bool(hab.get("seis_potes", True))
     potes_card = build_seis_potes_card(
-        potes=list(est.get("potes") or []),
-        mes_label=str(est.get("mes_nome_lower") or "este mês"),
-        privacy_hidden=privacy_hidden,
-        is_dark=dark_flag,
-        tokens=tk,
-        on_ajustar_metas=cbs.get("on_ajustar_metas"),
-        on_pote_click=cbs.get("on_pote_click"),
+        **_filtrar_kwargs(
+            build_seis_potes_card,
+            {
+                "potes": list(est.get("potes") or []),
+                "mes_label": str(est.get("mes_nome_lower") or "este mês"),
+                "privacy_hidden": privacy_hidden,
+                "is_dark": dark_flag,
+                "is_loading": is_loading,
+                "tokens": tk,
+                "height": 408,
+                "mostrar_rodape": True,
+                "on_ajustar_metas": cbs.get("on_ajustar_metas"),
+                "on_pote_click": cbs.get("on_pote_click"),
+            },
+        )
     )
-    transacoes_card = build_transacoes_recentes_card(
-        transacoes=list(est.get("transacoes_recentes") or []),
-        max_itens=5,
+
+    qtd_p15 = int(est.get("qtd_pendencias_15d", 0) or 0)
+    tot_p15 = float(est.get("total_pendencias_15d", 0.0) or 0.0)
+    if qtd_p15 == 1:
+        resumo_pend = "1 fatura ou conta vence nos próximos 15 dias"
+    elif qtd_p15 > 1:
+        resumo_pend = f"{qtd_p15} faturas/contas vencem nos próximos 15 dias"
+    else:
+        resumo_pend = "Nenhuma fatura ou conta próxima do vencimento"
+
+    carousel_card = build_mini_dashboards_carousel(
+        guardado_valor=float(est.get("meta_liberdade_guardado", 0.0) or 0.0),
+        meta_guardar_valor=float(est.get("meta_liberdade_alvo", 0.0) or 0.0),
+        on_separar_agora=cbs.get("on_separar_agora"),
+        pendencias_qtd=qtd_p15,
+        pendencias_valor=tot_p15,
+        pendencias_resumo=resumo_pend,
+        on_revisar_faturas=cbs.get("on_ver_faturas"),
+        slide_inicial=0,
         privacy_hidden=privacy_hidden,
         is_dark=dark_flag,
+        is_loading=is_loading,
         tokens=tk,
-        on_ver_todas=cbs.get("on_ver_transacoes"),
-        on_transacao_click=cbs.get("on_ver_transacoes"),
+        height=212,
+    )
+
+    caixa_livre_card = build_caixa_livre_prazeres_card(
+        caixa_livre_valor=float(est.get("livre_gastar", 0.0) or 0.0),
+        caixa_livre_teto=float(est.get("prazeres_limite", 0.0) or 0.0),
+        ja_gasto_valor=float(est.get("prazeres_gasto", 0.0) or 0.0),
+        travar_pelo_pior_dia=bool(est.get("travado_pior_dia", False)),
+        privacy_hidden=privacy_hidden,
+        is_dark=dark_flag,
+        is_loading=is_loading,
+        tokens=tk,
+        height=180,
+        on_ver_detalhes=cbs.get("on_click_livre"),
+    )
+
+    col_controle_f4 = build_desktop_controle_estrategico_column(
+        carousel_card=carousel_card if mostrar_foco else None,
+        caixa_livre_card=caixa_livre_card,
+        col={"xs": 12, "lg": 5},
     )
 
     if mostrar_potes:
         faixas.append(
-            build_desktop_estrategico_row(
-                potes_card=potes_card,
-                transacoes_card=transacoes_card,
-            )
-        )
-    else:
-        transacoes_card.col = {"xs": 12, "lg": 12}
-        faixas.append(
             ft.ResponsiveRow(
+                data="desktop_faixa4_row",
                 columns=12,
                 spacing=16,
                 run_spacing=16,
-                controls=[transacoes_card],
+                controls=[potes_card, col_controle_f4],
+            )
+        )
+    else:
+        col_controle_f4.col = {"xs": 12, "lg": 12}
+        faixas.append(
+            ft.ResponsiveRow(
+                data="desktop_faixa4_row",
+                columns=12,
+                spacing=16,
+                run_spacing=16,
+                controls=[col_controle_f4],
             )
         )
 
     # ── FAIXA 5: Histórico Financeiro (3M | 6M | 1A) ─────────────────────────
     historico_card = build_historico_financeiro_card(
-        historico_meses=list(est.get("historico_mensal") or []),
-        periodo_inicial="6M",
-        max_bar_height=128,
-        privacy_hidden=privacy_hidden,
-        is_dark=dark_flag,
-        tokens=tk,
+        **_filtrar_kwargs(
+            build_historico_financeiro_card,
+            {
+                "historico_meses": list(est.get("historico_mensal") or []),
+                "periodo_inicial": "6M",
+                "max_bar_height": 128,
+                "privacy_hidden": privacy_hidden,
+                "is_dark": dark_flag,
+                "is_loading": is_loading,
+                "tokens": tk,
+                "page": page,
+                "on_mes_click": cbs.get("on_mes_historico_click"),
+            },
+        )
     )
     faixas.append(historico_card)
 
     # ── RODAPÉ DISCRETO: Gerenciar tela inicial ──────────────────────────────
-    footer_card = build_desktop_footer(
-        on_gerenciar_click=cbs.get("on_gerenciar_home"),
-        tokens=tk,
-        is_dark=dark_flag,
-    )
     faixas.append(footer_card)
-
-    pg_w = float(getattr(page, "width", 1280) or 1280)
-    largura_max = 1240 if pg_w >= 1520 else None
 
     wrapper = ft.Container(
         data="desktop_dashboard_root",
@@ -1582,9 +1778,11 @@ def construir_dashboard_desktop(
     )
 
     # Referências diretas para testes automatizados
+    wrapper.error_card = error_card
     wrapper.kpi_strip = kpi_strip
     wrapper.faturas_card = faturas_card
     wrapper.carousel_card = carousel_card
+    wrapper.caixa_livre_card = caixa_livre_card
     wrapper.calendario_card = calendario_card
     wrapper.categorias_card = categorias_card
     wrapper.demboxes_card = demboxes_card
@@ -1676,6 +1874,8 @@ def criar_view_dashboard(
     )
     estado_home_mobile: dict = {
         "carregando": True,
+        "error_msg": None,
+        "tem_dados": False,
         "livre_gastar": 0.0,
         "receitas": 0.0,
         "despesas": 0.0,
@@ -1719,7 +1919,7 @@ def criar_view_dashboard(
         session_set(page, "filtro_pote_id", pote_id)
         ir_relatorio_lancamentos(page, filtros={"pote_id": pote_id})
 
-    def _renderizar_home_mobile():
+    def _renderizar_home_mobile(atualizar_ui: bool = True):
         if not mobile:
             return
         tokens_m = T.obter_tokens_tema(page)
@@ -1741,6 +1941,29 @@ def criar_view_dashboard(
             focos = obter_focos_disponiveis(estado_home_mobile)
             estado_home_mobile["foco_indice"] = (estado_home_mobile.get("foco_indice", 0) + 1) % max(1, len(focos))
             _renderizar_home_mobile()
+
+        erro_m = str(estado_home_mobile.get("error_msg") or "").strip()
+        if erro_m and not bool(estado_home_mobile.get("carregando", False)):
+            card_erro_m = construir_card_erro_dashboard(
+                erro_m,
+                on_retry=lambda _=None: carregar(inicial=False, force_refresh=True),
+                is_dark=bool(tokens_m.get("IS_DARK", True)),
+                tokens=tokens_m,
+            )
+            if not bool(estado_home_mobile.get("tem_dados", False)):
+                home_mobile_container.controls = [
+                    card_erro_m,
+                    construir_rodape_gerenciar_home(_abrir_mgr, tokens_m),
+                ]
+                if atualizar_ui:
+                    try:
+                        home_mobile_container.update()
+                    except Exception:
+                        try:
+                            page.update()
+                        except Exception:
+                            pass
+                return
 
         ctx_home = dict(estado_home_mobile)
         ctx_home.update({
@@ -1765,19 +1988,29 @@ def criar_view_dashboard(
         })
 
         cards = renderizar_widgets_home(cfg_w, ctx_home, tokens_m)
+        if erro_m and not bool(estado_home_mobile.get("carregando", False)):
+            cards.insert(
+                0,
+                construir_card_erro_dashboard(
+                    erro_m,
+                    on_retry=lambda _=None: carregar(inicial=False, force_refresh=True),
+                    is_dark=bool(tokens_m.get("IS_DARK", True)),
+                    tokens=tokens_m,
+                ),
+            )
         cards.append(construir_rodape_gerenciar_home(_abrir_mgr, tokens_m))
         home_mobile_container.controls = cards
-        try:
-            home_mobile_container.update()
-        except Exception:
+        if atualizar_ui:
             try:
-                page.update()
+                home_mobile_container.update()
             except Exception:
-                pass
+                try:
+                    page.update()
+                except Exception:
+                    pass
 
     if mobile:
         page._home_mobile_on_widgets_saved = lambda _cfg: _renderizar_home_mobile()
-        _renderizar_home_mobile()
 
     # =========================================================================
     # MOTOR MODULAR DO DASHBOARD DESKTOP (STITCH MODO ESSENCIAL DESKTOP)
@@ -1785,6 +2018,8 @@ def criar_view_dashboard(
     home_desktop_wrapper = ft.Container(padding=pad(bottom=32))
     estado_home_desktop: dict = {
         "carregando": True,
+        "error_msg": None,
+        "tem_dados": False,
         "mes": mes_sel[0],
         "ano": ano_sel[0],
         "mes_nome_lower": "",
@@ -1845,7 +2080,7 @@ def criar_view_dashboard(
             pass
         _renderizar_home_desktop()
 
-    def _renderizar_home_desktop():
+    def _renderizar_home_desktop(atualizar_ui: bool = True):
         if mobile:
             return
         from views.widgets.dashboard_widgets import obter_mapa_widgets_habilitados
@@ -1858,6 +2093,22 @@ def criar_view_dashboard(
             abrir_gerenciar_home(page, on_saved=lambda _cfg: _renderizar_home_desktop())
 
         def _abrir_cat_desk(cat: dict, modo: str = "despesas"):
+            try:
+                from views.relatorios_view import abrir_relatorios_com_filtro
+                tipo_f = "receita" if str(modo).lower().startswith("rec") else "despesa"
+                nome_c = (cat.get("nome") or cat.get("categoria")) if isinstance(cat, dict) else None
+                cid = (cat.get("categoria_id") or cat.get("id")) if isinstance(cat, dict) else None
+                abrir_relatorios_com_filtro(
+                    page,
+                    tipo=tipo_f,
+                    categoria=nome_c or cid,
+                    categoria_id=cid,
+                    mes=mes_sel[0],
+                    ano=ano_sel[0],
+                )
+                return
+            except Exception:
+                pass
             _abrir_categoria_mobile(cat, modo)
 
         def _abrir_item_fatura_desk(item: dict):
@@ -1884,6 +2135,7 @@ def criar_view_dashboard(
             _abrir_lancamento_aporte(falta_l if falta_l > 0.005 else max(0.0, float(estado_home_desktop.get("livre_gastar", 0.0) or 0.0)))
 
         cbs_desk = {
+            "on_retry": lambda _=None: carregar(inicial=False, force_refresh=True),
             "on_click_livre": lambda _=None: painel_sobra.alternar_expansao(),
             "on_click_receitas": lambda _=None: ir_relatorio_lancamentos(page, tipo="Receita", origem="dashboard"),
             "on_click_despesas": lambda _=None: ir_relatorio_lancamentos(page, tipo="Despesa", origem="dashboard"),
@@ -1900,7 +2152,7 @@ def criar_view_dashboard(
             "on_gerenciar_demboxes": lambda _=None: navegar(page, "/caixinhas"),
             "on_abastecer_dembox": _abrir_abastecer_dembox_desktop,
             "on_gastar_dembox": _abrir_gastar_dembox_desktop,
-            "on_ajustar_metas": _abrir_configurador_metas,
+            "on_ajustar_metas": lambda _=None: navegar(page, "/configuracoes?aba=potes"),
             "on_pote_click": _abrir_pote_desk,
             "on_ver_transacoes": lambda _=None: ir_relatorio_lancamentos(page, origem="dashboard"),
             "on_gerenciar_home": _abrir_mgr_desk,
@@ -1917,13 +2169,14 @@ def criar_view_dashboard(
             callbacks=cbs_desk,
         )
         home_desktop_wrapper.content = arvore_desk
-        try:
-            home_desktop_wrapper.update()
-        except Exception:
+        if atualizar_ui:
             try:
-                page.update()
+                home_desktop_wrapper.update()
             except Exception:
-                pass
+                try:
+                    page.update()
+                except Exception:
+                    pass
 
     # ── Referências mutáveis para KPIs ────────────────────────────────────────
 
@@ -2041,6 +2294,7 @@ def criar_view_dashboard(
     area_plano_ondas = ft.Column(spacing=0, visible=False, controls=[])
 
     card_kpi_caixa_livre_ref: list[ft.Container] = []
+    saldo_contas_snap_ref: list[float | None] = [None]
 
 
 
@@ -2085,11 +2339,12 @@ def criar_view_dashboard(
                 txt_sub_caixa_livre.color = "#06B6D4" if teto_seguro > 0 else T.WARNING
 
             elif eh_fechado:
-                saldo_em_conta = 0.0
-                try:
-                    saldo_em_conta = float(db.obter_saldo_consolidado_contas() or 0.0)
-                except Exception:
-                    saldo_em_conta = 0.0
+                saldo_em_conta = saldo_contas_snap_ref[0]
+                if saldo_em_conta is None:
+                    try:
+                        saldo_em_conta = float(db.obter_saldo_consolidado_contas() or 0.0)
+                    except Exception:
+                        saldo_em_conta = 0.0
                 saldo_ant_est = round(saldo_em_conta - livre_val, 2)
                 txt_caixa_livre.color = T.PRIMARY
                 txt_sub_caixa_livre.value = (
@@ -2171,7 +2426,7 @@ def criar_view_dashboard(
                     painel_sobra.dispensar_renda_extra(extra_id)
                 except Exception:
                     pass
-            carregar(inicial=False)
+            _recarregar_apos_mutacao()
 
         abrir_modal_aporte_sobra_dashboard(
 
@@ -2342,7 +2597,7 @@ def criar_view_dashboard(
 
                 pass
 
-            carregar(inicial=False)
+            _recarregar_apos_mutacao()
 
 
 
@@ -2420,771 +2675,459 @@ def criar_view_dashboard(
 
 
 
-    # ── Loader em Tempo Real (In-Place) ───────────────────────────────────────
+    # ── Loader Unificado via DashboardSnapshot + Cache de Sessão + request_id ─
+    from services.dashboard_service import (
+        DashboardLoadError,
+        DashboardRequestTracker,
+        get_dashboard_snapshot,
+        get_dashboard_snapshot_async,
+        invalidate_dashboard_cache,
+        peek_dashboard_snapshot_cache,
+    )
 
-    def carregar(
+    request_tracker = DashboardRequestTracker()
 
-        d_ini: str | None = None,
+    def _obter_perfil_id_atual() -> str | None:
+        try:
+            from core.membro_state import obter_visao_membro_atual
+            visao = obter_visao_membro_atual(page)
+            if isinstance(visao, dict) and visao.get("id"):
+                return str(visao["id"])
+        except Exception:
+            pass
+        return None
 
-        d_fim: str | None = None,
+    def _recarregar_apos_mutacao():
+        try:
+            invalidate_dashboard_cache(page)
+        except Exception:
+            pass
+        carregar(inicial=False, force_refresh=True)
 
-        mes: int | None = None,
+    def _aplicar_resumo_trabalho(r_trab):
+        try:
+            tem_perfis = False
+            if isinstance(r_trab, dict):
+                perfis_l = r_trab.get("perfis") or []
+                qtd_p = int(r_trab.get("qtd_perfis") or len(perfis_l) or 0)
+                tem_perfis = bool(r_trab.get("possui_perfis") or qtd_p > 0)
+            if not tem_perfis:
+                area_trabalho_resumo.controls = []
+                area_trabalho_resumo.visible = False
+                return
 
-        ano: int | None = None,
+            from core.nav import ir_trabalho
+            from core.membro_state import definir_visao_trabalho_atual
+            from views.widgets.trabalho_dashboard_card import criar_card_resumo_trabalho
 
-        inicial: bool = False,
+            def _abrir_pt(pt_ou_id):
+                if isinstance(pt_ou_id, dict):
+                    pt_id = str(pt_ou_id.get("id") or "")
+                    if pt_id:
+                        definir_visao_trabalho_atual(page, pt_ou_id)
+                        ir_trabalho(page, pt_id)
+                elif pt_ou_id:
+                    ir_trabalho(page, str(pt_ou_id))
 
-    ):
+            card_t = criar_card_resumo_trabalho(page, r_trab, on_abrir_perfil=_abrir_pt)
+            area_trabalho_resumo.controls = [card_t, ft.Container(height=12 if mobile else 16)]
+            area_trabalho_resumo.visible = True
+        except Exception:
+            area_trabalho_resumo.controls = []
+            area_trabalho_resumo.visible = False
 
-        m = mes or mes_sel[0]
-
-        a = ano or ano_sel[0]
-
-        if d_ini and d_fim:
-
-            di = d_ini
-
-            df = d_fim
-
-        elif mes or ano:
-
-            ult_dia = monthrange(a, m)[1]
-
-            di = f"{a:04d}-{m:02d}-01"
-
-            df = f"{a:04d}-{m:02d}-{ult_dia:02d}"
-
+    def _aplicar_erro(mensagem_erro: str, *, atualizar_ui: bool = True):
+        msg_final = str(mensagem_erro or "Não foi possível carregar os dados do período.").strip()
+        finalizar_placeholders(txt_caixa_livre, txt_receitas, txt_despesas, txt_faturas)
+        spinner.visible = False
+        if mobile:
+            estado_home_mobile["carregando"] = False
+            estado_home_mobile["error_msg"] = msg_final
+            _renderizar_home_mobile(atualizar_ui=atualizar_ui)
         else:
-
-            di = d_ini or data_ini_sel[0]
-
-            df = d_fim or data_fim_sel[0]
-
-
-
-        data_ini_sel[0] = di
-
-        data_fim_sel[0] = df
-
-        mes_sel[0] = m
-
-        ano_sel[0] = a
-
-
-
-        txt_sub_periodo.value = f"Período: {formatar_data_br(di)} a {formatar_data_br(df)}"
-
-
-
-        if not inicial:
-
-            spinner.visible = True
-
-            if mobile:
-                estado_home_mobile["carregando"] = True
-                _renderizar_home_mobile()
-
-            try:
-
-                page.update()
-
-            except Exception:
-
-                pass
-
-
-
-        def _aplicar_resumo_trabalho(r_trab):
-            try:
-                tem_perfis = False
-                if isinstance(r_trab, dict):
-                    perfis_l = r_trab.get("perfis") or []
-                    qtd_p = int(r_trab.get("qtd_perfis") or len(perfis_l) or 0)
-                    tem_perfis = bool(r_trab.get("possui_perfis") or qtd_p > 0)
-                if not tem_perfis:
-                    area_trabalho_resumo.controls = []
-                    area_trabalho_resumo.visible = False
-                    return
-
-                from core.nav import ir_trabalho
-                from core.membro_state import definir_visao_trabalho_atual
-                from views.widgets.trabalho_dashboard_card import criar_card_resumo_trabalho
-
-                def _abrir_pt(pt_ou_id):
-                    if isinstance(pt_ou_id, dict):
-                        pt_id = str(pt_ou_id.get("id") or "")
-                        if pt_id:
-                            definir_visao_trabalho_atual(page, pt_ou_id)
-                            ir_trabalho(page, pt_id)
-                    elif pt_ou_id:
-                        ir_trabalho(page, str(pt_ou_id))
-
-                card_t = criar_card_resumo_trabalho(page, r_trab, on_abrir_perfil=_abrir_pt)
-                area_trabalho_resumo.controls = [card_t, ft.Container(height=12 if mobile else 16)]
-                area_trabalho_resumo.visible = True
-            except Exception:
-                area_trabalho_resumo.controls = []
-                area_trabalho_resumo.visible = False
-
-        def _buscar_resumo_trabalho_sync(d1: str, d2: str):
-            try:
-                from services.trabalho_service import obter_resumo_trabalho_dashboard
-                return obter_resumo_trabalho_dashboard(d1, d2)
-            except Exception:
-                return None
-
-        def _buscar_historico_12m_sync(m_ref: int, a_ref: int):
-            if mobile:
-                return None
-            try:
-                fn_12m = getattr(db, "obter_balanco_ultimos_meses", None)
-                if callable(fn_12m):
-                    return fn_12m(12, mes_ref=m_ref, ano_ref=a_ref)
-            except Exception:
-                pass
-            return None
-
-        def _aplicar_dados(pacote_p, r_caixinhas, b_6m, r_cart, r_potes, r_cal=None, r_trab=None, b_12m=None):
-            if mobile:
-                _aplicar_resumo_trabalho(r_trab)
-            else:
-                area_trabalho_resumo.controls = []
-                area_trabalho_resumo.visible = False
-
-            overview = pacote_p.get("overview") if isinstance(pacote_p, dict) else None
-
-            if not overview:
-
-                overview = db.obter_overview_dashboard(m, a, data_inicio=di, data_fim=df)
-
-
-
-            rec = float(overview.get("receitas", 0) or 0)
-
-            desp = float(overview.get("despesas", 0) or 0)
-
-            faturas_ab = float(overview.get("total_faturas", 0) or 0)
-
-
-
-            txt_receitas.value = formatar_moeda(rec)
-
-            txt_despesas.value = formatar_moeda(desp)
-
-            txt_faturas.value  = formatar_moeda(faturas_ab)
-
-
-
-            pacote_cal_efetivo = r_cal if isinstance(r_cal, dict) else db.obter_calendario_financeiro_mes(m, a, di, df)
-
-            modo_s_dash = storage.obter_modo_saldo_calendario(page)
-
-            s_contas_d = float(pacote_cal_efetivo.get("saldo_contas_consolidado") or 0.0)
-
-            db.recalcular_modo_calendario(pacote_cal_efetivo, modo_s_dash, saldo_contas=s_contas_d)
-
-            prot_fluxo = pacote_cal_efetivo.get("protecao_fluxo") if isinstance(pacote_cal_efetivo, dict) else None
-
-
-
-            # Fallback inteligente: se r_potes vier sem potes, carrega os 6 potes do usuário para o mês/ano
-
-            resumo_potes_efetivo = dict(r_potes) if (isinstance(r_potes, dict) and r_potes.get("potes")) else {}
-
-            if not resumo_potes_efetivo.get("potes"):
-
-                try:
-
-                    potes_base = db.listar_potes(mes=m, ano=a)
-
-                except Exception:
-
-                    potes_base = []
-
-                resumo_potes_efetivo = {
-
-                    "renda": rec,
-
-                    "base_utilizada": rec,
-
-                    "total_gasto": desp,
-
-                    "saldo": rec - desp,
-
-                    "mes_ref": m,
-
-                    "ano_ref": a,
-
-                    "potes": potes_base or [],
-
-                    "sem_pote": {"qtd": 0, "total": 0},
-
+            estado_home_desktop["carregando"] = False
+            estado_home_desktop["error_msg"] = msg_final
+            _renderizar_home_desktop(atualizar_ui=atualizar_ui)
+
+    def _aplicar_snapshot(snap, *, atualizar_ui: bool = True):
+        if snap is None:
+            return
+        if getattr(snap, "error_msg", None):
+            _aplicar_erro(str(snap.error_msg), atualizar_ui=atualizar_ui)
+            return
+
+        di = str(snap.data_inicio or data_ini_sel[0])
+        df = str(snap.data_fim or data_fim_sel[0])
+        m = int(snap.mes or mes_sel[0])
+        a = int(snap.ano or ano_sel[0])
+
+        rec = float(snap.receitas or 0.0)
+        desp = float(snap.despesas or 0.0)
+        faturas_ab = float(snap.faturas_abertas or 0.0)
+        overview = snap.overview if isinstance(snap.overview, dict) else {
+            "receitas": rec,
+            "despesas": desp,
+            "total_faturas": faturas_ab,
+            "qtd_receitas": int(snap.qtd_entradas or 0),
+            "qtd_despesas": int(snap.qtd_lancamentos or 0),
+        }
+        pacote_p = snap.pacote_periodo if isinstance(snap.pacote_periodo, dict) else {}
+        pacote_cal_efetivo = snap.pacote_cal if isinstance(snap.pacote_cal, dict) else {}
+        resumo_potes_efetivo = snap.potes_resumo if isinstance(snap.potes_resumo, dict) else {}
+        r_caixinhas = snap.resumo_caixinhas if isinstance(snap.resumo_caixinhas, dict) else {}
+        r_cart = snap.resumo_cartoes if isinstance(snap.resumo_cartoes, (dict, list)) else {}
+        plano_ondas_efetivo = snap.plano_ondas if isinstance(snap.plano_ondas, dict) else {}
+        prot_fluxo = snap.protecao_fluxo if isinstance(snap.protecao_fluxo, dict) else pacote_cal_efetivo.get("protecao_fluxo")
+
+        if mobile:
+            _aplicar_resumo_trabalho(snap.resumo_trabalho)
+        else:
+            area_trabalho_resumo.controls = []
+            area_trabalho_resumo.visible = False
+
+        txt_receitas.value = formatar_moeda(rec)
+        txt_despesas.value = formatar_moeda(desp)
+        txt_faturas.value = formatar_moeda(faturas_ab)
+        saldo_contas_snap_ref[0] = float(getattr(snap, "saldo_contas", 0.0) or 0.0)
+
+        piso_fix_local = storage.obter_piso_custos_fixos(page, 1150.0)
+        painel_sobra.atualizar_periodo(
+            rec,
+            desp,
+            mes=m,
+            ano=a,
+            protecao_fluxo=prot_fluxo,
+            resumo_potes=resumo_potes_efetivo,
+            piso_custos_fixos=piso_fix_local,
+            dias_fluxo=pacote_cal_efetivo.get("dias") if isinstance(pacote_cal_efetivo, dict) else None,
+            acumulados_por_dia=pacote_cal_efetivo.get("acumulados_por_dia") if isinstance(pacote_cal_efetivo, dict) else None,
+            plano_ondas=plano_ondas_efetivo,
+            evitar_db=bool(getattr(snap, "from_cache", False)),
+        )
+
+        area_plano_ondas.controls = []
+        area_plano_ondas.visible = False
+
+        ultimo_pacote.clear()
+        ultimo_pacote.update({
+            "data_inicio": di,
+            "data_fim": df,
+            "overview": overview,
+            "resumo_caixinhas": r_caixinhas,
+            "on_refresh": _recarregar_apos_mutacao,
+            "despesas_por_categoria": pacote_p.get("despesas_por_categoria", snap.despesas_por_categoria),
+            "receitas_por_categoria": pacote_p.get("receitas_por_categoria", snap.receitas_por_categoria),
+            "frequencia_diaria": pacote_p.get("frequencia_diaria") or [],
+            "despesas_por_forma": pacote_p.get("despesas_por_forma") or [],
+            "balanco_6_meses": list(snap.historico_mensal or [])[-6:],
+            "resumo_cartoes": r_cart if isinstance(r_cart, dict) else {},
+            "transacoes_recentes": list(snap.transacoes_recentes or []),
+        })
+
+        r_potes_ui = dict(resumo_potes_efetivo)
+        r_potes_ui["renda"] = rec
+        r_potes_ui["base_utilizada"] = rec
+        r_potes_ui["mes_referencia"] = m
+        r_potes_ui["ano_referencia"] = a
+        if snap.potes and not r_potes_ui.get("potes"):
+            r_potes_ui["potes"] = list(snap.potes)
+
+        try:
+            pot_calc = painel_sobra.obter_dados_atuais().get("potes_atualizados")
+            if pot_calc and isinstance(pot_calc, list):
+                mapa_efetivo = {
+                    p.get("posicao"): p
+                    for p in (r_potes_ui.get("potes") or [])
+                    if isinstance(p, dict) and p.get("posicao")
                 }
+                potes_finais = []
+                for pc in pot_calc:
+                    pos = pc.get("posicao")
+                    pef = mapa_efetivo.get(pos, {})
+                    p_mesclado = dict(pc)
+                    if float(pc.get("gasto", 0) or 0) == 0 and float(pef.get("gasto", 0) or 0) > 0:
+                        p_mesclado["gasto"] = float(pef.get("gasto", 0) or 0)
+                        p_mesclado["qtd_transacoes"] = int(pef.get("qtd_transacoes", 0) or 0)
+                        prev = float(p_mesclado.get("previsto", 0) or 0)
+                        p_mesclado["restante"] = round(prev - p_mesclado["gasto"], 2)
+                    elif "qtd_transacoes" not in p_mesclado and "qtd_transacoes" in pef:
+                        p_mesclado["qtd_transacoes"] = int(pef.get("qtd_transacoes", 0) or 0)
+                    gasto_f = float(p_mesclado.get("gasto", 0) or 0)
+                    prev_f = float(p_mesclado.get("previsto", 0) or 0)
+                    if prev_f > 0.005:
+                        p_mesclado["percentual_usado"] = round((gasto_f / prev_f) * 100.0, 2)
+                    elif gasto_f > 0.005:
+                        p_mesclado["percentual_usado"] = 100.0
+                    else:
+                        p_mesclado["percentual_usado"] = 0.0
+                    potes_finais.append(p_mesclado)
+                r_potes_ui["potes"] = potes_finais
+        except Exception as ex_pot:
+            print(f"[DashboardView] Aviso ao mesclar potes: {ex_pot}")
 
+        try:
+            from services import potes_service as _potes_svc_cache
+            _potes_svc_cache.registrar_resumo_potes_ui_mes(a, m, r_potes_ui)
+        except Exception:
+            pass
 
+        # Runtime invariant check: Integridade dos 6 Potes
+        tot_desp_efetiva = float(r_potes_ui.get("total_gasto", 0) or desp or 0)
+        soma_gastos_potes = sum(float(p.get("gasto", 0) or 0) for p in r_potes_ui.get("potes", []))
+        if tot_desp_efetiva > 0.005 and soma_gastos_potes < 0.005:
+            print(f"[ALERTA_INTEGRIDADE_POTES] ATENCAO: Despesa total do periodo e R$ {tot_desp_efetiva:.2f}, mas soma dos potes e R$ {soma_gastos_potes:.2f}!")
 
-            # Calcula o Plano de Ondas do mês reaproveitando dados já carregados (zero queries extras desnecessárias)
-            plano_ondas_efetivo: dict = {}
-            try:
-                from services import ondas_service as _ondas_svc
-                plano_ondas_efetivo = _ondas_svc.carregar_plano_ondas_mes(
-                    db,
-                    a,
-                    m,
-                    page=page,
-                    dados_calendario=pacote_cal_efetivo,
-                    resumo_potes=resumo_potes_efetivo,
-                    resumo_caixinhas=r_caixinhas if isinstance(r_caixinhas, dict) else None,
-                ) or {}
-            except Exception as ex_ondas:
-                print(f"[DashboardView] Aviso ao carregar plano de ondas: {ex_ondas}")
-                plano_ondas_efetivo = {}
-
-            # Atualiza o painel de sobra com o novo motor dinâmico dos 6 potes + fluxo diário (GPS) + Plano de Ondas
-
-            piso_fix_local = storage.obter_piso_custos_fixos(page, 1150.0)
-
+        def _ao_trocar_modo_saldo_dashboard(novo_modo: str = None):
+            m_modo = novo_modo or storage.obter_modo_saldo_calendario(page)
+            s_c = float(pacote_cal_efetivo.get("saldo_contas_consolidado") or snap.saldo_contas or 0.0)
+            db.recalcular_modo_calendario(pacote_cal_efetivo, m_modo, saldo_contas=s_c)
+            p_flx = pacote_cal_efetivo.get("protecao_fluxo") if isinstance(pacote_cal_efetivo, dict) else None
             painel_sobra.atualizar_periodo(
-
-                rec, desp, mes=m, ano=a, protecao_fluxo=prot_fluxo,
-
-                resumo_potes=resumo_potes_efetivo, piso_custos_fixos=piso_fix_local,
-
+                rec,
+                desp,
+                mes=m,
+                ano=a,
+                protecao_fluxo=p_flx,
                 dias_fluxo=pacote_cal_efetivo.get("dias") if isinstance(pacote_cal_efetivo, dict) else None,
-
                 acumulados_por_dia=pacote_cal_efetivo.get("acumulados_por_dia") if isinstance(pacote_cal_efetivo, dict) else None,
-
-                plano_ondas=plano_ondas_efetivo,
-
             )
-
-            # Plano de Ondas fica fora da Home Desktop por padrão (acessível via sidebar /ondas)
-            area_plano_ondas.controls = []
-            area_plano_ondas.visible = False
-
-
-
-            ultimo_pacote.clear()
-
-            ultimo_pacote.update({
-
-                "data_inicio": di,
-
-                "data_fim": df,
-
-                "overview": overview,
-
-                "resumo_caixinhas": r_caixinhas if isinstance(r_caixinhas, dict) else {},
-
-                "on_refresh": lambda: carregar(inicial=False),
-
-                "despesas_por_categoria": (
-
-                    pacote_p.get("despesas_por_categoria")
-
-                    if isinstance(pacote_p, dict) and "despesas_por_categoria" in pacote_p
-
-                    else db.obter_despesas_por_categoria(m, a, data_inicio=di, data_fim=df)
-
-                ),
-
-                "receitas_por_categoria": (
-
-                    pacote_p.get("receitas_por_categoria")
-
-                    if isinstance(pacote_p, dict) and "receitas_por_categoria" in pacote_p
-
-                    else db.obter_receitas_por_categoria(m, a, data_inicio=di, data_fim=df)
-
-                ),
-
-                "frequencia_diaria": (
-
-                    pacote_p.get("frequencia_diaria")
-
-                    if isinstance(pacote_p, dict) and "frequencia_diaria" in pacote_p
-
-                    else db.obter_frequencia_gastos(m, a, data_inicio=di, data_fim=df)
-
-                ),
-
-                "despesas_por_forma": (
-
-                    pacote_p.get("despesas_por_forma")
-
-                    if isinstance(pacote_p, dict)
-
-                    else []
-
-                ),
-
-                "balanco_6_meses": b_6m if isinstance(b_6m, list) else [],
-
-                "resumo_cartoes": r_cart if isinstance(r_cart, dict) else {},
-
-            })
-
-
-
-            _renderizar_graficos_atuais()
-
-
-
-            # Alinha estritamente a fonte de receita dos 6 potes com a receita oficial do período (rec)
-
-            r_potes_ui = dict(resumo_potes_efetivo)
-
-            r_potes_ui["renda"] = rec
-
-            r_potes_ui["base_utilizada"] = rec
-
-            r_potes_ui["mes_referencia"] = m
-
-            r_potes_ui["ano_referencia"] = a
-
-
-
-            try:
-                pot_calc = painel_sobra.obter_dados_atuais().get("potes_atualizados")
-                if pot_calc and isinstance(pot_calc, list):
-                    mapa_efetivo = {
-                        p.get("posicao"): p
-                        for p in resumo_potes_efetivo.get("potes", [])
-                        if isinstance(p, dict) and p.get("posicao")
-                    }
-                    potes_finais = []
-                    for pc in pot_calc:
-                        pos = pc.get("posicao")
-                        pef = mapa_efetivo.get(pos, {})
-                        p_mesclado = dict(pc)
-                        if float(pc.get("gasto", 0) or 0) == 0 and float(pef.get("gasto", 0) or 0) > 0:
-                            p_mesclado["gasto"] = float(pef.get("gasto", 0) or 0)
-                            p_mesclado["qtd_transacoes"] = int(pef.get("qtd_transacoes", 0) or 0)
-                            prev = float(p_mesclado.get("previsto", 0) or 0)
-                            p_mesclado["restante"] = round(prev - p_mesclado["gasto"], 2)
-                        elif "qtd_transacoes" not in p_mesclado and "qtd_transacoes" in pef:
-                            p_mesclado["qtd_transacoes"] = int(pef.get("qtd_transacoes", 0) or 0)
-                        gasto_f = float(p_mesclado.get("gasto", 0) or 0)
-                        prev_f = float(p_mesclado.get("previsto", 0) or 0)
-                        if prev_f > 0.005:
-                            p_mesclado["percentual_usado"] = round((gasto_f / prev_f) * 100.0, 2)
-                        elif gasto_f > 0.005:
-                            p_mesclado["percentual_usado"] = 100.0
-                        else:
-                            p_mesclado["percentual_usado"] = 0.0
-                        potes_finais.append(p_mesclado)
-                    r_potes_ui["potes"] = potes_finais
-            except Exception as ex_pot:
-                print(f"[DashboardView] Aviso ao mesclar potes: {ex_pot}")
-
-            try:
-                from services import potes_service as _potes_svc_cache
-                _potes_svc_cache.registrar_resumo_potes_ui_mes(a, m, r_potes_ui)
-            except Exception:
-                pass
-
-            try:
-                import services.potes_service as _potes_svc
-                _potes_svc.registrar_resumo_potes_ui_mes(a, m, r_potes_ui)
-            except Exception:
-                pass
-
-            # Runtime invariant check: Integridade dos 6 Potes
-            tot_desp_efetiva = float(r_potes_ui.get("total_gasto", 0) or desp or 0)
-            soma_gastos_potes = sum(float(p.get("gasto", 0) or 0) for p in r_potes_ui.get("potes", []))
-            if tot_desp_efetiva > 0.005 and soma_gastos_potes < 0.005:
-                print(f"[ALERTA_INTEGRIDADE_POTES] ATENCAO: Despesa total do periodo e R$ {tot_desp_efetiva:.2f}, mas soma dos potes e R$ {soma_gastos_potes:.2f}!")
-
-
-
-            # Atualiza a Nova Home Mobile (Modo Essencial) com os dados reais calculados
-            if mobile:
-                dados_sobra_m = {}
+            if not mobile:
+                dados_sobra_upd = {}
                 try:
-                    dados_sobra_m = painel_sobra.obter_dados_atuais() or {}
+                    dados_sobra_upd = painel_sobra.obter_dados_atuais() or {}
                 except Exception:
-                    dados_sobra_m = {}
-                novo_estado_m = montar_estado_home_mobile(
+                    dados_sobra_upd = {}
+                est_upd = montar_estado_dashboard_desktop(
                     rec=rec,
                     desp=desp,
                     overview=overview,
-                    dados_sobra=dados_sobra_m,
+                    dados_sobra=dados_sobra_upd,
                     r_potes_ui=r_potes_ui,
                     ultimo_pacote=ultimo_pacote,
                     r_cart=r_cart,
                     pacote_cal=pacote_cal_efetivo,
                     r_caixinhas=r_caixinhas,
+                    historico_12m=list(snap.historico_mensal or []),
                     mes=m,
                     ano=a,
                     data_ini=di,
                     data_fim=df,
                     on_tap_fatura=_abrir_fatura_mobile,
                     on_tap_conta=lambda _: navegar(page, "/calendario"),
-                    plano_ondas=plano_ondas_efetivo,
                 )
-                estado_home_mobile.update(novo_estado_m)
-                _renderizar_home_mobile()
+                est_upd["carregando"] = False
+                est_upd["error_msg"] = None
+                est_upd["tem_dados"] = True
+                estado_home_desktop.update(est_upd)
+                _renderizar_home_desktop(atualizar_ui=True)
 
-            area_potes.controls = [secao_potes(
+        _on_cal_refresh_desktop_ref[0] = _ao_trocar_modo_saldo_dashboard
+        spinner.visible = False
 
-                r_potes_ui,
+        if mobile:
+            novo_estado_m = snap.to_mobile_state(
+                on_tap_fatura=_abrir_fatura_mobile,
+                on_tap_conta=lambda _: navegar(page, "/calendario"),
+            )
+            if r_potes_ui.get("potes"):
+                novo_estado_m["potes"] = list(r_potes_ui["potes"])
+            novo_estado_m["carregando"] = False
+            novo_estado_m["error_msg"] = None
+            novo_estado_m["tem_dados"] = True
+            estado_home_mobile.update(novo_estado_m)
+            _renderizar_home_mobile(atualizar_ui=atualizar_ui)
+        else:
+            novo_estado_d = snap.to_desktop_state(
+                on_tap_fatura=_abrir_fatura_mobile,
+                on_tap_conta=lambda _: navegar(page, "/calendario"),
+            )
+            if r_potes_ui.get("potes"):
+                novo_estado_d["potes"] = list(r_potes_ui["potes"])
+            try:
+                dados_sobra_d = painel_sobra.obter_dados_atuais() or {}
+                if dados_sobra_d:
+                    if dados_sobra_d.get("em_deficit"):
+                        def_v = float(dados_sobra_d.get("deficit", 0.0) or 0.0)
+                        livre_d = -abs(def_v) if def_v > 0.005 else round(rec - desp, 2)
+                    elif "valor_livre_culpa" in dados_sobra_d:
+                        livre_d = float(dados_sobra_d.get("valor_livre_culpa") or 0.0)
+                    else:
+                        livre_d = float(novo_estado_d.get("livre_gastar", 0.0) or 0.0)
+                    novo_estado_d["livre_gastar"] = round(livre_d, 2)
+                    if "teto_seguro_gasto" in dados_sobra_d:
+                        novo_estado_d["teto_seguro"] = round(float(dados_sobra_d.get("teto_seguro_gasto") or 0.0), 2)
+                    if "tem_armadilha_fluxo" in dados_sobra_d:
+                        novo_estado_d["tem_armadilha_fluxo"] = bool(dados_sobra_d.get("tem_armadilha_fluxo"))
+                    if "travar_pelo_teto_seguro" in dados_sobra_d:
+                        novo_estado_d["travado_pior_dia"] = bool(dados_sobra_d.get("travar_pelo_teto_seguro"))
+            except Exception:
+                pass
+            novo_estado_d["carregando"] = False
+            novo_estado_d["error_msg"] = None
+            novo_estado_d["tem_dados"] = True
+            estado_home_desktop.update(novo_estado_d)
+            _renderizar_home_desktop(atualizar_ui=atualizar_ui)
 
-                nav_func=_abrir_extrato_pote,
+    def carregar(
+        d_ini: str | None = None,
+        d_fim: str | None = None,
+        mes: int | None = None,
+        ano: int | None = None,
+        inicial: bool = False,
+        force_refresh: bool = False,
+    ):
+        try:
+            from core import security as _sec_dash
+            _sec_dash.ativar_sessao_pagina(page)
+        except Exception:
+            pass
 
-                on_ajustar=_abrir_configurador_metas,
+        m = mes or mes_sel[0]
+        a = ano or ano_sel[0]
+        if d_ini and d_fim:
+            di = d_ini
+            df = d_fim
+        elif mes or ano:
+            ult_dia = monthrange(a, m)[1]
+            di = f"{a:04d}-{m:02d}-01"
+            df = f"{a:04d}-{m:02d}-{ult_dia:02d}"
+        else:
+            di = d_ini or data_ini_sel[0]
+            df = d_fim or data_fim_sel[0]
 
-                page=page,
+        data_ini_sel[0] = di
+        data_fim_sel[0] = df
+        mes_sel[0] = m
+        ano_sel[0] = a
 
-                on_liberar=_ao_liberar_sobra_pote,
+        txt_sub_periodo.value = f"Período: {formatar_data_br(di)} a {formatar_data_br(df)}"
 
-                on_editar_rapido=_abrir_ajuste_rapido_dia_a_dia,
+        req_id = request_tracker.next_id()
+        perfil_id_atual = _obter_perfil_id_atual()
+        modo_s_dash = storage.obter_modo_saldo_calendario(page)
+        piso_f = storage.obter_piso_custos_fixos(page, 1150.0)
 
-            )]
-
-
-
-            def _ao_trocar_modo_saldo_dashboard(novo_modo: str = None):
-
-                m_modo = novo_modo or storage.obter_modo_saldo_calendario(page)
-
-                s_c = float(pacote_cal_efetivo.get("saldo_contas_consolidado") or 0.0)
-
-                if s_c == 0.0:
-
-                    try:
-
-                        s_c = float(db.obter_saldo_consolidado_contas())
-
-                    except Exception:
-
-                        s_c = 0.0
-
-                db.recalcular_modo_calendario(pacote_cal_efetivo, m_modo, saldo_contas=s_c)
-
-                p_flx = pacote_cal_efetivo.get("protecao_fluxo") if isinstance(pacote_cal_efetivo, dict) else None
-
-                painel_sobra.atualizar_periodo(
-                    rec, desp, mes=m, ano=a, protecao_fluxo=p_flx,
-                    dias_fluxo=pacote_cal_efetivo.get("dias") if isinstance(pacote_cal_efetivo, dict) else None,
-                    acumulados_por_dia=pacote_cal_efetivo.get("acumulados_por_dia") if isinstance(pacote_cal_efetivo, dict) else None,
-                )
-
-                try:
-
-                    painel_sobra.container.update()
-
-                except Exception:
-
-                    pass
-
-                try:
-
-                    if card_kpi_caixa_livre_ref:
-
-                        card_kpi_caixa_livre_ref[0].update()
-
-                except Exception:
-
-                    pass
-
-                try:
-
-                    page.update()
-
-                except Exception:
-
-                    pass
-
-                if not mobile:
-                    dados_sobra_upd = {}
-                    try:
-                        dados_sobra_upd = painel_sobra.obter_dados_atuais() or {}
-                    except Exception:
-                        dados_sobra_upd = {}
-                    estado_home_desktop.update(
-                        montar_estado_dashboard_desktop(
-                            rec=rec,
-                            desp=desp,
-                            overview=overview,
-                            dados_sobra=dados_sobra_upd,
-                            r_potes_ui=r_potes_ui,
-                            ultimo_pacote=ultimo_pacote,
-                            r_cart=r_cart,
-                            pacote_cal=pacote_cal_efetivo,
-                            r_caixinhas=r_caixinhas,
-                            historico_12m=b_12m if isinstance(b_12m, list) and b_12m else b_6m,
-                            mes=m,
-                            ano=a,
-                            data_ini=di,
-                            data_fim=df,
-                            on_tap_fatura=_abrir_fatura_mobile,
-                            on_tap_conta=lambda _: navegar(page, "/calendario"),
-                        )
-                    )
-                    _renderizar_home_desktop()
-
-            _on_cal_refresh_desktop_ref[0] = _ao_trocar_modo_saldo_dashboard
-
-            if not mobile:
-                dados_sobra_d = {}
-                try:
-                    dados_sobra_d = painel_sobra.obter_dados_atuais() or {}
-                except Exception:
-                    dados_sobra_d = {}
-                estado_home_desktop.update(
-                    montar_estado_dashboard_desktop(
-                        rec=rec,
-                        desp=desp,
-                        overview=overview,
-                        dados_sobra=dados_sobra_d,
-                        r_potes_ui=r_potes_ui,
-                        ultimo_pacote=ultimo_pacote,
-                        r_cart=r_cart,
-                        pacote_cal=pacote_cal_efetivo,
-                        r_caixinhas=r_caixinhas,
-                        historico_12m=b_12m if isinstance(b_12m, list) and b_12m else b_6m,
-                        mes=m,
-                        ano=a,
-                        data_ini=di,
-                        data_fim=df,
-                        on_tap_fatura=_abrir_fatura_mobile,
-                        on_tap_conta=lambda _: navegar(page, "/calendario"),
-                    )
-                )
-                _renderizar_home_desktop()
-
-            area_calendario.controls = [
-
-                secao_calendario_dashboard(
-
-                    page=page,
-
-                    pacote_cal=pacote_cal_efetivo,
-
-                    mes=m,
-
-                    ano=a,
-
-                    on_refresh=_ao_trocar_modo_saldo_dashboard,
-
+        # Fast-path O(1): cache hit na sessão renderiza instantaneamente (0 queries, 0 skeleton)
+        if not force_refresh:
+            try:
+                snap_cache = peek_dashboard_snapshot_cache(
                     data_inicio=di,
-
                     data_fim=df,
-
+                    mes=m,
+                    ano=a,
+                    perfil_id=perfil_id_atual,
+                    page=page,
+                    modo_saldo=modo_s_dash,
+                    include_mobile_extras=mobile,
                 )
+            except Exception:
+                snap_cache = None
+            if snap_cache is not None and not getattr(snap_cache, "error_msg", None):
+                _aplicar_snapshot(snap_cache, atualizar_ui=(not inicial))
+                return
 
-            ]
-
-
+        # Cache miss ou force_refresh: exibe skeletons dentro dos cards (nunca R$ 0,00!)
+        spinner.visible = True
+        if mobile:
+            estado_home_mobile["carregando"] = True
+            estado_home_mobile["error_msg"] = None
+            estado_home_mobile["tem_dados"] = False
+            _renderizar_home_mobile(atualizar_ui=(not inicial))
+        else:
+            estado_home_desktop["carregando"] = True
+            estado_home_desktop["error_msg"] = None
+            estado_home_desktop["tem_dados"] = False
+            estado_home_desktop["mes"] = m
+            estado_home_desktop["ano"] = a
+            _renderizar_home_desktop(atualizar_ui=(not inicial))
 
         loop_check = getattr(page, "loop", None)
-        eh_loop_ativo = isinstance(loop_check, asyncio.AbstractEventLoop) and loop_check.is_running() and hasattr(page, "run_task")
-        if inicial and not eh_loop_ativo:
+        eh_loop_ativo = (
+            isinstance(loop_check, asyncio.AbstractEventLoop)
+            and loop_check.is_running()
+            and hasattr(page, "run_task")
+        )
+
+        if not eh_loop_ativo:
             try:
-                p_periodo = db.obter_dashboard_periodo(di, df)
-                r_caix = db.obter_resumo_caixinhas(forcar_atualizacao=not inicial, data_inicio=di, data_fim=df)
-                b_6m = db.obter_balanco_6_meses()
-                r_cart = db.obter_resumo_cartoes(m, a)
-                piso_f = storage.obter_piso_custos_fixos(page, 1150.0)
-                r_potes = db.obter_resumo_potes(di, df, forcar_atualizacao=True, piso_custos_fixos=piso_f)
-                r_cal = db.obter_calendario_financeiro_mes(m, a, di, df)
-                r_trab = _buscar_resumo_trabalho_sync(di, df)
-                b_12m = _buscar_historico_12m_sync(m, a)
-                _aplicar_dados(p_periodo, r_caix, b_6m, r_cart, r_potes, r_cal, r_trab, b_12m)
-            except Exception:
-                if mobile and estado_home_mobile.get("carregando"):
-                    estado_home_mobile["carregando"] = False
-                    _renderizar_home_mobile()
-                elif not mobile and estado_home_desktop.get("carregando"):
-                    estado_home_desktop["carregando"] = False
-                    _renderizar_home_desktop()
+                snap = get_dashboard_snapshot(
+                    data_inicio=di,
+                    data_fim=df,
+                    mes=m,
+                    ano=a,
+                    perfil_id=perfil_id_atual,
+                    page=page,
+                    force_refresh=force_refresh,
+                    modo_saldo=modo_s_dash,
+                    piso_custos_fixos=piso_f,
+                    include_mobile_extras=mobile,
+                    request_id=req_id,
+                    raise_on_error=True,
+                )
+                if not request_tracker.is_current(req_id):
+                    return
+                _aplicar_snapshot(snap, atualizar_ui=(not inicial))
+            except DashboardLoadError as ex_load:
+                if not request_tracker.is_current(req_id):
+                    return
+                _aplicar_erro(getattr(ex_load, "user_message", str(ex_load)), atualizar_ui=(not inicial))
+            except Exception as ex:
+                if not request_tracker.is_current(req_id):
+                    return
+                _aplicar_erro(f"Não foi possível carregar os dados do período: {ex}", atualizar_ui=(not inicial))
             finally:
                 spinner.visible = False
-        else:
-            spinner.visible = True
+            return
 
+        _tok_nav = nav_guard.capturar(page)
+
+        async def _executar_async():
             try:
-
-                page.update()
-
-            except Exception:
-
-                pass
-
-
-
-            _tok_nav = nav_guard.capturar(page)
-
-            async def _executar_async():
-
                 try:
-
-                    try:
-                        await asyncio.wait_for(
-                            asyncio.to_thread(db.renovar_sessao_se_necessario, auth_flow.REFRESH_MARGEM_SEGUNDOS),
-                            timeout=10,
-                        )
-                    except Exception:
-                        pass
-
-                    res = await asyncio.gather(
-
-                        db.executar_async(db.obter_dashboard_periodo, di, df),
-
-                        db.executar_async(db.obter_resumo_caixinhas, True, di, df),
-
-                        db.executar_async(db.obter_balanco_6_meses),
-
-                        db.executar_async(db.obter_resumo_cartoes, m, a),
-
-                        db.executar_async(db.obter_resumo_potes, di, df, True, storage.obter_piso_custos_fixos(page, 1150.0)),
-
-                        db.executar_async(db.obter_calendario_financeiro_mes, m, a, di, df),
-
-                        db.executar_async(_buscar_resumo_trabalho_sync, di, df),
-
-                        db.executar_async(_buscar_historico_12m_sync, m, a),
-
-                        return_exceptions=True,
-
-                    )
-
-                    if not nav_guard.vigente(page, _tok_nav):
-                        return  # R8: resposta atrasada de tela anterior
-
-                    p_periodo = res[0] if not isinstance(res[0], Exception) else {}
-
-                    r_caix = res[1] if not isinstance(res[1], Exception) else {}
-
-                    b_6m = res[2] if not isinstance(res[2], Exception) else []
-
-                    r_cart = res[3] if not isinstance(res[3], Exception) else {}
-
-                    r_potes = res[4] if not isinstance(res[4], Exception) else {}
-
-                    r_cal = res[5] if len(res) > 5 and not isinstance(res[5], Exception) else {}
-
-                    r_trab = res[6] if len(res) > 6 and not isinstance(res[6], Exception) else None
-
-                    b_12m = res[7] if len(res) > 7 and not isinstance(res[7], Exception) else None
-
-
-
-                    _aplicar_dados(p_periodo, r_caix, b_6m, r_cart, r_potes, r_cal, r_trab, b_12m)
-
-                except Exception as ex:
-
-                    if not nav_guard.vigente(page, _tok_nav):
-                        return
-
-                    mostrar_feedback(page, f"Erro ao atualizar dashboard: {ex}", "erro")
-
-                finally:
-
-                    if not nav_guard.vigente(page, _tok_nav):
-                        return
-
-                    finalizar_placeholders(txt_caixa_livre, txt_receitas, txt_despesas, txt_faturas)
-
-                    spinner.visible = False
-
-                    if mobile and estado_home_mobile.get("carregando"):
-                        estado_home_mobile["carregando"] = False
-                        _renderizar_home_mobile()
-
-                    try:
-
-                        area_potes.update()
-
-                    except Exception:
-
-                        pass
-
-                    try:
-
-                        painel_sobra.container.update()
-
-                    except Exception:
-
-                        pass
-
-                    try:
-
-                        grid_graficos.update()
-
-                    except Exception:
-
-                        pass
-
-                    try:
-
-                        page.update()
-
-                    except Exception:
-
-                        pass
-
-
-
-            try:
-
-                loop = getattr(page, "loop", None)
-
-                if loop and loop.is_running() and hasattr(page, "run_task"):
-
-                    page.run_task(_executar_async)
-
-                else:
-
-                    p_periodo = db.obter_dashboard_periodo(di, df)
-
-                    r_caix = db.obter_resumo_caixinhas(forcar_atualizacao=not inicial, data_inicio=di, data_fim=df)
-
-                    b_6m = db.obter_balanco_6_meses()
-
-                    r_cart = db.obter_resumo_cartoes(m, a)
-
-                    piso_f = storage.obter_piso_custos_fixos(page, 1150.0)
-
-                    r_potes = db.obter_resumo_potes(di, df, forcar_atualizacao=True, piso_custos_fixos=piso_f)
-
-                    r_cal = db.obter_calendario_financeiro_mes(m, a, di, df)
-
-                    r_trab = _buscar_resumo_trabalho_sync(di, df)
-
-                    b_12m = _buscar_historico_12m_sync(m, a)
-
-                    _aplicar_dados(p_periodo, r_caix, b_6m, r_cart, r_potes, r_cal, r_trab, b_12m)
-
-                    spinner.visible = False
-
-                    try:
-
-                        area_potes.update()
-
-                    except Exception:
-
-                        pass
-
-                    try:
-
-                        painel_sobra.container.update()
-
-                    except Exception:
-
-                        pass
-
-                    try:
-
-                        page.update()
-
-                    except Exception:
-
-                        pass
-
-            except Exception:
-
-                pass
+                    from core import security as _sec_dash
+                    _sec_dash.ativar_sessao_pagina(page)
+                except Exception:
+                    pass
+
+                if inicial:
+                    # Aguarda 1 tick do event loop para garantir que `page.views.append(v)`
+                    # no router já montou `home_desktop_wrapper` antes do update.
+                    await asyncio.sleep(0)
+
+                snap = await get_dashboard_snapshot_async(
+                    data_inicio=di,
+                    data_fim=df,
+                    mes=m,
+                    ano=a,
+                    perfil_id=perfil_id_atual,
+                    page=page,
+                    force_refresh=force_refresh,
+                    modo_saldo=modo_s_dash,
+                    piso_custos_fixos=piso_f,
+                    include_mobile_extras=mobile,
+                    request_id=req_id,
+                    raise_on_error=True,
+                )
+
+                if not nav_guard.vigente(page, _tok_nav) or not request_tracker.is_current(req_id):
+                    return  # Resposta obsoleta descartada (navegação ou troca rápida de mês)
+
+                _aplicar_snapshot(snap, atualizar_ui=True)
+
+            except DashboardLoadError as ex_load:
+                if not nav_guard.vigente(page, _tok_nav) or not request_tracker.is_current(req_id):
+                    return
+                _aplicar_erro(getattr(ex_load, "user_message", str(ex_load)), atualizar_ui=True)
+            except Exception as ex:
+                if not nav_guard.vigente(page, _tok_nav) or not request_tracker.is_current(req_id):
+                    return
+                _aplicar_erro(f"Não foi possível carregar os dados do período: {ex}", atualizar_ui=True)
+
+        try:
+            page.run_task(_executar_async)
+        except Exception as ex:
+            if request_tracker.is_current(req_id):
+                _aplicar_erro(f"Não foi possível iniciar o carregamento: {ex}", atualizar_ui=(not inicial))
 
 
 
@@ -3972,7 +3915,10 @@ def criar_view_dashboard(
 
             _montar_kpis_ordenados()
 
-            _renderizar_graficos_atuais()
+            try:
+                _renderizar_graficos_atuais()
+            except Exception as ex_gr:
+                print(f"[DashboardView] Aviso ao renderizar gráficos legados: {ex_gr}")
 
             _montar_secoes_ordenadas()
 
@@ -4378,7 +4324,7 @@ def criar_view_dashboard(
 
                                 ),
 
-                                on_click=lambda _: abrir_lancamento(page, on_saved=lambda: carregar(inicial=False)),
+                                on_click=lambda _: abrir_lancamento(page, on_saved=_recarregar_apos_mutacao),
 
                                 expand=True,
 
@@ -4504,15 +4450,6 @@ def criar_view_dashboard(
 
 
 
-    if not mobile:
-        _renderizar_home_desktop()
-
-    # Carrega dados iniciais
-
-    carregar(inicial=True)
-
-
-
     def _ao_mudar_privacidade_shell(_oculto=None):
         if mobile:
             _renderizar_home_mobile()
@@ -4531,7 +4468,7 @@ def criar_view_dashboard(
 
         on_periodo_change=on_periodo,
 
-        on_lancamento_saved=lambda: carregar(inicial=False),
+        on_lancamento_saved=_recarregar_apos_mutacao,
 
         on_perfil_change=on_perfil_change,
 
@@ -4539,7 +4476,12 @@ def criar_view_dashboard(
 
     )
 
-    v._dembase_refresh = lambda: carregar(inicial=False)
+    v._dembase_refresh = lambda: carregar(inicial=False, force_refresh=False)
+    v._dembase_request_tracker = request_tracker
+
+    # Carrega dados iniciais APÓS construir o shell (sessão/perfil/período já hidratados).
+    # Em cache hit, hidrata instantaneamente sem skeleton; em cache miss, renderiza skeletons e dispara carga.
+    carregar(inicial=True)
 
     return v
 

@@ -25,7 +25,9 @@ from core import security as _sec
 from core import storage
 from core.alertas import (
     JANELA_DIAS_PROXIMO,
+    LIMIAR_DIAS_ATRASO_ANTIGO,
     AlertaFinanceiro,
+    filtrar_avisos_antigos,
     filtrar_e_ordenar_alertas,
     gerar_alertas_demboxes,
     gerar_alertas_despesas_pendentes,
@@ -416,11 +418,98 @@ def dispensar_aviso(
             print(f"[AlertasService] Aviso ao persistir alerta dispensado no Supabase: {ex}")
 
     invalidar_cache_alertas()
+    try:
+        db.invalidar_cache("alertas")
+    except Exception:
+        pass
     return storage.dispensar_alerta_ciclo(
         page=page,
         user_id=uid,
         chave_ciclo=chave,
         dias_validade=dias_efetivos,
+    )
+
+
+def silenciar_avisos_em_lote(
+    page: Any,
+    user_id: Optional[str],
+    chaves_ciclo: list[str] | tuple[str, ...] | set[str],
+    modo: str = "permanente",
+    dias_validade: int = 3650,
+) -> int:
+    """
+    Silencia vários avisos de uma só vez, persistindo no Supabase (`alertas_dispensados`)
+    por `(user_id, chave_ciclo)` e no storage local. Não altera transações nem saldos.
+    Retorna a quantidade de chaves silenciadas.
+    """
+    uid = _obter_user_id(user_id)
+    chaves_unicas = list(dict.fromkeys(
+        str(ch or "").strip() for ch in (chaves_ciclo or []) if str(ch or "").strip()
+    ))
+    if not chaves_unicas:
+        return 0
+
+    modo_norm = "adiado" if str(modo or "").strip().lower() == "adiado" else "permanente"
+    dias_efetivos = max(1, int(dias_validade or 3)) if modo_norm == "adiado" else 3650
+    agora_iso = datetime.now(timezone.utc).isoformat()
+    expira_iso: Optional[str] = None
+    if modo_norm == "adiado":
+        expira_iso = (datetime.now(timezone.utc) + timedelta(days=dias_efetivos)).isoformat()
+
+    if uid:
+        linhas = [
+            {
+                "user_id": uid,
+                "chave_ciclo": chave,
+                "modo": modo_norm,
+                "expira_em": expira_iso,
+                "atualizado_em": agora_iso,
+            }
+            for chave in chaves_unicas
+        ]
+        try:
+            db.supabase.table("alertas_dispensados").upsert(
+                linhas,
+                on_conflict="user_id,chave_ciclo",
+            ).execute()
+        except Exception as ex:
+            print(f"[AlertasService] Aviso ao persistir lote de alertas dispensados no Supabase: {ex}")
+
+    for chave in chaves_unicas:
+        storage.dispensar_alerta_ciclo(
+            page=page,
+            user_id=uid,
+            chave_ciclo=chave,
+            dias_validade=dias_efetivos,
+        )
+
+    invalidar_cache_alertas()
+    try:
+        db.invalidar_cache("alertas")
+    except Exception:
+        pass
+    return len(chaves_unicas)
+
+
+def silenciar_avisos_antigos(
+    page: Any = None,
+    user_id: Optional[str] = None,
+    alertas: Optional[list[AlertaFinanceiro]] = None,
+    limiar_dias: int = LIMIAR_DIAS_ATRASO_ANTIGO,
+) -> int:
+    """
+    Silencia permanentemente todos os avisos com atraso superior a `limiar_dias`
+    (padrão > 60 dias), sem alterar ou quitar lançamentos nem saldos bancários.
+    """
+    lista = list(alertas) if alertas is not None else listar_avisos_ativos(page=page, user_id=user_id, forcar=True)
+    antigos = filtrar_avisos_antigos(lista, limiar_dias=limiar_dias)
+    if not antigos:
+        return 0
+    return silenciar_avisos_em_lote(
+        page=page,
+        user_id=user_id,
+        chaves_ciclo=[a.chave_ciclo for a in antigos],
+        modo="permanente",
     )
 
 

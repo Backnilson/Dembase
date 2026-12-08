@@ -1,0 +1,759 @@
+<!DOCTYPE html><html lang="pt-BR" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DemBase — Contas &amp; Cartões (Dark Mode)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#10B981',
+        'on-primary': '#052E1E',
+        'primary-container': '#0E2923',
+        'on-primary-container': '#34D399',
+        'secondary': '#F59E0B',
+        'on-secondary': '#1F1402',
+        'secondary-container': '#2A1F0D',
+        'on-secondary-container': '#FBBF24',
+        'error': '#EF4444',
+        'on-error': '#1F0505',
+        'error-container': '#2B1418',
+        'on-error-container': '#F87171',
+        'surface': '#0B0F17',
+        'on-surface': '#F3F4F6',
+        'surface-container': '#141B26',
+        'surface-container-high': '#1C2534',
+        'on-surface-variant': '#9CA3AF',
+        'outline': '#222D3D',
+        'outline-variant': '#2E3B4E',
+        'pot-blue': '#3B82F6',
+        'pot-purple': '#A855F7',
+        'pot-cyan': '#06B6D4',
+        'pot-indigo': '#6366F1',
+        'pot-pink': '#EC4899',
+        'light-primary': '#059669',
+        'light-on-primary': '#02211A',
+        'light-primary-container': '#ECFDF5',
+        'light-on-primary-container': '#065F46',
+        'light-secondary': '#D97706',
+        'light-on-secondary': '#271400',
+        'light-secondary-container': '#FEF3C7',
+        'light-on-secondary-container': '#92400E',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-surface': '#F4F6F9',
+        'light-on-surface': '#0F172A',
+        'light-surface-container': '#FFFFFF',
+        'light-surface-container-high': '#F1F5F9',
+        'light-on-surface-variant': '#637289',
+        'light-outline': '#E5E7EB',
+        'light-outline-variant': '#CBD5E1',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '16px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'carousel-slide': '220ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'carousel-slide': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'carousel-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary/20 selection:text-on-surface">
+  <div class="min-h-[1024px] flex bg-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- 1. SIDEBAR ESQUERDA FIXA (224px, recolhível) -->
+    <aside id="desktop-sidebar" aria-label="Navegação principal" class="w-56 shrink-0 bg-surface-container border-r border-outline flex flex-col justify-between p-gutter-lg sticky top-0 h-[1024px]" data-stitch-vh="h-[1024px]===h-screen">
+      <div class="flex flex-col gap-gutter-xl">
+        <!-- Logo Oficial DemBase -->
+        <div class="flex items-center gap-gutter-md px-2 pt-1">
+          <div class="w-9 h-9 rounded-md bg-primary flex items-center justify-center shrink-0">
+            <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" aria-hidden="true">
+              <path d="M5 14.5L11.5 8L14.5 11L8 17.5H5V14.5Z" fill="#0B0F17"></path>
+              <path d="M11 17.5L19 9.5V14.5L15.5 18H11V17.5Z" fill="#0B0F17"></path>
+            </svg>
+          </div>
+          <span data-design-text-token="headline-md" class="sidebar-label font-headline text-headline-md text-on-surface">DemBase</span>
+        </div>
+
+        <!-- Menu Principal (sem 6 Potes; Contas & Cartões unificado) -->
+        <nav class="flex flex-col gap-1" aria-label="Menu do painel">
+          <a href="../dashboard-desktop/DashboardDesktop.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">home</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Início</span>
+          </a>
+
+          <a href="#demboxes" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">inventory_2</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">DemBoxes</span>
+          </a>
+
+          <a href="#plano-ondas" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">waves</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Plano de Ondas</span>
+          </a>
+
+          <a href="#contas-cartoes" aria-current="page" class="flex items-center gap-gutter-md rounded-md bg-primary-container text-on-primary-container px-3 py-2.5 transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">credit_card</span>
+            <span data-design-text-token="label-lg" class="sidebar-label font-label text-label-lg">Contas &amp; Cartões</span>
+          </a>
+
+          <a href="#calendario" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">calendar_today</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Calendário</span>
+          </a>
+
+          <a href="#relatorios" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">bar_chart</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Relatórios</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Rodapé da Sidebar -->
+      <div class="flex flex-col gap-1 pt-gutter-md border-t border-outline">
+        <a href="#configuracoes" class="flex items-center gap-gutter-md rounded-md px-3 py-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">settings</span>
+          <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Configurações</span>
+        </a>
+
+        <button type="button" class="flex items-center gap-gutter-md rounded-md px-3 py-2 text-error hover:bg-error-container/40 transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">logout</span>
+          <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Sair</span>
+        </button>
+
+        <button id="collapse-sidebar" type="button" class="mt-1 flex items-center gap-gutter-md rounded-md px-3 py-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+          <span id="collapse-icon" class="material-symbols-outlined text-headline-md" aria-hidden="true">chevron_left</span>
+          <span data-design-text-token="label-md" class="sidebar-label font-label text-label-md">Recolher menu</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- ÁREA PRINCIPAL -->
+    <div class="flex-1 min-w-0 flex flex-col">
+
+      <!-- TOP BAR -->
+      <header class="sticky top-0 z-20 bg-surface/95 border-b border-outline px-gutter-xl py-gutter-lg flex items-center justify-between gap-gutter-lg">
+        <div class="flex flex-col">
+          <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Contas &amp; Cartões</h1>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Dezembro de 2026</span>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm">
+          <!-- Seletor de perfil -->
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-1.5 rounded-full bg-surface-container border border-outline px-3 py-1.5 text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">home</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md">Casa</span>
+            <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">expand_more</span>
+          </button>
+
+          <!-- Seletor de mês -->
+          <div class="inline-flex items-center rounded-full bg-surface-container border border-outline px-2 py-1">
+            <button type="button" aria-label="Mês anterior" class="w-6 h-6 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">chevron_left</span>
+            </button>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface px-2 whitespace-nowrap tabular-nums">Dezembro 2026</span>
+            <button type="button" aria-label="Próximo mês" class="w-6 h-6 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">chevron_right</span>
+            </button>
+          </div>
+
+          <!-- Olhinho privacidade -->
+          <button id="desktop-privacy-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Ocultar ou exibir valores" class="inline-flex items-center justify-center w-9 h-9 rounded-md bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span id="desktop-privacy-icon" class="material-symbols-outlined text-headline-md" aria-hidden="true">visibility</span>
+          </button>
+
+          <!-- Tema Sol/Lua -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Alternar tema" class="inline-flex items-center justify-center w-9 h-9 rounded-md bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">light_mode</span>
+          </button>
+
+          <!-- Sininho com badge -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notificações, 3 não lidas" class="relative inline-flex items-center justify-center w-9 h-9 rounded-md bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" aria-hidden="true" class="absolute -top-1 -right-1 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-secondary text-on-secondary font-label text-label-sm tabular-nums">
+              <span data-design-text-token="label-sm">3</span>
+            </span>
+          </button>
+
+          <!-- Microfone -->
+          <a href="../lancamento-voz/LancamentoVoz.html" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="Lançamento por voz" class="inline-flex items-center justify-center w-9 h-9 rounded-md bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">mic</span>
+          </a>
+
+          <!-- Botão primário + Novo -->
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center gap-1.5 rounded-md bg-primary text-on-primary px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+            <span data-design-text-token="label-lg">Novo</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- CONTEÚDO PRINCIPAL -->
+      <main class="flex-1 p-gutter-xl flex flex-col gap-gutter-xl max-w-[1220px] w-full mx-auto">
+
+        <!-- 2. CABEÇALHO DE AÇÕES + 4 KPIs UNIFICADOS -->
+        <section aria-label="Resumo de contas e cartões" class="flex flex-col gap-gutter-lg">
+          <div class="flex items-center justify-between gap-gutter-lg flex-wrap">
+            <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">
+              Gerencie seus bancos, contas vinculadas, limites e faturas em um só lugar
+            </p>
+            <div class="flex items-center gap-gutter-sm shrink-0">
+              <button type="button" class="inline-flex items-center gap-1.5 rounded-md bg-surface-container border border-outline px-4 py-2.5 font-label text-label-lg text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">add</span>
+                <span data-design-text-token="label-lg">Nova Conta</span>
+              </button>
+              <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center gap-1.5 rounded-md bg-primary text-on-primary px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+                <span data-design-text-token="label-lg">Novo Cartão</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 4 KPIs Unificados -->
+          <div class="grid grid-cols-4 gap-gutter-lg items-stretch">
+            <!-- KPI 1: Saldo em Contas -->
+            <div data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+              <div class="flex items-center justify-between gap-2">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Saldo em Contas</span>
+                <div class="w-8 h-8 rounded-md bg-primary-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">account_balance</span>
+                </div>
+              </div>
+              <span data-privacy-value="R$ 398,85" data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-primary tabular-nums">R$ 398,85</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">3 contas ativas</span>
+            </div>
+
+            <!-- KPI 2: Limite Disponível -->
+            <div data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+              <div class="flex items-center justify-between gap-2">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Limite Disponível</span>
+                <div class="w-8 h-8 rounded-md bg-primary-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">verified_user</span>
+                </div>
+              </div>
+              <span data-privacy-value="R$ 49.985,48" data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-on-surface tabular-nums">R$ 49.985,48</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">de R$ 56.118,12 totais</span>
+            </div>
+
+            <!-- KPI 3: Faturas Abertas -->
+            <div data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+              <div class="flex items-center justify-between gap-2">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Faturas Abertas</span>
+                <div class="w-8 h-8 rounded-md bg-secondary-container flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-title-md text-secondary" aria-hidden="true">credit_card</span>
+                </div>
+              </div>
+              <span data-privacy-value="R$ 633,02" data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-secondary tabular-nums">R$ 633,02</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">A pagar no mês</span>
+            </div>
+
+            <!-- KPI 4: Movimentação do Mês -->
+            <div data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col justify-between gap-gutter-sm">
+              <div class="flex items-center justify-between gap-2">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Movimentação do Mês</span>
+                <div class="w-8 h-8 rounded-md bg-pot-blue/20 flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-title-md text-pot-blue" aria-hidden="true">swap_vert</span>
+                </div>
+              </div>
+              <span data-privacy-value="+R$ 1.660,15" data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-primary tabular-nums">+R$ 1.660,15</span>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Fluxo nas contas</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. SEÇÃO 1 — CONTAS BANCÁRIAS (3 CARDS LADO A LADO) -->
+        <section aria-label="Contas bancárias" class="flex flex-col gap-gutter-md">
+          <header class="flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-headline-md text-on-surface-variant" aria-hidden="true">account_balance</span>
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Contas Bancárias</h2>
+            <span data-design-text-token="label-sm" class="rounded-full bg-surface-container border border-outline px-2.5 py-0.5 font-label text-label-sm text-on-surface-variant">3 ativas</span>
+          </header>
+
+          <div class="grid grid-cols-3 gap-gutter-lg items-stretch">
+            <!-- Conta 1: Santander -->
+            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col justify-between gap-gutter-md">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-gutter-md">
+                  <div class="w-10 h-10 rounded-md bg-error-container flex items-center justify-center shrink-0">
+                    <span class="material-symbols-outlined text-headline-md text-error" aria-hidden="true">account_balance</span>
+                  </div>
+                  <div class="flex flex-col">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Santander</span>
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Conta Corrente</span>
+                  </div>
+                </div>
+                <button type="button" aria-label="Opções da conta Santander" class="w-8 h-8 rounded-md flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">more_horiz</span>
+                </button>
+              </div>
+
+              <div class="flex flex-col gap-1">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Saldo Atual</span>
+                <span data-privacy-value="R$ 398,82" data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-primary tabular-nums">R$ 398,82</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">↑ R$ 3.867,08 · ↓ R$ 2.220,93</span>
+              </div>
+
+              <footer class="border-t border-outline pt-gutter-md flex items-center justify-between gap-2">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-surface-container-high border border-outline px-2.5 py-1 font-label text-label-sm text-on-surface-variant">
+                  <span class="material-symbols-outlined text-label-md" aria-hidden="true">credit_card</span>
+                  <span>2 cartões vinculados</span>
+                </span>
+                <a href="#extrato-santander" data-design-text-token="label-md" class="font-label text-label-md text-primary hover:underline shrink-0">Ver extrato ›</a>
+              </footer>
+            </article>
+
+            <!-- Conta 2: Itaú -->
+            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col justify-between gap-gutter-md">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-gutter-md">
+                  <div class="w-10 h-10 rounded-md bg-secondary-container flex items-center justify-center shrink-0">
+                    <span class="material-symbols-outlined text-headline-md text-secondary" aria-hidden="true">account_balance</span>
+                  </div>
+                  <div class="flex flex-col">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Itaú</span>
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Conta Corrente</span>
+                  </div>
+                </div>
+                <button type="button" aria-label="Opções da conta Itaú" class="w-8 h-8 rounded-md flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">more_horiz</span>
+                </button>
+              </div>
+
+              <div class="flex flex-col gap-1">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Saldo Atual</span>
+                <span data-privacy-value="R$ 0,03" data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-on-surface tabular-nums">R$ 0,03</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">↑ R$ 14,00 · ↓ R$ 0,00</span>
+              </div>
+
+              <footer class="border-t border-outline pt-gutter-md flex items-center justify-between gap-2">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-surface-container-high border border-outline px-2.5 py-1 font-label text-label-sm text-on-surface-variant">
+                  <span class="material-symbols-outlined text-label-md" aria-hidden="true">credit_card</span>
+                  <span>1 cartão vinculado</span>
+                </span>
+                <a href="#extrato-itau" data-design-text-token="label-md" class="font-label text-label-md text-primary hover:underline shrink-0">Ver extrato ›</a>
+              </footer>
+            </article>
+
+            <!-- Conta 3: MercadoPago -->
+            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-lg bg-surface-container border border-outline p-gutter-lg flex flex-col justify-between gap-gutter-md">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-gutter-md">
+                  <div class="w-10 h-10 rounded-md bg-pot-blue/20 flex items-center justify-center shrink-0">
+                    <span class="material-symbols-outlined text-headline-md text-pot-blue" aria-hidden="true">account_balance</span>
+                  </div>
+                  <div class="flex flex-col">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">MercadoPago</span>
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Conta Corrente</span>
+                  </div>
+                </div>
+                <button type="button" aria-label="Opções da conta MercadoPago" class="w-8 h-8 rounded-md flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+                  <span class="material-symbols-outlined text-title-md" aria-hidden="true">more_horiz</span>
+                </button>
+              </div>
+
+              <div class="flex flex-col gap-1">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Saldo Atual</span>
+                <span data-privacy-value="R$ 0,00" data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-on-surface tabular-nums">R$ 0,00</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">↑ R$ 0,00 · ↓ R$ 0,00</span>
+              </div>
+
+              <footer class="border-t border-outline pt-gutter-md flex items-center justify-between gap-2">
+                <span class="inline-flex items-center gap-1.5 rounded-full bg-surface-container-high border border-outline px-2.5 py-1 font-label text-label-sm text-on-surface-variant">
+                  <span class="material-symbols-outlined text-label-md" aria-hidden="true">credit_card</span>
+                  <span>1 cartão vinculado</span>
+                </span>
+                <a href="#extrato-mp" data-design-text-token="label-md" class="font-label text-label-md text-primary hover:underline shrink-0">Ver extrato ›</a>
+              </footer>
+            </article>
+          </div>
+        </section>
+
+        <!-- 4. SEÇÃO 2 — CARTÕES DE CRÉDITO (FÍSICOS MINIMALISTAS) -->
+        <section aria-label="Cartões de crédito" class="flex flex-col gap-gutter-md">
+          <!-- Cabeçalho da seção -->
+          <header class="flex items-center justify-between gap-gutter-md flex-wrap">
+            <div class="flex items-center gap-gutter-sm flex-wrap">
+              <span class="material-symbols-outlined text-headline-md text-on-surface-variant" aria-hidden="true">credit_card</span>
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Cartões de Crédito</h2>
+              <span data-design-text-token="label-sm" class="rounded-full bg-surface-container border border-outline px-2.5 py-0.5 font-label text-label-sm text-on-surface-variant">6 cartões</span>
+
+              <div class="inline-flex items-center rounded-full bg-surface-container p-0.5 border border-outline ml-1">
+                <button type="button" class="rounded-full bg-primary text-on-primary px-3 py-1 font-label text-label-sm">Todos</button>
+                <button type="button" class="rounded-full text-on-surface-variant hover:text-on-surface px-3 py-1 font-label text-label-sm">Faturas Abertas</button>
+                <button type="button" class="rounded-full text-on-surface-variant hover:text-on-surface px-3 py-1 font-label text-label-sm">Faturas Fechadas</button>
+              </div>
+            </div>
+
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Clique em um cartão para abrir a fatura</span>
+          </header>
+
+          <!-- Faixa fina horizontal "Melhor cartão para comprar hoje" -->
+          <div class="rounded-md bg-primary-container/60 border border-primary/30 px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md flex-wrap">
+            <div class="flex items-center gap-gutter-sm flex-wrap">
+              <span class="material-symbols-outlined text-title-md text-primary shrink-0" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">auto_awesome</span>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface">
+                Melhor cartão para comprar hoje: <strong class="font-semibold text-on-surface">Nubank</strong>
+              </span>
+              <span data-design-text-token="label-sm" class="rounded-full bg-primary text-on-primary px-2.5 py-0.5 font-label text-label-sm tabular-nums">+33 dias de prazo</span>
+            </div>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">Fecha dia 01 · Vence dia 10</span>
+          </div>
+
+          <!-- Grade de 6 Cartões Físicos (3x2, tudo dentro do cartão) -->
+          <div class="grid grid-cols-3 gap-gutter-lg items-stretch">
+
+            <!-- Cartão 1: Nubank -->
+            <article style="background: linear-gradient(135deg, #2E1065 0%, #5B21B6 100%); border-radius: 18px;" class="h-full border border-white/15 shadow-lg p-gutter-lg flex flex-col justify-between gap-gutter-lg cursor-pointer">
+              <!-- Topo: Chip + Nome + Bandeira -->
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex items-center gap-gutter-sm">
+                  <!-- Chip EMV metálico -->
+                  <svg viewBox="0 0 36 26" class="w-8 h-6 shrink-0" fill="none" aria-hidden="true">
+                    <rect x="0.5" y="0.5" width="35" height="25" rx="4" fill="#D4AF37" fill-opacity="0.25" stroke="#FDE68A" stroke-opacity="0.55"></rect>
+                    <path d="M12 1V25M24 1V25M1 9H12M24 9H35M1 17H12M24 17H35" stroke="#FDE68A" stroke-opacity="0.45" stroke-width="1"></path>
+                  </svg>
+                  <span class="material-symbols-outlined text-title-md text-white/75" aria-hidden="true">contactless</span>
+                  <div class="flex flex-col">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-white leading-tight">Nubank</span>
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 tabular-nums">•••• 1042</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <!-- Mastercard logo -->
+                  <svg viewBox="0 0 32 20" class="w-7 h-5" fill="none" aria-hidden="true">
+                    <circle cx="11" cy="10" r="8" fill="#EB001B" fill-opacity="0.9"></circle>
+                    <circle cx="21" cy="10" r="8" fill="#F79E1B" fill-opacity="0.9"></circle>
+                  </svg>
+                  <span class="material-symbols-outlined text-title-md text-white/75" aria-hidden="true">more_horiz</span>
+                </div>
+              </div>
+
+              <!-- Meio: Fatura Atual + Pill -->
+              <div class="flex items-end justify-between gap-2">
+                <div class="flex flex-col">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 uppercase tracking-wider">Fatura Atual</span>
+                  <span data-privacy-value="R$ 0,00" data-design-text-token="headline-md" class="font-headline text-headline-md text-white tabular-nums">R$ 0,00</span>
+                </div>
+                <span data-design-text-token="label-sm" class="rounded-full bg-white/15 border border-white/20 px-2.5 py-0.5 font-label text-label-sm text-white whitespace-nowrap tabular-nums">★ Melhor hoje · Vence 10</span>
+              </div>
+
+              <!-- Base integrada: Barra de limite + Disp / Limite -->
+              <div class="flex flex-col gap-1.5">
+                <div class="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                  <div class="h-full rounded-full bg-primary w-0"></div>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/90 tabular-nums">Disp. R$ 4.100,00</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 tabular-nums">Limite R$ 4.100,00</span>
+                </div>
+              </div>
+            </article>
+
+            <!-- Cartão 2: Santander Master -->
+            <article style="background: linear-gradient(135deg, #450A0A 0%, #991B1B 100%); border-radius: 18px;" class="h-full border border-white/15 shadow-lg p-gutter-lg flex flex-col justify-between gap-gutter-lg cursor-pointer">
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex items-center gap-gutter-sm">
+                  <svg viewBox="0 0 36 26" class="w-8 h-6 shrink-0" fill="none" aria-hidden="true">
+                    <rect x="0.5" y="0.5" width="35" height="25" rx="4" fill="#D4AF37" fill-opacity="0.25" stroke="#FDE68A" stroke-opacity="0.55"></rect>
+                    <path d="M12 1V25M24 1V25M1 9H12M24 9H35M1 17H12M24 17H35" stroke="#FDE68A" stroke-opacity="0.45" stroke-width="1"></path>
+                  </svg>
+                  <span class="material-symbols-outlined text-title-md text-white/75" aria-hidden="true">contactless</span>
+                  <div class="flex flex-col">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-white leading-tight">Santander Master</span>
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 tabular-nums">•••• 0362</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <svg viewBox="0 0 32 20" class="w-7 h-5" fill="none" aria-hidden="true">
+                    <circle cx="11" cy="10" r="8" fill="#EB001B" fill-opacity="0.9"></circle>
+                    <circle cx="21" cy="10" r="8" fill="#F79E1B" fill-opacity="0.9"></circle>
+                  </svg>
+                  <span class="material-symbols-outlined text-title-md text-white/75" aria-hidden="true">more_horiz</span>
+                </div>
+              </div>
+
+              <div class="flex items-end justify-between gap-2">
+                <div class="flex flex-col">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 uppercase tracking-wider">Fatura Atual</span>
+                  <span data-privacy-value="R$ 950,12" data-design-text-token="headline-md" class="font-headline text-headline-md text-white tabular-nums">R$ 950,12</span>
+                </div>
+                <span data-design-text-token="label-sm" class="rounded-full bg-white/15 border border-white/20 px-2.5 py-0.5 font-label text-label-sm text-white whitespace-nowrap tabular-nums">Conta Santander · Vence 07</span>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <div class="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                  <div class="h-full rounded-full bg-white/90 w-1/12"></div>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/90 tabular-nums">Disp. R$ 18.765,19</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 tabular-nums">Limite R$ 19.715,31</span>
+                </div>
+              </div>
+            </article>
+
+            <!-- Cartão 3: Itaú -->
+            <article style="background: linear-gradient(135deg, #172554 0%, #9A3412 100%); border-radius: 18px;" class="h-full border border-white/15 shadow-lg p-gutter-lg flex flex-col justify-between gap-gutter-lg cursor-pointer">
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex items-center gap-gutter-sm">
+                  <svg viewBox="0 0 36 26" class="w-8 h-6 shrink-0" fill="none" aria-hidden="true">
+                    <rect x="0.5" y="0.5" width="35" height="25" rx="4" fill="#D4AF37" fill-opacity="0.25" stroke="#FDE68A" stroke-opacity="0.55"></rect>
+                    <path d="M12 1V25M24 1V25M1 9H12M24 9H35M1 17H12M24 17H35" stroke="#FDE68A" stroke-opacity="0.45" stroke-width="1"></path>
+                  </svg>
+                  <span class="material-symbols-outlined text-title-md text-white/75" aria-hidden="true">contactless</span>
+                  <div class="flex flex-col">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-white leading-tight">Itaú</span>
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 tabular-nums">•••• 7719</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span data-design-text-token="title-sm" class="font-display text-title-sm italic font-bold text-white tracking-wider">VISA</span>
+                  <span class="material-symbols-outlined text-title-md text-white/75" aria-hidden="true">more_horiz</span>
+                </div>
+              </div>
+
+              <div class="flex items-end justify-between gap-2">
+                <div class="flex flex-col">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 uppercase tracking-wider">Fatura Atual</span>
+                  <span data-privacy-value="R$ 2.281,57" data-design-text-token="headline-md" class="font-headline text-headline-md text-white tabular-nums">R$ 2.281,57</span>
+                </div>
+                <span data-design-text-token="label-sm" class="rounded-full bg-white/15 border border-white/20 px-2.5 py-0.5 font-label text-label-sm text-white whitespace-nowrap tabular-nums">Conta Itaú · Vence 23</span>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <div class="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                  <div class="h-full rounded-full bg-amber-300 w-1/6"></div>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/90 tabular-nums">Disp. R$ 12.008,43</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 tabular-nums">Limite R$ 14.290,00</span>
+                </div>
+              </div>
+            </article>
+
+            <!-- Cartão 4: Inter -->
+            <article style="background: linear-gradient(135deg, #18181B 0%, #9A3412 100%); border-radius: 18px;" class="h-full border border-white/15 shadow-lg p-gutter-lg flex flex-col justify-between gap-gutter-lg cursor-pointer">
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex items-center gap-gutter-sm">
+                  <svg viewBox="0 0 36 26" class="w-8 h-6 shrink-0" fill="none" aria-hidden="true">
+                    <rect x="0.5" y="0.5" width="35" height="25" rx="4" fill="#D4AF37" fill-opacity="0.25" stroke="#FDE68A" stroke-opacity="0.55"></rect>
+                    <path d="M12 1V25M24 1V25M1 9H12M24 9H35M1 17H12M24 17H35" stroke="#FDE68A" stroke-opacity="0.45" stroke-width="1"></path>
+                  </svg>
+                  <span class="material-symbols-outlined text-title-md text-white/75" aria-hidden="true">contactless</span>
+                  <div class="flex flex-col">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-white leading-tight">Inter</span>
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 tabular-nums">•••• 5590</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <svg viewBox="0 0 32 20" class="w-7 h-5" fill="none" aria-hidden="true">
+                    <circle cx="11" cy="10" r="8" fill="#EB001B" fill-opacity="0.9"></circle>
+                    <circle cx="21" cy="10" r="8" fill="#F79E1B" fill-opacity="0.9"></circle>
+                  </svg>
+                  <span class="material-symbols-outlined text-title-md text-white/75" aria-hidden="true">more_horiz</span>
+                </div>
+              </div>
+
+              <div class="flex items-end justify-between gap-2">
+                <div class="flex flex-col">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 uppercase tracking-wider">Fatura Atual</span>
+                  <span data-privacy-value="R$ 1.450,80" data-design-text-token="headline-md" class="font-headline text-headline-md text-white tabular-nums">R$ 1.450,80</span>
+                </div>
+                <span data-design-text-token="label-sm" class="rounded-full bg-white/15 border border-white/20 px-2.5 py-0.5 font-label text-label-sm text-white whitespace-nowrap tabular-nums">Vence dia 30</span>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <div class="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                  <div class="h-full rounded-full bg-amber-300 w-1/6"></div>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/90 tabular-nums">Disp. R$ 8.972,01</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 tabular-nums">Limite R$ 10.422,81</span>
+                </div>
+              </div>
+            </article>
+
+            <!-- Cartão 5: MercadoPago -->
+            <article style="background: linear-gradient(135deg, #0B1B3D 0%, #1D4ED8 100%); border-radius: 18px;" class="h-full border border-white/15 shadow-lg p-gutter-lg flex flex-col justify-between gap-gutter-lg cursor-pointer">
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex items-center gap-gutter-sm">
+                  <svg viewBox="0 0 36 26" class="w-8 h-6 shrink-0" fill="none" aria-hidden="true">
+                    <rect x="0.5" y="0.5" width="35" height="25" rx="4" fill="#D4AF37" fill-opacity="0.25" stroke="#FDE68A" stroke-opacity="0.55"></rect>
+                    <path d="M12 1V25M24 1V25M1 9H12M24 9H35M1 17H12M24 17H35" stroke="#FDE68A" stroke-opacity="0.45" stroke-width="1"></path>
+                  </svg>
+                  <span class="material-symbols-outlined text-title-md text-white/75" aria-hidden="true">contactless</span>
+                  <div class="flex flex-col">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-white leading-tight">MercadoPago</span>
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 tabular-nums">•••• 3184</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span data-design-text-token="title-sm" class="font-display text-title-sm italic font-bold text-white tracking-wider">VISA</span>
+                  <span class="material-symbols-outlined text-title-md text-white/75" aria-hidden="true">more_horiz</span>
+                </div>
+              </div>
+
+              <div class="flex items-end justify-between gap-2">
+                <div class="flex flex-col">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 uppercase tracking-wider">Fatura Atual</span>
+                  <span data-privacy-value="R$ 1.432,08" data-design-text-token="headline-md" class="font-headline text-headline-md text-white tabular-nums">R$ 1.432,08</span>
+                </div>
+                <span data-design-text-token="label-sm" class="rounded-full bg-white/15 border border-white/20 px-2.5 py-0.5 font-label text-label-sm text-white whitespace-nowrap tabular-nums">Conta MP · Vence 19</span>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <div class="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                  <div class="h-full rounded-full bg-amber-300 w-1/4"></div>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/90 tabular-nums">Disp. R$ 3.867,92</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 tabular-nums">Limite R$ 5.300,00</span>
+                </div>
+              </div>
+            </article>
+
+            <!-- Cartão 6: Samsung -->
+            <article style="background: linear-gradient(135deg, #0F172A 0%, #1E293B 100%); border-radius: 18px;" class="h-full border border-white/15 shadow-lg p-gutter-lg flex flex-col justify-between gap-gutter-lg cursor-pointer">
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex items-center gap-gutter-sm">
+                  <svg viewBox="0 0 36 26" class="w-8 h-6 shrink-0" fill="none" aria-hidden="true">
+                    <rect x="0.5" y="0.5" width="35" height="25" rx="4" fill="#E2E8F0" fill-opacity="0.2" stroke="#E2E8F0" stroke-opacity="0.5"></rect>
+                    <path d="M12 1V25M24 1V25M1 9H12M24 9H35M1 17H12M24 17H35" stroke="#E2E8F0" stroke-opacity="0.4" stroke-width="1"></path>
+                  </svg>
+                  <span class="material-symbols-outlined text-title-md text-white/75" aria-hidden="true">contactless</span>
+                  <div class="flex flex-col">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-white leading-tight">Samsung</span>
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 tabular-nums">•••• 8803</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span data-design-text-token="title-sm" class="font-display text-title-sm italic font-bold text-white tracking-wider">VISA</span>
+                  <span class="material-symbols-outlined text-title-md text-white/75" aria-hidden="true">more_horiz</span>
+                </div>
+              </div>
+
+              <div class="flex items-end justify-between gap-2">
+                <div class="flex flex-col">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 uppercase tracking-wider">Fatura Atual</span>
+                  <span data-privacy-value="R$ 0,00" data-design-text-token="headline-md" class="font-headline text-headline-md text-white tabular-nums">R$ 0,00</span>
+                </div>
+                <span data-design-text-token="label-sm" class="rounded-full bg-white/15 border border-white/20 px-2.5 py-0.5 font-label text-label-sm text-white whitespace-nowrap tabular-nums">Vence dia 03</span>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <div class="w-full h-1.5 rounded-full bg-white/15 overflow-hidden">
+                  <div class="h-full rounded-full bg-primary w-0"></div>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/90 tabular-nums">Disp. R$ 1.690,00</span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-white/75 tabular-nums">Limite R$ 1.690,00</span>
+                </div>
+              </div>
+            </article>
+
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var sidebar = document.getElementById('desktop-sidebar');
+      var collapseBtn = document.getElementById('collapse-sidebar');
+      var collapseIcon = document.getElementById('collapse-icon');
+      var collapsed = false;
+      if (collapseBtn && sidebar) {
+        collapseBtn.addEventListener('click', function () {
+          collapsed = !collapsed;
+          sidebar.classList.toggle('w-56', !collapsed);
+          sidebar.classList.toggle('w-20', collapsed);
+          collapseIcon.textContent = collapsed ? 'chevron_right' : 'chevron_left';
+          document.querySelectorAll('.sidebar-label').forEach(function (el) {
+            el.classList.toggle('hidden', collapsed);
+          });
+        });
+      }
+
+      var privBtn = document.getElementById('desktop-privacy-btn');
+      var privIcon = document.getElementById('desktop-privacy-icon');
+      var hiddenMode = false;
+      if (privBtn) {
+        privBtn.addEventListener('click', function () {
+          hiddenMode = !hiddenMode;
+          privIcon.textContent = hiddenMode ? 'visibility_off' : 'visibility';
+          document.querySelectorAll('[data-privacy-value]').forEach(function (el) {
+            el.textContent = hiddenMode ? 'R$ ••••' : el.dataset.privacyValue;
+          });
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

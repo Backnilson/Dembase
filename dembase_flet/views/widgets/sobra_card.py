@@ -1034,6 +1034,7 @@ class PainelGestaoSobra:
         dias_fluxo: list[dict] | None = None,
         acumulados_por_dia: dict[str, dict] | None = None,
         plano_ondas: dict | None = None,
+        evitar_db: bool = False,
     ):
         """
         Atualiza todos os dados financeiros do período (receitas, despesas, potes, histórico do mês
@@ -1081,7 +1082,7 @@ class PainelGestaoSobra:
                 self.page, 50.0, mes=self.mes_atual, ano=self.ano_atual
             )
             cfg_db = cfg_dinamica_rpc
-            if not cfg_db and mudou_mes:
+            if (not evitar_db) and not cfg_db and mudou_mes:
                 try:
                     cfg_db = db.obter_config_caixa_livre_mes(self.mes_atual, self.ano_atual) or {}
                 except Exception:
