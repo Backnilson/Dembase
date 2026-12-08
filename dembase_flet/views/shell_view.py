@@ -81,6 +81,7 @@ ROTA_CALENDARIO  = "/calendario"
 ROTA_RELATORIOS  = "/relatorios"
 
 ROTA_CONFIG      = "/configuracoes"
+ROTA_POTES       = "/configuracoes?aba=potes"
 ROTA_INVESTIMENTOS = "/investimentos"
 ROTA_ONDAS       = "/ondas"
 
@@ -88,14 +89,14 @@ ROTA_ONDAS       = "/ondas"
 
 _NAV_ITEMS = [
 
-    {"rota": ROTA_DASHBOARD,     "icone": ft.Icons.DASHBOARD_ROUNDED,          "label": "Dashboard"},
-    {"rota": ROTA_INVESTIMENTOS, "icone": ft.Icons.SAVINGS_ROUNDED,            "label": "Investimentos"},
-    {"rota": ROTA_CAIXINHAS,     "icone": ft.Icons.INVENTORY_2_ROUNDED,        "label": "DemBoxes"},
-    {"rota": ROTA_ONDAS,         "icone": ft.Icons.WAVES_ROUNDED,              "label": "Plano de Ondas"},
-    {"rota": ROTA_CONTAS,        "icone": ft.Icons.ACCOUNT_BALANCE_ROUNDED,    "label": "Contas"},
-    {"rota": ROTA_CARTOES,       "icone": ft.Icons.CREDIT_CARD_ROUNDED,        "label": "Cartões"},
-    {"rota": ROTA_CALENDARIO,    "icone": ft.Icons.CALENDAR_MONTH_ROUNDED,     "label": "Calendário"},
-    {"rota": ROTA_RELATORIOS,    "icone": ft.Icons.BAR_CHART_ROUNDED,          "label": "Relatórios"},
+    {"rota": ROTA_DASHBOARD,  "icone": ft.Icons.HOME_OUTLINED,            "icone_ativo": ft.Icons.HOME_ROUNDED,            "label": "Início"},
+    {"rota": ROTA_POTES,      "icone": ft.Icons.DONUT_LARGE_OUTLINED,     "icone_ativo": ft.Icons.DONUT_LARGE_ROUNDED,     "label": "6 Potes"},
+    {"rota": ROTA_CAIXINHAS,  "icone": ft.Icons.INVENTORY_2_OUTLINED,     "icone_ativo": ft.Icons.INVENTORY_2_ROUNDED,     "label": "DemBoxes"},
+    {"rota": ROTA_ONDAS,      "icone": ft.Icons.WAVES_ROUNDED,            "icone_ativo": ft.Icons.WAVES_ROUNDED,           "label": "Plano de Ondas"},
+    {"rota": ROTA_CONTAS,     "icone": ft.Icons.ACCOUNT_BALANCE_OUTLINED, "icone_ativo": ft.Icons.ACCOUNT_BALANCE_ROUNDED, "label": "Contas"},
+    {"rota": ROTA_CARTOES,    "icone": ft.Icons.CREDIT_CARD_OUTLINED,     "icone_ativo": ft.Icons.CREDIT_CARD_ROUNDED,     "label": "Cartões"},
+    {"rota": ROTA_CALENDARIO, "icone": ft.Icons.CALENDAR_TODAY_OUTLINED,  "icone_ativo": ft.Icons.CALENDAR_TODAY_ROUNDED,  "label": "Calendário"},
+    {"rota": ROTA_RELATORIOS, "icone": ft.Icons.BAR_CHART_ROUNDED,        "icone_ativo": ft.Icons.BAR_CHART_ROUNDED,       "label": "Relatórios"},
 
 ]
 
@@ -159,6 +160,16 @@ def sincronizar_shell_inbox_badge(page: ft.Page, qtd: int | None = None) -> None
             pass
 
 
+def sincronizar_shell_privacidade(page: ft.Page) -> None:
+    """Sincroniza o ícone do Olhinho de privacidade na Top Bar Desktop quando alterado externamente."""
+    fn = getattr(page, "_shell_atualizar_privacidade", None)
+    if callable(fn):
+        try:
+            fn()
+        except Exception:
+            pass
+
+
 
 
 
@@ -184,6 +195,7 @@ def criar_shell(
 
     can_pop: bool | None = None,
     on_perfil_change=None,
+    on_privacy_change=None,
 ) -> ft.View:
 
     global _sidebar_expandida
@@ -201,6 +213,7 @@ def criar_shell(
     mobile = is_mobile(page)
     extra_large = is_extra_large(page)
     tokens_m = T.obter_tokens_tema(page) if mobile else None
+    tk_desk = T.get_desktop_tokens(page) if not mobile else None
 
     from views.widgets.mobile_drawer import limpar_drawers_mobile_overlay
     limpar_drawers_mobile_overlay(page)
@@ -281,16 +294,23 @@ def criar_shell(
 
         return f"{d_ini.day:02d}/{d_ini.month:02d}/{d_ini.year % 100:02d} → {d_fim.day:02d}/{d_fim.month:02d}/{d_fim.year % 100:02d}"
 
+    def _formatar_subtitulo_mes_ano() -> str:
+        m = estado_p.get("mes") or date.today().month
+        a = estado_p.get("ano") or date.today().year
+        if isinstance(m, int) and 1 <= m <= 12:
+            return f"{_MESES_PT[m - 1]} de {a}"
+        return f"{m}/{a}"
+
     _label_periodo_inicial = _formatar_label_periodo()
     txt_mes_ano = ft.Text(
 
         _label_periodo_inicial,
 
-        color=tokens_m["TEXT_PRIMARY"] if mobile else T.TEXT_PRIMARY,
+        color=tokens_m["TEXT_PRIMARY"] if mobile else tk_desk["on_surface"],
 
-        size=12 if mobile else 14,
+        size=12 if mobile else 12.5,
 
-        weight=ft.FontWeight.W_600,
+        weight=ft.FontWeight.W_600 if mobile else ft.FontWeight.W_500,
 
         max_lines=1,
 
@@ -298,6 +318,20 @@ def criar_shell(
 
         width=(76 if (mobile and len(_label_periodo_inicial) > 9) else None),
 
+    )
+
+    txt_subtitulo_desktop = (
+        ft.Text(
+            _formatar_subtitulo_mes_ano(),
+            data="desktop_topbar_subtitle",
+            color=tk_desk["on_surface_variant"],
+            size=12,
+            weight=ft.FontWeight.W_400,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        if not mobile
+        else None
     )
 
 
@@ -312,10 +346,14 @@ def criar_shell(
         txt_mes_ano.value = novo_lbl
         if mobile:
             txt_mes_ano.width = 76 if len(novo_lbl) > 9 else None
+        elif txt_subtitulo_desktop is not None:
+            txt_subtitulo_desktop.value = _formatar_subtitulo_mes_ano()
 
         try:
 
             txt_mes_ano.update()
+            if txt_subtitulo_desktop is not None:
+                txt_subtitulo_desktop.update()
 
         except Exception:
 
@@ -341,6 +379,8 @@ def criar_shell(
         txt_mes_ano.value = novo_lbl
         if mobile:
             txt_mes_ano.width = 76 if len(novo_lbl) > 9 else None
+        elif txt_subtitulo_desktop is not None:
+            txt_subtitulo_desktop.value = _formatar_subtitulo_mes_ano()
 
         page.update()
 
@@ -661,17 +701,17 @@ def criar_shell(
         "0",
         size=9.5,
         weight=ft.FontWeight.BOLD,
-        color=tokens_m["ON_SECONDARY"] if mobile else "#FFFFFF",
+        color=tokens_m["ON_SECONDARY"] if mobile else tk_desk["on_secondary"],
         text_align=ft.TextAlign.CENTER,
     )
     badge_inbox = ft.Container(
         content=txt_badge_inbox,
-        bgcolor=tokens_m["SECONDARY"] if mobile else T.DESPESA,
+        bgcolor=tokens_m["SECONDARY"] if mobile else tk_desk["secondary"],
         border_radius=10,
         padding=pad(h=4, v=1),
         alignment=ft.Alignment(0, 0),
-        right=-3 if mobile else 3,
-        top=-3 if mobile else 3,
+        right=-3,
+        top=-3,
         visible=False,
     )
 
@@ -685,6 +725,16 @@ def criar_shell(
         else None
     )
 
+    icon_bell_desktop = (
+        ft.Icon(
+            ft.Icons.NOTIFICATIONS_OUTLINED,
+            color=tk_desk["on_surface_variant"],
+            size=20,
+        )
+        if not mobile
+        else None
+    )
+
     def _aplicar_contagem_inbox(qtd: int) -> None:
         qtd_int = max(0, int(qtd or 0))
         if qtd_int > 0:
@@ -693,18 +743,18 @@ def criar_shell(
             if mobile and icon_bell_mobile is not None:
                 icon_bell_mobile.icon = ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED
                 icon_bell_mobile.color = tokens_m["PRIMARY"]
-            else:
-                btn_bell_icon.icon = ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED
-                btn_bell_icon.icon_color = T.PRIMARY
+            elif icon_bell_desktop is not None:
+                icon_bell_desktop.icon = ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED
+                icon_bell_desktop.color = tk_desk["primary"]
         else:
             txt_badge_inbox.value = "0"
             badge_inbox.visible = False
             if mobile and icon_bell_mobile is not None:
                 icon_bell_mobile.icon = ft.Icons.NOTIFICATIONS_NONE_ROUNDED
                 icon_bell_mobile.color = tokens_m["TEXT_MUTED"]
-            else:
-                btn_bell_icon.icon = ft.Icons.NOTIFICATIONS_NONE_ROUNDED
-                btn_bell_icon.icon_color = T.TEXT_MUTED
+            elif icon_bell_desktop is not None:
+                icon_bell_desktop.icon = ft.Icons.NOTIFICATIONS_OUTLINED
+                icon_bell_desktop.color = tk_desk["on_surface_variant"]
         try:
             btn_sininho.update()
         except Exception:
@@ -1135,440 +1185,625 @@ def criar_shell(
 
     else:
 
-        # ================== LAYOUT DESKTOP ==================
+        # ================== LAYOUT DESKTOP (STITCH MODO ESSENCIAL) ==================
+        tk = tk_desk or T.get_desktop_tokens(page)
+        eh_dark = bool(tk["is_dark"])
 
-        W_EXPANDED  = 230
+        W_EXPANDED = 224
+        W_COLLAPSED = 72
 
-        W_COLLAPSED = 68
-
-
+        recolhida_init = storage.obter_sidebar_recolhida(page)
+        _sidebar_expandida = not recolhida_init
 
         textos_colapsaveis: list[ft.Control] = []
-
+        rows_colapsaveis: list[ft.Row] = []
         nav_containers: list[tuple[ft.Container, str]] = []
 
+        def _rota_esta_ativa(rota_item: str) -> bool:
+            efetiva = str(rota_efetiva or "")
+            if rota_item == ROTA_POTES:
+                return "aba=potes" in efetiva
+            if rota_item == ROTA_CONFIG:
+                return rota_ativa == ROTA_CONFIG and "aba=potes" not in efetiva
+            if rota_item == ROTA_DASHBOARD:
+                return rota_ativa == ROTA_DASHBOARD
+            return rota_ativa == rota_item or efetiva.startswith(rota_item + "/")
 
-
-        def _nav_item(rota: str, icone, label: str) -> ft.Container:
-
-            ativo = rota == rota_ativa
-
-            cor_icone = T.PRIMARY if ativo else T.TEXT_MUTED
-
-            cor_bg    = T.cor_com_opacidade(T.PRIMARY, 0.09) if ativo else "transparent"
-
-            cor_texto = T.TEXT_PRIMARY if ativo else T.TEXT_MUTED
-
-
+        def _nav_item(
+            rota: str,
+            icone,
+            label: str,
+            icone_ativo=None,
+            cor_especial: str | None = None,
+            data_id: str | None = None,
+        ) -> ft.Container:
+            ativo = _rota_esta_ativa(rota) and cor_especial is None
+            if cor_especial:
+                cor_icone = cor_especial
+                cor_texto = cor_especial
+                cor_bg = ft.Colors.TRANSPARENT
+            elif ativo:
+                cor_icone = tk["on_primary_container"]
+                cor_texto = tk["on_primary_container"]
+                cor_bg = tk["primary_container"]
+            else:
+                cor_icone = tk["on_surface_variant"]
+                cor_texto = tk["on_surface_variant"]
+                cor_bg = ft.Colors.TRANSPARENT
 
             async def _on_click(_):
-
                 if rota == ROTA_AUTH:
-
                     try:
-
                         db.fazer_logout()
-
                         await storage.limpar_sessao_autenticada(page)
-
+                        await storage.salvar_ultima_rota(page, ROTA_AUTH)
                         session_clear(page)
-
                     except Exception:
-
                         pass
-
                     await ajustar_janela_login(page)
-
                     navegar(page, rota)
-
                     return
-
                 if rota == ROTA_LANCAMENTO:
-
                     await _abrir_novo_lancamento()
-
                     return
-
                 navegar(page, rota)
 
-
-
             txt_item = ft.Text(
-
                 label,
-
                 color=cor_texto,
-
                 size=14,
-
-                weight=ft.FontWeight.W_500 if ativo else ft.FontWeight.NORMAL,
-
-                visible=_sidebar_expandida,
-
+                weight=ft.FontWeight.W_600 if ativo else ft.FontWeight.W_400,
+                max_lines=1,
+                overflow=ft.TextOverflow.ELLIPSIS,
+                visible=not recolhida_init,
             )
-
             textos_colapsaveis.append(txt_item)
 
-
+            row_item = ft.Row(
+                spacing=12,
+                alignment=(
+                    ft.MainAxisAlignment.CENTER
+                    if recolhida_init
+                    else ft.MainAxisAlignment.START
+                ),
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Icon(
+                        (icone_ativo if (ativo and icone_ativo is not None) else icone),
+                        color=cor_icone,
+                        size=20,
+                    ),
+                    txt_item,
+                ],
+            )
+            rows_colapsaveis.append(row_item)
 
             c = ft.Container(
-
-                content=ft.Row(
-
-                    spacing=12,
-
-                    controls=[
-
-                        ft.Icon(icone, color=cor_icone, size=20),
-
-                        txt_item,
-
-                    ],
-
-                ),
-
+                data=data_id or f"desktop_nav_{label.lower().replace(' ', '_')}",
+                content=row_item,
                 bgcolor=cor_bg,
-
-                padding=pad(h=12, v=10),
-
-                border_radius=8,
-
+                padding=pad(h=10 if recolhida_init else 12, v=10),
+                border_radius=T.RADIUS_SUBCARD,
+                ink=True,
                 on_click=_on_click,
-
-                tooltip=label if not _sidebar_expandida else None,
-
+                tooltip=label if recolhida_init else None,
             )
-
             nav_containers.append((c, label))
-
             return c
 
+        # Logo DemBase no topo da sidebar
+        txt_brand_sidebar = ft.Text(
+            "DemBase",
+            color=tk["on_surface"],
+            size=20,
+            weight=ft.FontWeight.W_700,
+            max_lines=1,
+            visible=not recolhida_init,
+        )
+        textos_colapsaveis.append(txt_brand_sidebar)
 
+        row_brand_sidebar = ft.Row(
+            spacing=12,
+            alignment=(
+                ft.MainAxisAlignment.CENTER
+                if recolhida_init
+                else ft.MainAxisAlignment.START
+            ),
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Container(
+                    width=36,
+                    height=36,
+                    bgcolor=tk["primary"],
+                    border_radius=T.RADIUS_SUBCARD,
+                    alignment=ft.Alignment(0, 0),
+                    content=ft.Icon(
+                        ft.Icons.AUTO_GRAPH_ROUNDED,
+                        color=tk["surface"] if eh_dark else "#FFFFFF",
+                        size=20,
+                    ),
+                ),
+                txt_brand_sidebar,
+            ],
+        )
+        rows_colapsaveis.append(row_brand_sidebar)
+
+        brand_sidebar = ft.Container(
+            data="desktop_sidebar_brand",
+            padding=pad(h=4 if recolhida_init else 8, v=4),
+            border_radius=T.RADIUS_SUBCARD,
+            ink=True,
+            tooltip="DemBase" if recolhida_init else None,
+            on_click=lambda _: navegar(page, ROTA_DASHBOARD) if rota_ativa != ROTA_DASHBOARD else None,
+            content=row_brand_sidebar,
+        )
+        nav_containers.append((brand_sidebar, "DemBase"))
 
         lista_nav = ft.Column(
-
             spacing=4,
-
-            controls=[_nav_item(i["rota"], i["icone"], i["label"]) for i in _NAV_ITEMS],
-
+            controls=[
+                _nav_item(
+                    i["rota"],
+                    i["icone"],
+                    i["label"],
+                    icone_ativo=i.get("icone_ativo"),
+                )
+                for i in _NAV_ITEMS
+            ],
         )
 
+        # Botão "< Recolher menu" no rodapé da sidebar
+        icon_collapse = ft.Icon(
+            ft.Icons.CHEVRON_RIGHT_ROUNDED if recolhida_init else ft.Icons.CHEVRON_LEFT_ROUNDED,
+            color=tk["on_surface_variant"],
+            size=20,
+        )
+        txt_collapse = ft.Text(
+            "Recolher menu",
+            color=tk["on_surface_variant"],
+            size=12.5,
+            weight=ft.FontWeight.W_500,
+            max_lines=1,
+            visible=not recolhida_init,
+        )
+        textos_colapsaveis.append(txt_collapse)
 
-
-        sidebar = ft.Container(
-
-            width=W_EXPANDED if _sidebar_expandida else W_COLLAPSED,
-
-            bgcolor=T.SURFACE,
-
-            padding=pad(h=14, v=14),
-
-            animate=ft.Animation(200, "decelerate"),
-
-            content=ft.Column(
-
-                expand=True,
-
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-
-                controls=[
-
-                    lista_nav,
-
-                    ft.Column(spacing=4, controls=[
-
-                        _nav_item(ROTA_CONFIG, ft.Icons.SETTINGS_ROUNDED, "Configurações"),
-
-                        _nav_item(ROTA_AUTH, ft.Icons.LOGOUT_ROUNDED, "Sair"),
-
-                    ]),
-
-                ],
-
+        row_collapse = ft.Row(
+            spacing=12,
+            alignment=(
+                ft.MainAxisAlignment.CENTER
+                if recolhida_init
+                else ft.MainAxisAlignment.START
             ),
-
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[icon_collapse, txt_collapse],
         )
-
-
+        rows_colapsaveis.append(row_collapse)
 
         def _toggle_sidebar(_=None):
-
             global _sidebar_expandida
+            nova_recolhida = storage.alternar_sidebar_recolhida(page)
+            _sidebar_expandida = not nova_recolhida
 
-            _sidebar_expandida = not _sidebar_expandida
-
-
-
-            sidebar.width = W_EXPANDED if _sidebar_expandida else W_COLLAPSED
-
-
+            sidebar.width = W_COLLAPSED if nova_recolhida else W_EXPANDED
+            sidebar.padding = pad(h=10 if nova_recolhida else 16, v=16)
 
             for ctrl in textos_colapsaveis:
+                ctrl.visible = not nova_recolhida
 
-                ctrl.visible = _sidebar_expandida
+            alinhamento = (
+                ft.MainAxisAlignment.CENTER
+                if nova_recolhida
+                else ft.MainAxisAlignment.START
+            )
+            for row_c in rows_colapsaveis:
+                row_c.alignment = alinhamento
 
+            for container, lbl in nav_containers:
+                container.tooltip = lbl if nova_recolhida else None
+                if container is not brand_sidebar:
+                    container.padding = pad(h=10 if nova_recolhida else 12, v=10)
+                else:
+                    container.padding = pad(h=4 if nova_recolhida else 8, v=4)
 
+            icon_collapse.icon = (
+                ft.Icons.CHEVRON_RIGHT_ROUNDED
+                if nova_recolhida
+                else ft.Icons.CHEVRON_LEFT_ROUNDED
+            )
+            btn_collapse_sidebar.tooltip = (
+                "Expandir menu" if nova_recolhida else "Recolher menu"
+            )
 
-            for container, label in nav_containers:
+            try:
+                page.update()
+            except Exception:
+                pass
 
-                container.tooltip = label if not _sidebar_expandida else None
-
-
-
-            btn_toggle.icon = ft.Icons.MENU_OPEN_ROUNDED if _sidebar_expandida else ft.Icons.MENU_ROUNDED
-
-            btn_toggle.icon_color = T.PRIMARY if _sidebar_expandida else T.TEXT_MUTED
-
-            btn_toggle.tooltip = "Recolher menu lateral" if _sidebar_expandida else "Expandir menu lateral"
-
-
-
-            page.update()
-
-
-
-        btn_toggle = ft.IconButton(
-
-            icon=ft.Icons.MENU_OPEN_ROUNDED if _sidebar_expandida else ft.Icons.MENU_ROUNDED,
-
-            icon_color=T.PRIMARY if _sidebar_expandida else T.TEXT_MUTED,
-
-            icon_size=20,
-
-            tooltip="Recolher menu lateral" if _sidebar_expandida else "Expandir menu lateral",
-
-            on_click=_toggle_sidebar,
-
-        )
-
-
-
-        brand_topo = ft.Container(
-
-            padding=pad(h=6, v=4),
-
-            border_radius=10,
-
+        btn_collapse_sidebar = ft.Container(
+            data="desktop_sidebar_toggle",
+            content=row_collapse,
+            padding=pad(h=10 if recolhida_init else 12, v=9),
+            border_radius=T.RADIUS_SUBCARD,
             ink=True,
+            tooltip="Expandir menu" if recolhida_init else "Recolher menu",
+            on_click=_toggle_sidebar,
+        )
 
-            tooltip="Ir para a Tela Inicial (Dashboard)",
-
-            on_click=lambda _: navegar(page, ROTA_DASHBOARD) if rota_ativa != ROTA_DASHBOARD else None,
-
-            content=ft.Row(
-
-                spacing=10,
-
-                tight=True,
-
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-
+        rodape_sidebar = ft.Container(
+            padding=pad(top=12),
+            border=ft.Border(top=ft.BorderSide(1, tk["outline"])),
+            content=ft.Column(
+                spacing=4,
                 controls=[
-
-                    ft.Container(
-
-                        content=ft.Icon(ft.Icons.AUTO_GRAPH_ROUNDED, color=ft.Colors.WHITE, size=20),
-
-                        bgcolor=T.PRIMARY,
-
-                        border_radius=8,
-
-                        padding=pad(all_=6),
-
+                    _nav_item(
+                        ROTA_CONFIG,
+                        ft.Icons.SETTINGS_OUTLINED,
+                        "Configurações",
+                        icone_ativo=ft.Icons.SETTINGS_ROUNDED,
+                        data_id="desktop_nav_configuracoes",
                     ),
-
-                    ft.Text(
-
-                        "DemBase",
-
-                        color=T.TEXT_PRIMARY,
-
-                        size=18,
-
-                        weight=ft.FontWeight.BOLD,
-
+                    _nav_item(
+                        ROTA_AUTH,
+                        ft.Icons.LOGOUT_ROUNDED,
+                        "Sair",
+                        cor_especial=tk["error"],
+                        data_id="desktop_nav_sair",
                     ),
-
+                    btn_collapse_sidebar,
                 ],
-
             ),
-
         )
 
+        sidebar = ft.Container(
+            data="desktop_sidebar",
+            width=W_COLLAPSED if recolhida_init else W_EXPANDED,
+            bgcolor=tk["surface_container"],
+            border=ft.Border(right=ft.BorderSide(1, tk["outline"])),
+            padding=pad(h=10 if recolhida_init else 16, v=16),
+            animate=ft.Animation(180, ft.AnimationCurve.DECELERATE),
+            content=ft.Column(
+                expand=True,
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                controls=[
+                    ft.Column(
+                        spacing=20,
+                        controls=[
+                            brand_sidebar,
+                            lista_nav,
+                        ],
+                    ),
+                    rodape_sidebar,
+                ],
+            ),
+        )
 
+        # ================== TOP BAR DESKTOP (STITCH) ==================
+        seletor_mes_desktop = ft.Container(
+            data="desktop_seletor_mes",
+            height=36,
+            bgcolor=tk["surface_container"],
+            border=borda(1, tk["outline"]),
+            border_radius=T.RADIUS_FULL,
+            padding=pad(h=6, v=0),
+            alignment=ft.Alignment(0, 0),
+            content=ft.Row(
+                spacing=2,
+                tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Container(
+                        data="desktop_mes_anterior",
+                        width=24,
+                        height=24,
+                        border_radius=T.RADIUS_FULL,
+                        alignment=ft.Alignment(0, 0),
+                        ink=True,
+                        tooltip="Mês anterior",
+                        on_click=lambda _: _passo_periodo(-1),
+                        content=ft.Icon(
+                            ft.Icons.CHEVRON_LEFT_ROUNDED,
+                            color=tk["on_surface_variant"],
+                            size=16,
+                        ),
+                    ),
+                    ft.Container(
+                        data="desktop_mes_label",
+                        padding=pad(h=8, v=4),
+                        border_radius=T.RADIUS_FULL,
+                        ink=True,
+                        tooltip="Clique para alterar o período",
+                        on_click=_abrir_modal_periodo,
+                        content=txt_mes_ano,
+                    ),
+                    ft.Container(
+                        data="desktop_mes_proximo",
+                        width=24,
+                        height=24,
+                        border_radius=T.RADIUS_FULL,
+                        alignment=ft.Alignment(0, 0),
+                        ink=True,
+                        tooltip="Próximo mês",
+                        on_click=lambda _: _passo_periodo(1),
+                        content=ft.Icon(
+                            ft.Icons.CHEVRON_RIGHT_ROUNDED,
+                            color=tk["on_surface_variant"],
+                            size=16,
+                        ),
+                    ),
+                ],
+            ),
+        )
 
-        titulo_header = titulo or next((i["label"] for i in _NAV_ITEMS if i["rota"] == rota_ativa), "Dashboard")
+        # Olhinho de privacidade global
+        priv_inicial = storage.obter_modo_privacidade(page)
+        icon_privacidade = ft.Icon(
+            ft.Icons.VISIBILITY_OFF_OUTLINED if priv_inicial else ft.Icons.VISIBILITY_OUTLINED,
+            color=tk["primary"] if priv_inicial else tk["on_surface_variant"],
+            size=20,
+        )
 
-        controles_esq_header: list[ft.Control] = [
+        def _atualizar_icone_privacidade():
+            oculto_atual = storage.obter_modo_privacidade(page)
+            icon_privacidade.icon = (
+                ft.Icons.VISIBILITY_OFF_OUTLINED
+                if oculto_atual
+                else ft.Icons.VISIBILITY_OUTLINED
+            )
+            icon_privacidade.color = (
+                tk["primary"] if oculto_atual else tk["on_surface_variant"]
+            )
+            btn_privacidade.tooltip = (
+                "Exibir valores" if oculto_atual else "Ocultar valores"
+            )
+            try:
+                btn_privacidade.update()
+            except Exception:
+                try:
+                    page.update()
+                except Exception:
+                    pass
 
-            brand_topo,
+        page._shell_atualizar_privacidade = _atualizar_icone_privacidade
 
-            btn_toggle,
+        def _ao_clicar_privacidade(_=None):
+            novo_oculto = storage.alternar_modo_privacidade(page)
+            _atualizar_icone_privacidade()
+            if callable(on_privacy_change):
+                try:
+                    on_privacy_change(novo_oculto)
+                    return
+                except TypeError:
+                    on_privacy_change()
+                    return
+                except Exception as ex_p:
+                    print(f"[ShellView] Erro em on_privacy_change: {ex_p}")
+            hook = getattr(page, "_shell_on_privacy_change", None)
+            if callable(hook):
+                try:
+                    hook(novo_oculto)
+                    return
+                except TypeError:
+                    hook()
+                    return
+                except Exception as ex_h:
+                    print(f"[ShellView] Erro em _shell_on_privacy_change: {ex_h}")
+            from core.router import reconstruir_rota_atual
+            reconstruir_rota_atual(page)
 
-            ft.Container(width=1, height=22, bgcolor=T.BORDER),
+        btn_privacidade = ft.Container(
+            data="desktop_btn_privacidade",
+            width=36,
+            height=36,
+            border_radius=T.RADIUS_SUBCARD,
+            bgcolor=tk["surface_container"],
+            border=borda(1, tk["outline"]),
+            alignment=ft.Alignment(0, 0),
+            ink=True,
+            tooltip="Exibir valores" if priv_inicial else "Ocultar valores",
+            on_click=_ao_clicar_privacidade,
+            content=icon_privacidade,
+        )
 
-        ]
+        # Alternador de Tema (Sol / Lua)
+        async def _ao_alternar_tema_desktop(_=None):
+            await T.alternar_tema_sessao(page)
 
+        btn_tema_desktop = ft.Container(
+            data="desktop_btn_tema",
+            width=36,
+            height=36,
+            border_radius=T.RADIUS_SUBCARD,
+            bgcolor=tk["surface_container"],
+            border=borda(1, tk["outline"]),
+            alignment=ft.Alignment(0, 0),
+            ink=True,
+            tooltip="Alternar para tema claro" if eh_dark else "Alternar para tema escuro",
+            on_click=_ao_alternar_tema_desktop,
+            content=ft.Icon(
+                ft.Icons.LIGHT_MODE_OUTLINED if eh_dark else ft.Icons.DARK_MODE_OUTLINED,
+                color=tk["on_surface_variant"],
+                size=20,
+            ),
+        )
+
+        # Sininho com badge numérico sincronizado
+        btn_sininho_box_desktop = ft.Container(
+            data="desktop_btn_sininho",
+            width=36,
+            height=36,
+            border_radius=T.RADIUS_SUBCARD,
+            bgcolor=tk["surface_container"],
+            border=borda(1, tk["outline"]),
+            alignment=ft.Alignment(0, 0),
+            ink=True,
+            tooltip="Central de Notificações (Para Aprovar e Avisos)",
+            on_click=_abrir_inbox,
+            content=icon_bell_desktop,
+        )
+        btn_sininho.width = 36
+        btn_sininho.height = 36
+        btn_sininho.clip_behavior = ft.ClipBehavior.NONE
+        btn_sininho.controls = [btn_sininho_box_desktop, badge_inbox]
+
+        # Microfone (abre /voz)
+        btn_mic_desktop = ft.Container(
+            data="desktop_btn_mic",
+            width=36,
+            height=36,
+            border_radius=T.RADIUS_SUBCARD,
+            bgcolor=tk["surface_container"],
+            border=borda(1, tk["outline"]),
+            alignment=ft.Alignment(0, 0),
+            ink=True,
+            tooltip="Lançamento por Voz (/voz)",
+            on_click=lambda _: ir_voz(page),
+            content=ft.Icon(
+                ft.Icons.MIC_NONE_ROUNDED,
+                color=tk["on_surface_variant"],
+                size=20,
+            ),
+        )
+
+        # Botão primário "+ Novo"
+        btn_novo_desktop = ft.Container(
+            data="desktop_btn_novo",
+            height=36,
+            padding=pad(h=16, v=0),
+            bgcolor=tk["primary"],
+            border_radius=T.RADIUS_SUBCARD,
+            alignment=ft.Alignment(0, 0),
+            ink=True,
+            tooltip="Novo Lançamento",
+            on_click=_abrir_novo_lancamento,
+            content=ft.Row(
+                spacing=6,
+                tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Icon(ft.Icons.ADD_ROUNDED, color=tk["on_primary"], size=18),
+                    ft.Text(
+                        "Novo",
+                        color=tk["on_primary"],
+                        size=14,
+                        weight=ft.FontWeight.W_600,
+                    ),
+                ],
+            ),
+        )
+
+        # Esquerda da Top Bar: "Olá, <primeiro_nome>!" + "<Mês> de <Ano>" (sem frase motivacional)
+        titulo_header = (
+            f"Olá, {nome_curto}!"
+            if (rota_ativa == ROTA_DASHBOARD and not titulo)
+            else (titulo or next((i["label"] for i in _NAV_ITEMS if i["rota"] == rota_ativa), "Início"))
+        )
+
+        controles_esq_header: list[ft.Control] = []
         if mostrar_voltar:
-
             controles_esq_header.append(
-
-                ft.IconButton(
-
-                    icon=ft.Icons.ARROW_BACK_ROUNDED,
-
-                    icon_color=T.PRIMARY,
-
-                    icon_size=20,
-
+                ft.Container(
+                    data="desktop_btn_voltar",
+                    width=36,
+                    height=36,
+                    border_radius=T.RADIUS_SUBCARD,
+                    bgcolor=tk["surface_container"],
+                    border=borda(1, tk["outline"]),
+                    alignment=ft.Alignment(0, 0),
+                    ink=True,
                     tooltip="Voltar",
-
                     on_click=lambda _: voltar(page),
-
+                    content=ft.Icon(
+                        ft.Icons.ARROW_BACK_ROUNDED,
+                        color=tk["on_surface"],
+                        size=18,
+                    ),
                 )
-
             )
-
         controles_esq_header.append(
-
-            ft.Text(
-
-                titulo_header,
-
-                color=T.TEXT_PRIMARY,
-
-                size=15.5,
-
-                weight=ft.FontWeight.W_600,
-
+            ft.Column(
+                spacing=2,
+                tight=True,
+                controls=[
+                    ft.Text(
+                        titulo_header,
+                        data="desktop_topbar_greeting",
+                        color=tk["on_surface"],
+                        size=20,
+                        weight=ft.FontWeight.W_700,
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                    txt_subtitulo_desktop,
+                ],
             )
-
         )
 
-
+        controles_dir_header: list[ft.Control] = []
+        if badge_demo_desktop is not None:
+            controles_dir_header.append(badge_demo_desktop)
+        if seletor_perfil is not None:
+            controles_dir_header.append(seletor_perfil)
+        controles_dir_header.extend([
+            seletor_mes_desktop,
+            btn_privacidade,
+            btn_tema_desktop,
+            btn_sininho,
+            btn_mic_desktop,
+            btn_novo_desktop,
+        ])
 
         header = ft.Container(
-
-            height=64,
-
-            bgcolor=T.SURFACE,
-
-            border=borda_bottom(),
-
-            padding=pad(h=20, v=0),
-
+            data="topbar_desktop",
+            bgcolor=tk["surface"],
+            border=ft.Border(bottom=ft.BorderSide(1, tk["outline"])),
+            padding=pad(h=24, v=14),
             content=ft.Row(
-
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-
+                spacing=16,
                 controls=[
-
-                    ft.Row(spacing=8, controls=controles_esq_header),
-
-                    ft.Row(spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
-
-                        *([badge_demo_desktop] if badge_demo_desktop is not None else []),
-
-                        seletor_perfil,
-
-                        seletor_mes,
-
-                        btn_sininho,
-
-                        btn_mic_voz,
-
-                        ft.FilledButton(
-
-                            content=ft.Row(
-
-                                spacing=6,
-
-                                tight=True,
-
-                                controls=[
-
-                                    ft.Icon(ft.Icons.ADD_ROUNDED, color=T.ON_PRIMARY, size=18),
-
-                                    ft.Text("Novo", color=T.ON_PRIMARY, size=13, weight=ft.FontWeight.W_600),
-
-                                ],
-
-                            ),
-
-                            on_click=_abrir_novo_lancamento,
-
-                            style=ft.ButtonStyle(
-
-                                bgcolor=T.PRIMARY,
-
-                                overlay_color=T.PRIMARY_DARK,
-
-                                shape=ft.RoundedRectangleBorder(radius=8),
-
-                                padding=pad(h=14, v=10),
-
-                            ),
-
-                        ),
-
-                    ]),
-
+                    ft.Row(
+                        spacing=12,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=controles_esq_header,
+                    ),
+                    ft.Row(
+                        spacing=8,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=controles_dir_header,
+                    ),
                 ],
-
             ),
-
         )
 
-
+        area_conteudo.bgcolor = tk["surface"]
+        area_conteudo.padding = pad(h=24, v=20)
 
         return ft.View(
-
             route=rota_efetiva,
-
             can_pop=pode_voltar,
-
-            bgcolor=T.BG,
-
+            bgcolor=tk["surface"],
             padding=0,
-
             controls=[
-
-                ft.Column(
-
+                ft.Row(
                     expand=True,
-
                     spacing=0,
-
                     controls=[
-
-                        header,
-
-                        ft.Row(
-
+                        sidebar,
+                        ft.Column(
                             expand=True,
-
                             spacing=0,
-
                             controls=[
-
-                                sidebar,
-
-                                ft.VerticalDivider(width=1, color=T.BORDER),
-
+                                header,
                                 area_conteudo,
-
                             ],
-
                         ),
-
                     ],
-
                 )
-
             ],
-
         )
 
 

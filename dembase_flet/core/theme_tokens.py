@@ -471,3 +471,35 @@ def cor_trabalho_adaptativa(
     if any(k in chave for k in ("pend", "repasse", "aguard")):
         return TOKENS_TRABALHO["pendente_repasse"]["dark" if escuro else "light"]
     return TOKENS_TRABALHO["servicos"]["dark" if escuro else "light"]
+
+
+# =============================================================================
+# 6. DESIGN TOKENS DESKTOP (MODO ESSENCIAL — DARK & LIGHT MODE STITCH)
+# =============================================================================
+FONT_FAMILY_DESKTOP: str = T.FONT_FAMILY
+RADIUS_CARD: int = T.RADIUS_CARD
+RADIUS_SUBCARD: int = T.RADIUS_SUBCARD
+RADIUS_CELL: int = T.RADIUS_CELL
+
+DESKTOP_POT_COLORS: dict[str, str] = {
+    "pot_blue": "#3B82F6",
+    "pot_pink": "#EC4899",
+    "pot_pink_pill_light": "#DB2777",
+    "pot_purple": "#A855F7",
+    "pot_indigo": "#6366F1",
+    "pot_cyan": "#06B6D4",
+}
+
+
+def get_desktop_tokens(is_dark_or_page=None) -> dict:
+    """
+    Retorna os Design Tokens do Modo Essencial Desktop (Dark ou Light Mode).
+    Aceita `is_dark: bool`, `page: ft.Page`, `'dark'/'light'` ou `None`.
+    """
+    return T.get_desktop_tokens(is_dark_or_page)
+
+
+def get_theme_tokens(page_or_dark=None) -> dict:
+    """Alias para `get_desktop_tokens(page_or_dark)`."""
+    return T.get_theme_tokens(page_or_dark)
+

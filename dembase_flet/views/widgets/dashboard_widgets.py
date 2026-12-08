@@ -233,6 +233,23 @@ def renderizar_widgets_home(
     return controles
 
 
+def obter_mapa_widgets_habilitados(
+    page: ft.Page | None,
+    user_id: str | None = None,
+) -> dict[str, bool]:
+    """
+    Retorna um mapa `{widget_id: enabled}` normalizado a partir do
+    `DASHBOARD_WIDGET_REGISTRY` para sincronizar a visibilidade de cards
+    tanto na Home Mobile quanto no Dashboard Desktop.
+    """
+    cfg = carregar_config_widgets_usuario(page, user_id=user_id)
+    return {
+        str(item["id"]): bool(item.get("enabled", True))
+        for item in cfg
+        if isinstance(item, dict) and item.get("id")
+    }
+
+
 # =============================================================================
 # MODAL / SHEET — GERENCIAR TELA INICIAL
 # =============================================================================
@@ -379,7 +396,9 @@ def abrir_gerenciar_home(
             from core.router import reconstruir_rota_atual
             reconstruir_rota_atual(page)
 
-    largura_modal = min(360, max(280, int((getattr(page, "width", 390) or 390) - 48)))
+    pg_w = int(getattr(page, "width", 390) or 390)
+    max_modal_w = 460 if pg_w >= 1024 else 360
+    largura_modal = min(max_modal_w, max(280, pg_w - 48))
 
     dlg = ft.AlertDialog(
         modal=True,

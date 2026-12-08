@@ -1,16 +1,22 @@
 """
 =============================================================================
 DemBase v3 — views/widgets/calendario_dashboard_card.py  (Flet 1.0.1)
-Card Interativo do Calendário Financeiro (Mapa de Calor) para a Tela Inicial
-(Dashboard). Pode ser reordenado e ativado/ocultado pelo usuário junto com
-os 6 Potes, KPIs e Gráficos.
+Card Interativo do Calendário Financeiro (Modo Essencial Desktop & Mobile).
+- Cabeçalho compacto: título + pill do mês + seletor segmentado
+  [Movimento] | [Com Saldo] | [Mapa de Calor] + link 'Ver completo ›'
+- Faixa âmbar enxuta com escudo: Teto Seguro (Pior dia) · Retido
+- Pílulas legíveis (entradas, saídas, investimentos, DemBox sem dupla contagem)
+- Suporte completo a Dark/Light tokens e privacy_hidden ("R$ ••••")
+- Blindagem Anti-Gray-Box Flet 1.0.1
 =============================================================================
 """
 from __future__ import annotations
 
 import calendar
 from datetime import date, datetime, timedelta
+import inspect
 import flet as ft
+
 from core.storage import (
     obter_modo_saldo_calendario,
     salvar_modo_saldo_calendario_sync,
@@ -18,8 +24,12 @@ from core.storage import (
 import services.supabase_client as db
 
 from core import theme as T
-from core.theme import pad, borda, abrir_dialogo, fechar_dialogo
-from core.theme_tokens import cor_investimento_adaptativa, cor_trabalho_adaptativa, estilo_badge_adaptativo
+from core.theme import pad, borda
+from core.theme_tokens import (
+    cor_investimento_adaptativa,
+    cor_trabalho_adaptativa,
+    estilo_badge_adaptativo,
+)
 from core.potes import eh_lancamento_investimento
 from core.constants import formatar_moeda, formatar_data_br, hoje
 from core.responsive import is_mobile
@@ -44,6 +54,101 @@ from views.widgets.calendario_raio_x import (
 )
 
 
+def _resolver_tokens_calendario(page: ft.Page | None, tokens: dict | None) -> tuple[dict[str, str], bool]:
+    """Resolve tokens semânticos Dark/Light com fallback seguro para core.theme."""
+    tk = dict(tokens) if isinstance(tokens, dict) else {}
+    if not tk and page is not None:
+        try:
+            tk = dict(T.obter_tokens_tema(page) or {})
+        except Exception:
+            tk = {}
+
+    if "is_dark" in tk:
+        is_dark = bool(tk["is_dark"])
+    elif page is not None and getattr(page, "theme_mode", None) is not None:
+        is_dark = getattr(page, "theme_mode", ft.ThemeMode.DARK) != ft.ThemeMode.LIGHT
+    else:
+        is_dark = bool(getattr(T, "IS_DARK", True))
+
+    defaults = (
+        {
+            "surface": "#0B0F17",
+            "surface_container": "#141B26",
+            "surface_container_high": "#1C2534",
+            "outline": "#222D3D",
+            "outline_variant": "#2E3B4E",
+            "on_surface": "#F3F4F6",
+            "on_surface_variant": "#9CA3AF",
+            "primary": "#10B981",
+            "on_primary": "#052E1E",
+            "primary_container": "#0E2923",
+            "on_primary_container": "#34D399",
+            "secondary": "#F59E0B",
+            "secondary_container": "#2A1F0D",
+            "on_secondary_container": "#FBBF24",
+            "error": "#EF4444",
+            "error_container": "#2B1418",
+            "on_error_container": "#F87171",
+            "pot_indigo": "#6366F1",
+            "pot_pink": "#EC4899",
+        }
+        if is_dark
+        else {
+            "surface": "#F4F6F9",
+            "surface_container": "#FFFFFF",
+            "surface_container_high": "#F1F5F9",
+            "outline": "#E5E7EB",
+            "outline_variant": "#CBD5E1",
+            "on_surface": "#0F172A",
+            "on_surface_variant": "#637289",
+            "primary": "#059669",
+            "on_primary": "#FFFFFF",
+            "primary_container": "#ECFDF5",
+            "on_primary_container": "#065F46",
+            "secondary": "#D97706",
+            "secondary_container": "#FEF3C7",
+            "on_secondary_container": "#92400E",
+            "error": "#DC2626",
+            "error_container": "#FEE2E2",
+            "on_error_container": "#991B1B",
+            "pot_indigo": "#6366F1",
+            "pot_pink": "#DB2777",
+        }
+    )
+
+    aliases = {
+        "surface": ("surface", "BG"),
+        "surface_container": ("surface_container", "SURFACE"),
+        "surface_container_high": ("surface_container_high", "SURFACE_ALT"),
+        "outline": ("outline", "BORDER"),
+        "outline_variant": ("outline_variant", "BORDER"),
+        "on_surface": ("on_surface", "TEXT_PRIMARY"),
+        "on_surface_variant": ("on_surface_variant", "TEXT_MUTED"),
+        "primary": ("primary", "PRIMARY"),
+        "on_primary": ("on_primary", "ON_PRIMARY"),
+        "primary_container": ("primary_container",),
+        "on_primary_container": ("on_primary_container",),
+        "secondary": ("secondary", "WARNING"),
+        "secondary_container": ("secondary_container",),
+        "on_secondary_container": ("on_secondary_container",),
+        "error": ("error", "DESPESA"),
+        "error_container": ("error_container",),
+        "on_error_container": ("on_error_container",),
+        "pot_indigo": ("pot_indigo",),
+        "pot_pink": ("pot_pink",),
+    }
+
+    resolved: dict[str, str] = {}
+    for key, cand_keys in aliases.items():
+        val = None
+        for ck in cand_keys:
+            if ck in tk and tk[ck]:
+                val = str(tk[ck])
+                break
+        resolved[key] = val or defaults[key]
+    return resolved, is_dark
+
+
 def secao_calendario_dashboard(
     page: ft.Page,
     pacote_cal: dict,
@@ -52,12 +157,21 @@ def secao_calendario_dashboard(
     on_refresh=None,
     data_inicio: str | None = None,
     data_fim: str | None = None,
+    privacy_hidden: bool = False,
+    tokens: dict | None = None,
 ) -> ft.Container:
     """
-    Renderiza o Card do Calendário Financeiro (Mapa de Calor) diretamente no Dashboard,
-    sincronizado com o filtro global de datas [data_inicio, data_fim].
+    Renderiza o Card do Calendário Financeiro no Dashboard, sincronizado com o
+    filtro global de datas [data_inicio, data_fim], Dark/Light tokens e privacidade.
     """
     mobile = is_mobile(page)
+    tk, is_dark = _resolver_tokens_calendario(page, tokens)
+
+    def _fmt(v: float, formatter=formatar_moeda) -> str:
+        if privacy_hidden:
+            return "R$ ••••"
+        return formatter(v)
+
     hoje_d = hoje()
     m = max(1, min(12, int(mes or hoje_d.month)))
     a = int(ano or hoje_d.year)
@@ -65,15 +179,28 @@ def secao_calendario_dashboard(
     ini_m_iso = date(a, m, 1).isoformat()
     fim_m_iso = date(a, m, ult_m).isoformat()
 
-    d_ini_ef = str(data_inicio or (pacote_cal or {}).get("data_inicio") or (pacote_cal or {}).get("filtro_inicio") or ini_m_iso)[:10]
-    d_fim_ef = str(data_fim or (pacote_cal or {}).get("filtro_fim") or fim_m_iso)[:10]
-    eh_parcial = bool((pacote_cal or {}).get("eh_periodo_parcial")) or (d_ini_ef != ini_m_iso or d_fim_ef != fim_m_iso)
-    eh_multi_mes = bool((pacote_cal or {}).get("eh_multi_mes")) or (d_ini_ef[:7] != d_fim_ef[:7])
+    d_ini_ef = str(
+        data_inicio
+        or (pacote_cal or {}).get("data_inicio")
+        or (pacote_cal or {}).get("filtro_inicio")
+        or ini_m_iso
+    )[:10]
+    d_fim_ef = str(
+        data_fim
+        or (pacote_cal or {}).get("filtro_fim")
+        or fim_m_iso
+    )[:10]
+    eh_parcial = bool((pacote_cal or {}).get("eh_periodo_parcial")) or (
+        d_ini_ef != ini_m_iso or d_fim_ef != fim_m_iso
+    )
+    eh_multi_mes = bool((pacote_cal or {}).get("eh_multi_mes")) or (
+        d_ini_ef[:7] != d_fim_ef[:7]
+    )
 
-    nome_mes_cap = (
-        f"{formatar_data_br(d_ini_ef)} a {formatar_data_br(d_fim_ef)}"
+    nome_mes_pill = (
+        f"{formatar_data_br(d_ini_ef)[:5]}–{formatar_data_br(d_fim_ef)[:5]}"
         if (eh_parcial or eh_multi_mes)
-        else f"{MESES_NOMES[m - 1]} {a}"
+        else f"{MESES_NOMES[m - 1][:3]} {a}"
     )
 
     modo_cal = ["completo"]  # "completo" ou "saidas"
@@ -85,7 +212,10 @@ def secao_calendario_dashboard(
         except Exception:
             s_contas_dash = 0.0
     if pacote_cal and isinstance(pacote_cal, dict):
-        db.recalcular_modo_calendario(pacote_cal, modo_saldo_dash[0], saldo_contas=s_contas_dash)
+        try:
+            db.recalcular_modo_calendario(pacote_cal, modo_saldo_dash[0], saldo_contas=s_contas_dash)
+        except Exception:
+            pass
 
     kpis_m = (pacote_cal or {}).get("kpis") or {}
     dias_lista = (pacote_cal or {}).get("dias") or []
@@ -93,14 +223,13 @@ def secao_calendario_dashboard(
 
     rec_mes = float(kpis_m.get("receitas_mes", 0) or 0)
     desp_mes = float(kpis_m.get("despesas_mes", 0) or 0)
-    inv_mes = float(kpis_m.get("investimentos_mes", 0) or 0)
-    desp_cons_mes = float(kpis_m.get("despesas_consumo_mes", max(0.0, desp_mes - inv_mes)) or 0)
-    dias_saida = int(kpis_m.get("dias_com_saida", 0) or 0)
     maior_saida = float(kpis_m.get("maior_saida_dia", 0) or 0)
 
     mapa_dias: dict[str, dict] = {}
     maior_entrada = 0.0
     for d_item in dias_lista:
+        if not isinstance(d_item, dict):
+            continue
         dt_k = str(d_item.get("data") or "")[:10]
         if dt_k:
             mapa_dias[dt_k] = d_item
@@ -109,178 +238,122 @@ def secao_calendario_dashboard(
 
     mapa_vencimentos: dict[str, list[dict]] = {}
     for fat in faturas_lista:
+        if not isinstance(fat, dict):
+            continue
         dv_str = str(fat.get("data_vencimento") or "")[:10]
         if dv_str:
             mapa_vencimentos.setdefault(dv_str, []).append(fat)
 
-    txt_hover_info = ft.Text(
-        "Passe o mouse ou toque em um dia para ver o acumulado contínuo até a data",
-        size=11.5,
-        color=T.TEXT_MUTED,
-        weight=ft.FontWeight.W_500,
-    )
-    row_hover_chips = ft.Row(spacing=8, wrap=True, controls=[])
-    barra_hover = ft.Container(
-        padding=pad(h=12, v=8),
-        bgcolor=T.SURFACE_ALT,
-        border_radius=10,
-        border=borda(),
-        content=ft.Row(
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            wrap=True,
-            spacing=8,
-            controls=[
-                ft.Row(
-                    spacing=6,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    controls=[
-                        ft.Icon(ft.Icons.ADS_CLICK_ROUNDED, color=T.PRIMARY, size=15),
-                        txt_hover_info,
-                    ],
-                ),
-                row_hover_chips,
-            ],
-        ),
-    )
-
     col_grade_semanas = ft.Column(spacing=4 if mobile else 6, controls=[])
-    row_botoes_modo = ft.Row(spacing=6, tight=True, controls=[])
-    row_seletor_modo = ft.Row(spacing=4, tight=True, controls=[])
+    row_seletor_segmentado = ft.Row(spacing=2, tight=True, controls=[])
     faixa_gargalo_dash = ft.Container()
 
     def _atualizar_faixa_gargalo():
         prot_fluxo = (pacote_cal or {}).get("protecao_fluxo") or {}
         sobra_proj_d = float(prot_fluxo.get("sobra_projetada", rec_mes - desp_mes) or 0.0)
         teto_seg_d = float(prot_fluxo.get("teto_seguro_gasto", max(0.0, sobra_proj_d)) or 0.0)
-        sobra_falsa_d = float(prot_fluxo.get("sobra_falsa_travada", max(0.0, sobra_proj_d - teto_seg_d)) or 0.0)
-        menor_saldo_d = float(prot_fluxo.get("menor_saldo_futuro", sobra_proj_d) or 0.0)
+        sobra_falsa_d = float(
+            prot_fluxo.get("sobra_falsa_travada", max(0.0, sobra_proj_d - teto_seg_d)) or 0.0
+        )
         dt_garg_d = prot_fluxo.get("data_gargalo")
-        prox_dt_d = prot_fluxo.get("proxima_entrada_data")
-        prox_val_d = float(prot_fluxo.get("proxima_entrada_valor", 0.0) or 0.0)
-        tem_arm_d = bool(prot_fluxo.get("tem_armadilha_fluxo", False))
         fica_neg_d = bool(prot_fluxo.get("fica_negativo_no_meio", False))
 
-        cor_prot_d = T.DESPESA if fica_neg_d else ("#F59E0B" if tem_arm_d else "#06B6D4")
+        cor_ic = tk["error"] if fica_neg_d else tk["secondary"]
+        bg_banner = (
+            tk["error_container"]
+            if fica_neg_d
+            else (
+                T.cor_com_opacidade(tk["secondary_container"], 0.72)
+                if is_dark
+                else tk["secondary_container"]
+            )
+        )
+        fg_banner = tk["on_error_container"] if fica_neg_d else tk["on_secondary_container"]
+        bd_banner = T.cor_com_opacidade(cor_ic, 0.32)
+
+        if dt_garg_d:
+            txt_banner = (
+                f"Teto Seguro: {_fmt(teto_seg_d)} "
+                f"(Pior dia: {formatar_data_br(dt_garg_d)[:5]}) · "
+                f"Retido: {_fmt(sobra_falsa_d)}"
+            )
+        else:
+            txt_banner = f"Teto Seguro: {_fmt(teto_seg_d)} · Retido: {_fmt(sobra_falsa_d)}"
+
         faixa_gargalo_dash.padding = pad(h=12, v=8)
-        faixa_gargalo_dash.bgcolor = T.cor_com_opacidade(cor_prot_d, 0.07)
-        faixa_gargalo_dash.border_radius = 10
-        faixa_gargalo_dash.border = borda(1, T.cor_com_opacidade(cor_prot_d, 0.27))
+        faixa_gargalo_dash.bgcolor = bg_banner
+        faixa_gargalo_dash.border_radius = 12
+        faixa_gargalo_dash.border = borda(1, bd_banner)
         faixa_gargalo_dash.content = ft.Row(
-            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            wrap=True,
             spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
             controls=[
-                ft.Row(
-                    spacing=6,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    controls=[
-                        ft.Icon(
-                            ft.Icons.WARNING_AMBER_ROUNDED if (fica_neg_d or tem_arm_d) else ft.Icons.SHIELD_ROUNDED,
-                            color=cor_prot_d,
-                            size=15,
-                        ),
-                        ft.Text(
-                            (
-                                f"🛡️ Teto Seguro p/ Gastar: {formatar_moeda(teto_seg_d)} "
-                                f"(Pior dia: {formatar_moeda(menor_saldo_d)} em {formatar_data_br(dt_garg_d)[:5]} | Já desc. {float((prot_fluxo or {}).get('pct_investimento', 50.0)):g}% p/ investir)"
-                            )
-                            if dt_garg_d
-                            else f"🛡️ Teto Seguro p/ Gastar: {formatar_moeda(teto_seg_d)} (Já desc. {float((prot_fluxo or {}).get('pct_investimento', 50.0)):g}% p/ investir)",
-                            size=11.5,
-                            weight=ft.FontWeight.BOLD,
-                            color=T.TEXT_PRIMARY,
-                        ),
-                    ],
+                ft.Icon(
+                    ft.Icons.WARNING_AMBER_ROUNDED if fica_neg_d else ft.Icons.VERIFIED_USER_OUTLINED,
+                    color=cor_ic,
+                    size=16,
                 ),
-                ft.Row(
-                    spacing=8,
-                    wrap=True,
-                    controls=[
-                        ft.Text(
-                            f"Sobra Mês: {formatar_moeda(sobra_proj_d)}",
-                            size=11,
-                            weight=ft.FontWeight.W_600,
-                            color=T.PRIMARY,
-                        ),
-                        *(
-                            [
-                                ft.Text(
-                                    f"🔒 Retido: {formatar_moeda(sobra_falsa_d)}",
-                                    size=11,
-                                    weight=ft.FontWeight.BOLD,
-                                    color="#F59E0B",
-                                )
-                            ]
-                            if sobra_falsa_d > 0.005
-                            else []
-                        ),
-                        *(
-                            [
-                                ft.Text(
-                                    f"Próx. Entrada: {formatar_moeda(prox_val_d)} ({formatar_data_br(prox_dt_d)[:5]})",
-                                    size=11,
-                                    weight=ft.FontWeight.W_600,
-                                    color=T.RECEITA,
-                                )
-                            ]
-                            if prox_dt_d and prox_val_d > 0
-                            else []
-                        ),
-                    ],
+                ft.Text(
+                    txt_banner,
+                    size=12,
+                    weight=ft.FontWeight.W_500,
+                    color=fg_banner,
+                    expand=True,
+                    max_lines=2,
+                    overflow=ft.TextOverflow.ELLIPSIS,
                 ),
             ],
         )
 
     _atualizar_faixa_gargalo()
 
-    def _trocar_modo_saldo(novo_modo: str):
-        if modo_saldo_dash[0] == novo_modo:
-            return
-        modo_saldo_dash[0] = novo_modo
-        salvar_modo_saldo_calendario_sync(page, novo_modo)
-        if pacote_cal and isinstance(pacote_cal, dict):
-            s_c = float(
-                pacote_cal.get("saldo_contas_consolidado")
-                or s_contas_dash
-                or db.obter_saldo_consolidado_contas()
-                or 0.0
-            )
-            db.recalcular_modo_calendario(pacote_cal, novo_modo, saldo_contas=s_c)
-        _atualizar_faixa_gargalo()
+    def _aplicar_modo_segmentado(modo_id: str):
+        """Alterna entre 'movimento', 'com_saldo' e 'heatmap'."""
+        mudou_saldo = False
+        if modo_id == "heatmap":
+            modo_cal[0] = "saidas"
+        elif modo_id == "com_saldo":
+            modo_cal[0] = "completo"
+            if modo_saldo_dash[0] != "com_saldo":
+                modo_saldo_dash[0] = "com_saldo"
+                mudou_saldo = True
+        else:
+            modo_cal[0] = "completo"
+            if modo_saldo_dash[0] != "isolado":
+                modo_saldo_dash[0] = "isolado"
+                mudou_saldo = True
+
+        if mudou_saldo:
+            salvar_modo_saldo_calendario_sync(page, modo_saldo_dash[0])
+            if pacote_cal and isinstance(pacote_cal, dict):
+                s_c = float(
+                    pacote_cal.get("saldo_contas_consolidado")
+                    or s_contas_dash
+                    or 0.0
+                )
+                try:
+                    db.recalcular_modo_calendario(pacote_cal, modo_saldo_dash[0], saldo_contas=s_c)
+                except Exception:
+                    pass
+            _atualizar_faixa_gargalo()
+
         _render_grade()
 
-        txt_hover_info.value = "Passe o mouse ou toque em um dia para ver o acumulado contínuo até a data"
-        row_hover_chips.controls.clear()
-
-        try:
-            row_seletor_modo.update()
-        except Exception:
-            pass
-        try:
-            faixa_gargalo_dash.update()
-        except Exception:
-            pass
-        try:
-            barra_hover.update()
-        except Exception:
-            pass
-        try:
-            col_grade_semanas.update()
-        except Exception:
-            pass
+        for ctrl_upd in (row_seletor_segmentado, faixa_gargalo_dash, col_grade_semanas):
+            try:
+                ctrl_upd.update()
+            except Exception:
+                pass
         try:
             page.update()
         except Exception:
             pass
 
-        if callable(on_refresh):
+        if mudou_saldo and callable(on_refresh):
             try:
-                import inspect
                 sig = inspect.signature(on_refresh)
                 if len(sig.parameters) > 0:
-                    on_refresh(novo_modo)
+                    on_refresh(modo_saldo_dash[0])
                 else:
                     on_refresh()
             except Exception:
@@ -309,74 +382,14 @@ def secao_calendario_dashboard(
             "saldo_acum": rec_d - desp_tot,
         }
 
-    def _atualizar_hover(dia_info: dict, vencs: list[dict]):
-        dt_s = str(dia_info.get("data") or "")[:10]
-        rec_d = float(dia_info.get("total_receitas", 0) or 0)
-        desp_d = float(dia_info.get("total_despesas", 0) or 0)
-        saldo_d = rec_d - desp_d
-        qtd_d = int(dia_info.get("qtd_lancamentos", 0) or 0)
-
-        acum = _obter_acum_dash(dt_s, dia_info)
-        d_ini_ac = str(acum.get("data_inicio_acum") or d_ini_ef)[:10]
-        rec_ac = float(acum.get("receitas_acum", 0) or 0)
-        desp_tot_ac = float(acum.get("despesas_total_acum", 0) or 0)
-        desp_crt_ac = float(acum.get("despesas_cartao_acum", 0) or 0)
-        saldo_ac = float(acum.get("saldo_acum", rec_ac - desp_tot_ac) or 0)
-        teto_apos = float(acum.get("teto_seguro_apos_dia", max(0.0, saldo_ac)) or 0)
-        menor_apos = float(acum.get("menor_saldo_apos_dia", saldo_ac) or 0)
-        eh_garg_princ = bool(dia_info.get("eh_gargalo_principal") or acum.get("eh_gargalo_principal"))
-
-        txt_hover_info.value = (
-            f"📅 Acum. {formatar_data_br(d_ini_ac)[:5]} → {formatar_data_br(dt_s)} "
-            f"(Dia: {qtd_d} mov. | {formatar_moeda(saldo_d)})"
-            + (" · ⚠️ GARGALO" if eh_garg_princ else "")
-        )
-        txt_hover_info.color = T.TEXT_PRIMARY
-        row_hover_chips.controls = [
-            ft.Text(f"Rec. Acum: {formatar_moeda(rec_ac)}", size=11, weight=ft.FontWeight.BOLD, color=T.RECEITA),
-            ft.Text(f"Desp. Acum: {formatar_moeda(desp_tot_ac)}", size=11, weight=ft.FontWeight.BOLD, color=T.DESPESA),
-            ft.Text(f"Faturas Acum: {formatar_moeda(desp_crt_ac)}", size=11, weight=ft.FontWeight.BOLD, color=T.WARNING),
-            ft.Container(
-                padding=pad(h=7, v=2),
-                border_radius=6,
-                bgcolor=T.cor_com_opacidade(T.RECEITA, 0.13) if saldo_ac >= 0 else T.cor_com_opacidade(T.DESPESA, 0.13),
-                border=borda(1, T.RECEITA if saldo_ac >= 0 else T.DESPESA),
-                content=ft.Text(
-                    f"Saldo Acumulado: {formatar_moeda(saldo_ac)}",
-                    size=11,
-                    weight=ft.FontWeight.BOLD,
-                    color=T.RECEITA if saldo_ac >= 0 else T.DESPESA,
-                ),
-            ),
-            ft.Container(
-                padding=pad(h=7, v=2),
-                border_radius=6,
-                bgcolor=T.cor_com_opacidade("#06B6D4", 0.13) if menor_apos >= 0 else T.cor_com_opacidade(T.DESPESA, 0.13),
-                border=borda(1, "#06B6D4" if menor_apos >= 0 else T.DESPESA),
-                content=ft.Text(
-                    f"🛡️ Teto Seguro: {formatar_moeda(teto_apos)}",
-                    size=11,
-                    weight=ft.FontWeight.BOLD,
-                    color="#06B6D4" if menor_apos >= 0 else T.DESPESA,
-                ),
-            ),
-        ]
-        for cx_l in (dia_info.get("lancamentos") or []):
-            if cx_l.get("caixinha_id") or str(cx_l.get("subtipo") or "").lower() == "provisionamento":
-                cx_n = cx_l.get("caixinha_nome") or cx_l.get("descricao") or "DemBox"
-                cx_v = float(cx_l.get("valor", 0) or 0)
-                cx_st = str(cx_l.get("status") or "Pendente")
-                row_hover_chips.controls.append(
-                    ft.Text(f"📦 {cx_n}: {formatar_moeda(cx_v)} ({cx_st})", size=11, weight=ft.FontWeight.BOLD, color=T.INFO)
-                )
-        try:
-            barra_hover.update()
-        except Exception:
-            pass
-
     def _tooltip_dia(dia_info: dict, vencs: list[dict]) -> str:
+        if privacy_hidden:
+            dt_s = str(dia_info.get("data") or "")[:10]
+            return f"{formatar_data_br(dt_s)} · Valores ocultos (Privacidade)"
         pct_inv_d = (pacote_cal or {}).get("protecao_fluxo", {}).get("pct_investimento")
-        sobra_ref_d = float((pacote_cal or {}).get("protecao_fluxo", {}).get("sobra_projetada", rec_mes - desp_mes) or 0.0)
+        sobra_ref_d = float(
+            (pacote_cal or {}).get("protecao_fluxo", {}).get("sobra_projetada", rec_mes - desp_mes) or 0.0
+        )
         raio_x = calcular_raio_x_dia(
             dia_info=dia_info,
             vencimentos_dia=vencs,
@@ -391,7 +404,9 @@ def secao_calendario_dashboard(
         acum_map = (pacote_cal or {}).get("acumulados_por_dia") or {}
         dias_cal = (pacote_cal or {}).get("dias") or []
         pct_inv_d = (pacote_cal or {}).get("protecao_fluxo", {}).get("pct_investimento")
-        sobra_ref_d = float((pacote_cal or {}).get("protecao_fluxo", {}).get("sobra_projetada", rec_mes - desp_mes) or 0.0)
+        sobra_ref_d = float(
+            (pacote_cal or {}).get("protecao_fluxo", {}).get("sobra_projetada", rec_mes - desp_mes) or 0.0
+        )
 
         def _ao_extrato(dt_iso: str):
             try:
@@ -417,67 +432,36 @@ def secao_calendario_dashboard(
             on_abrir_cartoes=lambda: ir_cartoes(page),
         )
 
-    def _render_grade():
-        # Seletor de Modo (Partindo de R$ 0 vs Com Saldo em Contas)
-        eh_iso = (modo_saldo_dash[0] == "isolado")
-        row_seletor_modo.controls = [
-            ft.Container(
-                padding=pad(h=8, v=4),
-                border_radius=8,
-                bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.13) if eh_iso else T.SURFACE_ALT,
-                border=borda(1, T.PRIMARY if eh_iso else T.BORDER),
-                ink=True,
-                tooltip="Partindo de R$ 0,00 no 1º dia (resultado operacional puro)",
-                on_click=lambda _: _trocar_modo_saldo("isolado"),
-                content=ft.Row(
-                    spacing=3,
-                    tight=True,
-                    controls=[
-                        ft.Icon(ft.Icons.TRENDING_FLAT_ROUNDED, size=13, color=T.PRIMARY if eh_iso else T.TEXT_MUTED),
-                        ft.Text("Movimento Puro", size=11, weight=ft.FontWeight.BOLD if eh_iso else ft.FontWeight.W_500, color=T.PRIMARY if eh_iso else T.TEXT_MUTED),
-                    ],
-                ),
-            ),
-            ft.Container(
-                padding=pad(h=8, v=4),
-                border_radius=8,
-                bgcolor=T.cor_com_opacidade(T.RECEITA, 0.13) if not eh_iso else T.SURFACE_ALT,
-                border=borda(1, T.RECEITA if not eh_iso else T.BORDER),
-                ink=True,
-                tooltip=f"Partindo do saldo consolidado das contas ({formatar_moeda(s_contas_dash)})",
-                on_click=lambda _: _trocar_modo_saldo("com_saldo"),
-                content=ft.Row(
-                    spacing=3,
-                    tight=True,
-                    controls=[
-                        ft.Icon(ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED, size=13, color=T.RECEITA if not eh_iso else T.TEXT_MUTED),
-                        ft.Text(f"Com Saldo ({formatar_moeda(s_contas_dash)})", size=11, weight=ft.FontWeight.BOLD if not eh_iso else ft.FontWeight.W_500, color=T.RECEITA if not eh_iso else T.TEXT_MUTED),
-                    ],
-                ),
-            ),
-        ]
+    def _modo_segmentado_atual() -> str:
+        if modo_cal[0] == "saidas":
+            return "heatmap"
+        if modo_saldo_dash[0] == "com_saldo":
+            return "com_saldo"
+        return "movimento"
 
-        # Botões de modo visual
-        opcoes_m = [
-            ("completo", "Entradas & Saídas", T.PRIMARY),
-            ("saidas", "Mapa de Calor (Saídas)", T.DESPESA),
+    def _render_grade():
+        modo_seg = _modo_segmentado_atual()
+        opcoes_seg = [
+            ("movimento", "Movimento", "Partindo de R$ 0,00 no 1º dia (resultado operacional puro)"),
+            ("com_saldo", "Com Saldo", f"Partindo do saldo em contas ({_fmt(s_contas_dash)})"),
+            ("heatmap", "Mapa de Calor", "Intensidade visual de despesas por dia"),
         ]
-        row_botoes_modo.controls = [
+        row_seletor_segmentado.controls = [
             ft.Container(
-                padding=pad(h=9, v=4),
-                border_radius=8,
-                bgcolor=T.cor_com_opacidade(cor_op, 0.13) if modo_cal[0] == id_op else T.SURFACE_ALT,
-                border=borda(1, cor_op if modo_cal[0] == id_op else T.BORDER),
+                padding=pad(h=10, v=4),
+                border_radius=999,
+                bgcolor=tk["primary"] if modo_seg == oid else ft.Colors.TRANSPARENT,
                 ink=True,
-                on_click=lambda _, md=id_op: (modo_cal.__setitem__(0, md), _render_grade(), page.update()),
+                tooltip=tip,
+                on_click=lambda _, _oid=oid: _aplicar_modo_segmentado(_oid),
                 content=ft.Text(
-                    lbl_op,
+                    lbl,
                     size=11,
-                    weight=ft.FontWeight.BOLD if modo_cal[0] == id_op else ft.FontWeight.W_500,
-                    color=cor_op if modo_cal[0] == id_op else T.TEXT_MUTED,
+                    weight=ft.FontWeight.W_600 if modo_seg == oid else ft.FontWeight.W_500,
+                    color=tk["on_primary"] if modo_seg == oid else tk["on_surface_variant"],
                 ),
             )
-            for id_op, lbl_op, cor_op in opcoes_m
+            for oid, lbl, tip in opcoes_seg
         ]
 
         col_grade_semanas.controls.clear()
@@ -488,7 +472,13 @@ def secao_calendario_dashboard(
                     ft.Container(
                         expand=1,
                         alignment=ft.Alignment(0, 0),
-                        content=ft.Text(ds, size=10, weight=ft.FontWeight.BOLD, color=T.TEXT_MUTED),
+                        padding=pad(v=2),
+                        content=ft.Text(
+                            ds,
+                            size=10.5,
+                            weight=ft.FontWeight.W_600,
+                            color=tk["on_surface_variant"],
+                        ),
                     )
                     for ds in DIAS_SEMANA_CABECALHO
                 ],
@@ -512,10 +502,15 @@ def secao_calendario_dashboard(
             grid_fim = dt_fim_f + timedelta(days=offset_sab)
             num_semanas = max(5, ((grid_fim - grid_inicio).days + 1) // 7)
         else:
-            num_semanas = 6
+            # 5 semanas se o mês couber em 35 células, senão 6
+            ult_dia_obj = date(a, m, ult_m)
+            dias_vis = (ult_dia_obj - grid_inicio).days + 1
+            num_semanas = 5 if dias_vis <= 35 else 6
 
         linhas_sem_dash: list[ft.Control] = []
         mes_ant_sem: tuple[int, int] | None = None
+
+        cor_inv_suave = cor_investimento_adaptativa(solido=False)
 
         for sem in range(num_semanas):
             celulas: list[ft.Control] = []
@@ -557,58 +552,76 @@ def secao_calendario_dashboard(
                         ),
                         2,
                     )
-                desp_cons_d = float(info_d.get("total_despesas_consumo", max(0.0, desp_d - inv_d)) or 0)
-                cor_inv_suave = cor_investimento_adaptativa(solido=False)
-                cor_inv_solido = cor_investimento_adaptativa(solido=True)
+                desp_cons_d = float(
+                    info_d.get("total_despesas_consumo", max(0.0, desp_d - inv_d)) or 0
+                )
 
-                # Resumo estritamente VISUAL de gastos de DemBox (cofrinho) no dia (zero impacto contábil)
+                # Resumo estritamente VISUAL de gastos de DemBox no dia (zero impacto contábil)
                 info_cx_vis = resumir_gastos_dembox_visual(
                     info_d.get("lancamentos") or [],
-                    is_dark=T.IS_DARK,
+                    is_dark=is_dark,
                 )
                 consumo_cx_d = float(info_cx_vis["total"])
-                cor_cx_pil = info_cx_vis["cor_pilula"]
 
                 if modo_cal[0] == "saidas":
-                    bg_c, bd_c = calcular_cor_heatmap_saida(desp_cons_d if ativo_visual else 0.0, maior_saida)
+                    bg_c, bd_c = calcular_cor_heatmap_saida(
+                        desp_cons_d if ativo_visual else 0.0, maior_saida
+                    )
                     if not ativo_visual:
-                        bg_c = T.cor_com_opacidade(T.SURFACE_ALT, 0.31)
+                        bg_c = T.cor_com_opacidade(tk["surface"], 0.45)
+                        bd_c = T.cor_com_opacidade(tk["outline"], 0.45)
                 else:
-                    if desp_cons_d > 0 and rec_d == 0 and ativo_visual:
-                        bg_c, bd_c = calcular_cor_heatmap_saida(desp_cons_d * 0.45, max(1.0, maior_saida))
-                    elif rec_d > 0 and desp_cons_d == 0 and ativo_visual:
-                        bg_c, bd_c = calcular_cor_heatmap_entrada(rec_d * 0.45, max(1.0, maior_entrada))
-                    elif inv_d > 0 and desp_cons_d == 0 and rec_d == 0 and ativo_visual:
-                        bg_c, bd_c = (T.cor_com_opacidade(cor_inv_suave, 0.08), T.cor_com_opacidade(cor_inv_suave, 0.27))
-                    elif consumo_cx_d > 0 and desp_cons_d == 0 and rec_d == 0 and inv_d == 0 and ativo_visual:
-                        bg_c, bd_c = (T.cor_com_opacidade(cor_cx_pil, 0.10), T.cor_com_opacidade(cor_cx_pil, 0.35))
+                    if ativo_visual:
+                        bg_c = (
+                            tk["surface_container_high"]
+                            if eh_hoje
+                            else (
+                                T.cor_com_opacidade(tk["surface_container_high"], 0.55)
+                                if is_dark
+                                else T.cor_com_opacidade(tk["surface_container_high"], 0.65)
+                            )
+                        )
+                        bd_c = tk["outline"]
                     else:
-                        bg_c = T.BG if ativo_visual else T.cor_com_opacidade(T.SURFACE_ALT, 0.27)
-                        bd_c = T.cor_com_opacidade(T.PRIMARY, 0.33) if ((eh_parcial or eh_multi_mes) and ativo_visual) else T.BORDER
+                        bg_c = T.cor_com_opacidade(tk["surface"], 0.45)
+                        bd_c = T.cor_com_opacidade(tk["outline"], 0.45)
 
                 if eh_hoje:
-                    bd_c = T.WARNING
+                    bd_c = tk["secondary"]
                 borda_norm = borda(1.5 if eh_hoje else 1, bd_c)
-                borda_hov = borda(1.8, T.PRIMARY)
+                borda_hov = borda(1.5, tk["primary"])
 
                 pilulas: list[ft.Control] = []
                 if modo_cal[0] == "saidas":
                     if desp_cons_d > 0:
+                        txt_s = (
+                            "R$ ••••"
+                            if privacy_hidden
+                            else (
+                                formatar_moeda_heatmap(desp_cons_d)
+                                if not mobile
+                                else formatar_moeda_heatmap(desp_cons_d).replace("R$ ", "")
+                            )
+                        )
                         pilulas.append(
                             ft.Text(
-                                formatar_moeda_heatmap(desp_cons_d) if not mobile else formatar_moeda_heatmap(desp_cons_d).replace("R$ ", ""),
-                                size=9 if mobile else 11,
+                                txt_s,
+                                size=9 if mobile else 10.5,
                                 weight=ft.FontWeight.BOLD,
-                                color=T.TEXT_PRIMARY,
+                                color=tk["on_surface"],
                                 max_lines=1,
                                 overflow=ft.TextOverflow.ELLIPSIS,
                             )
                         )
                     elif consumo_cx_d > 0:
                         txt_cx_s = (
-                            formatar_moeda_heatmap(consumo_cx_d).replace("R$ ", "")
-                            if mobile
-                            else formatar_moeda_curta_cal(consumo_cx_d)
+                            "R$ ••••"
+                            if privacy_hidden
+                            else (
+                                formatar_moeda_heatmap(consumo_cx_d).replace("R$ ", "")
+                                if mobile
+                                else formatar_moeda_curta_cal(consumo_cx_d)
+                            )
                         )
                         pilulas.append(
                             construir_pilula_dembox_calendario(
@@ -623,49 +636,68 @@ def secao_calendario_dashboard(
                     else:
                         pilulas.append(
                             ft.Text(
-                                formatar_moeda_heatmap(0.0) if not mobile else "–",
-                                size=9 if mobile else 11,
-                                weight=ft.FontWeight.NORMAL,
-                                color=T.TEXT_MUTED,
+                                "–",
+                                size=9 if mobile else 10.5,
+                                color=tk["on_surface_variant"],
                                 max_lines=1,
-                                overflow=ft.TextOverflow.ELLIPSIS,
                             )
                         )
                 else:
-                    qtd_pil = sum(1 for v_p in (rec_d, desp_cons_d, consumo_cx_d, inv_d) if v_p > 0)
+                    qtd_pil = sum(
+                        1 for v_p in (rec_d, desp_cons_d, consumo_cx_d, inv_d) if v_p > 0
+                    )
                     tem_3_pil = qtd_pil >= 3
-                    p_h = (2.2 if mobile else 3.8) if tem_3_pil else (3 if mobile else 5)
-                    p_v = 0.4 if tem_3_pil else 1
-                    sz_p = (7.2 if mobile else 8.4) if tem_3_pil else (8 if mobile else 9.5)
+                    p_h = (2.2 if mobile else 3.5) if tem_3_pil else (3 if mobile else 4.5)
+                    p_v = 0.5 if tem_3_pil else 1.2
+                    sz_p = (7.2 if mobile else 8.5) if tem_3_pil else (8.0 if mobile else 9.5)
+
                     if rec_d > 0:
+                        txt_r = (
+                            "R$ ••••"
+                            if privacy_hidden
+                            else (
+                                formatar_moeda_heatmap(rec_d)
+                                if mobile
+                                else formatar_moeda_curta_cal(rec_d)
+                            )
+                        )
                         pilulas.append(
                             ft.Container(
                                 padding=pad(h=p_h, v=p_v),
                                 border_radius=5 if tem_3_pil else 6,
-                                bgcolor=T.RECEITA,
+                                bgcolor=tk["primary_container"],
                                 alignment=ft.Alignment(0, 0),
                                 content=ft.Text(
-                                    formatar_moeda_heatmap(rec_d) if mobile else formatar_moeda_curta_cal(rec_d),
+                                    txt_r,
                                     size=sz_p,
-                                    weight=ft.FontWeight.BOLD,
-                                    color="#FFFFFF",
+                                    weight=ft.FontWeight.W_600,
+                                    color=tk["on_primary_container"],
                                     max_lines=1,
                                     overflow=ft.TextOverflow.ELLIPSIS,
                                 ),
                             )
                         )
                     if desp_cons_d > 0:
+                        txt_d = (
+                            "R$ ••••"
+                            if privacy_hidden
+                            else (
+                                formatar_moeda_heatmap(desp_cons_d)
+                                if mobile
+                                else formatar_moeda_curta_cal(desp_cons_d)
+                            )
+                        )
                         pilulas.append(
                             ft.Container(
                                 padding=pad(h=p_h, v=p_v),
                                 border_radius=5 if tem_3_pil else 6,
-                                bgcolor=T.DESPESA,
+                                bgcolor=tk["error_container"],
                                 alignment=ft.Alignment(0, 0),
                                 content=ft.Text(
-                                    formatar_moeda_heatmap(desp_cons_d) if mobile else formatar_moeda_curta_cal(desp_cons_d),
+                                    txt_d,
                                     size=sz_p,
-                                    weight=ft.FontWeight.BOLD,
-                                    color="#FFFFFF",
+                                    weight=ft.FontWeight.W_600,
+                                    color=tk["on_error_container"],
                                     max_lines=1,
                                     overflow=ft.TextOverflow.ELLIPSIS,
                                 ),
@@ -673,9 +705,13 @@ def secao_calendario_dashboard(
                         )
                     if consumo_cx_d > 0:
                         txt_cx_d = (
-                            formatar_moeda_heatmap(consumo_cx_d).replace("R$ ", "")
-                            if mobile
-                            else formatar_moeda_curta_cal(consumo_cx_d)
+                            "R$ ••••"
+                            if privacy_hidden
+                            else (
+                                formatar_moeda_heatmap(consumo_cx_d).replace("R$ ", "")
+                                if mobile
+                                else formatar_moeda_curta_cal(consumo_cx_d)
+                            )
                         )
                         pilulas.append(
                             construir_pilula_dembox_calendario(
@@ -688,31 +724,46 @@ def secao_calendario_dashboard(
                             )
                         )
                     if inv_d > 0:
+                        txt_i = (
+                            "R$ ••••"
+                            if privacy_hidden
+                            else (
+                                formatar_moeda_heatmap(inv_d).replace("R$ ", "")
+                                if mobile
+                                else formatar_moeda_curta_cal(inv_d)
+                            )
+                        )
+                        bg_inv_pil = (
+                            T.cor_com_opacidade(tk["pot_indigo"], 0.25)
+                            if is_dark
+                            else T.cor_com_opacidade(tk["pot_indigo"], 0.14)
+                        )
+                        fg_inv_pil = tk["on_surface"] if is_dark else "#3730A3"
                         pilulas.append(
                             ft.Container(
                                 padding=pad(h=p_h, v=p_v),
                                 border_radius=5 if tem_3_pil else 6,
-                                bgcolor=cor_inv_solido,
+                                bgcolor=bg_inv_pil,
                                 alignment=ft.Alignment(0, 0),
                                 content=ft.Text(
-                                    (
-                                        f"🚀 {formatar_moeda_heatmap(inv_d).replace('R$ ', '')}"
-                                        if mobile
-                                        else f"🚀 {formatar_moeda_curta_cal(inv_d)}"
-                                    ),
+                                    txt_i,
                                     size=sz_p,
-                                    weight=ft.FontWeight.BOLD,
-                                    color="#FFFFFF",
+                                    weight=ft.FontWeight.W_600,
+                                    color=fg_inv_pil,
                                     max_lines=1,
                                     overflow=ft.TextOverflow.ELLIPSIS,
                                 ),
                             )
                         )
 
-                ic_venc = []
+                ic_venc: list[ft.Control] = []
                 if vencs_d:
                     ic_venc.append(
-                        ft.Icon(ft.Icons.CREDIT_CARD_ROUNDED, size=10 if mobile else 11, color=T.WARNING)
+                        ft.Icon(
+                            ft.Icons.CREDIT_CARD_ROUNDED,
+                            size=10 if mobile else 11,
+                            color=tk["secondary"],
+                        )
                     )
                 l_cel_list = info_d.get("lancamentos") or []
                 if any(
@@ -731,35 +782,25 @@ def secao_calendario_dashboard(
                             padding=pad(h=3, v=0.5),
                             border_radius=4,
                             bgcolor=bg_rep_d,
-                            tooltip="Repasse pendente de Perfil de Trabalho",
-                            content=ft.Text("⏳", size=8.5 if mobile else 9.5, color=fg_rep_d, weight=ft.FontWeight.BOLD),
-                        )
-                    )
-                tem_cx_cel = any(
-                    bool(l.get("caixinha_id")) or str(l.get("subtipo") or "").lower() == "provisionamento"
-                    for l in l_cel_list
-                )
-                if tem_cx_cel:
-                    cx_pend = any(
-                        (bool(l.get("caixinha_id")) or str(l.get("subtipo") or "").lower() == "provisionamento")
-                        and str(l.get("status") or "").lower() != "pago"
-                        for l in l_cel_list
-                    )
-                    ic_venc.append(
-                        ft.Icon(
-                            ft.Icons.SAVINGS_ROUNDED,
-                            size=9.5 if mobile else 10.5,
-                            color=T.WARNING if cx_pend else T.PRIMARY,
+                            tooltip="Repasse pendente",
+                            content=ft.Text("⏳", size=8.5, color=fg_rep_d, weight=ft.FontWeight.BOLD),
                         )
                     )
 
                 acum_cel = _obter_acum_dash(dt_iso, info_d)
-                eh_garg_princ = bool(info_d.get("eh_gargalo_principal") or acum_cel.get("eh_gargalo_principal"))
-                eh_neg_aporte = bool(info_d.get("eh_negativo_por_aporte") or acum_cel.get("eh_negativo_por_aporte"))
-                eh_neg_dia = bool((info_d.get("eh_dia_negativo") or acum_cel.get("eh_dia_negativo")) and not eh_neg_aporte)
+                eh_garg_princ = bool(
+                    info_d.get("eh_gargalo_principal") or acum_cel.get("eh_gargalo_principal")
+                )
+                eh_neg_aporte = bool(
+                    info_d.get("eh_negativo_por_aporte") or acum_cel.get("eh_negativo_por_aporte")
+                )
+                eh_neg_dia = bool(
+                    (info_d.get("eh_dia_negativo") or acum_cel.get("eh_dia_negativo"))
+                    and not eh_neg_aporte
+                )
                 if ativo_visual and (eh_neg_dia or (eh_garg_princ and not eh_neg_aporte)):
-                    cor_g_cel = T.DESPESA if eh_neg_dia else "#F59E0B"
-                    borda_norm = borda(1.8, cor_g_cel)
+                    cor_g_cel = tk["error"] if eh_neg_dia else tk["secondary"]
+                    borda_norm = borda(1.5, cor_g_cel)
                     ic_venc.append(
                         ft.Icon(
                             ft.Icons.WARNING_AMBER_ROUNDED if eh_neg_dia else ft.Icons.SHIELD_ROUNDED,
@@ -768,14 +809,7 @@ def secao_calendario_dashboard(
                         )
                     )
                 elif ativo_visual and eh_neg_aporte:
-                    borda_norm = borda(1.4, cor_inv_suave)
-                    ic_venc.append(
-                        ft.Icon(
-                            ft.Icons.ROCKET_LAUNCH_ROUNDED,
-                            size=9.5 if mobile else 10.5,
-                            color=cor_inv_suave,
-                        )
-                    )
+                    borda_norm = borda(1.2, cor_inv_suave)
 
                 rotulo_d = (
                     f"{dt_cel.day} {MESES_NOMES[dt_cel.month - 1][:3]}"
@@ -783,19 +817,33 @@ def secao_calendario_dashboard(
                     else str(dt_cel.day)
                 )
 
+                cor_num_dia = (
+                    tk["secondary"]
+                    if eh_hoje
+                    else (
+                        tk["primary"]
+                        if (eh_multi_mes and dt_cel.day == 1)
+                        else (
+                            tk["on_surface"]
+                            if ativo_visual
+                            else tk["on_surface_variant"]
+                        )
+                    )
+                )
+
                 cel = ft.Container(
                     expand=1,
-                    height=78 if mobile else 92,
-                    padding=pad(h=3 if mobile else 5, v=2.5 if mobile else 4),
+                    height=74 if not mobile else 76,
+                    padding=pad(h=4 if not mobile else 3, v=4 if not mobile else 2.5),
                     bgcolor=bg_c,
                     border_radius=8,
                     border=borda_norm,
-                    opacity=1.0 if ativo_visual else 0.34,
+                    opacity=1.0 if ativo_visual else 0.42,
                     ink=True,
                     tooltip=_tooltip_dia(info_d, vencs_d),
                     on_click=lambda _, di=info_d, vf=vencs_d: _abrir_modal_dia_dash(di, vf),
                     content=ft.Column(
-                        spacing=1.5,
+                        spacing=2,
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         controls=[
                             ft.Row(
@@ -803,15 +851,15 @@ def secao_calendario_dashboard(
                                 controls=[
                                     ft.Text(
                                         rotulo_d,
-                                        size=9.5 if (mobile and len(rotulo_d) > 2) else (10 if mobile else 11),
-                                        weight=ft.FontWeight.BOLD if (eh_hoje or dt_cel.day == 1) else ft.FontWeight.W_500,
-                                        color=T.WARNING if eh_hoje else (T.PRIMARY if (eh_multi_mes and dt_cel.day == 1) else (T.TEXT_PRIMARY if ativo_visual else T.cor_com_opacidade(T.TEXT_MUTED, 0.44))),
+                                        size=10 if mobile else 11,
+                                        weight=ft.FontWeight.W_600 if (eh_hoje or dt_cel.day == 1) else ft.FontWeight.W_500,
+                                        color=cor_num_dia,
                                     ),
-                                    ft.Row(spacing=1, tight=True, controls=ic_venc),
+                                    ft.Row(spacing=2, tight=True, controls=ic_venc),
                                 ],
                             ),
                             ft.Column(
-                                spacing=1 if len(pilulas) >= 3 else 1.5,
+                                spacing=1.5 if len(pilulas) >= 3 else 2,
                                 tight=True,
                                 horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                                 controls=pilulas,
@@ -820,13 +868,11 @@ def secao_calendario_dashboard(
                     ),
                 )
 
-                def _on_hov(e: ft.ControlEvent, c=cel, di=info_d, vf=vencs_d, bn=borda_norm):
+                def _on_hov(e: ft.ControlEvent, c=cel, bn=borda_norm):
                     try:
                         hov = str(e.data).lower() == "true" if e.data is not None else False
                         c.border = borda_hov if hov else bn
                         c.update()
-                        if hov:
-                            _atualizar_hover(di, vf)
                     except Exception:
                         pass
 
@@ -838,14 +884,13 @@ def secao_calendario_dashboard(
                 linhas_sem_dash.append(
                     ft.Container(
                         padding=pad(h=8, v=3),
-                        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08),
+                        bgcolor=tk["primary_container"],
                         border_radius=6,
-                        border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.21)),
                         content=ft.Text(
-                            f"📅 {MESES_NOMES[mes_desta_sem[1] - 1]} de {mes_desta_sem[0]}",
+                            f"{MESES_NOMES[mes_desta_sem[1] - 1]} de {mes_desta_sem[0]}",
                             size=10.5,
-                            weight=ft.FontWeight.BOLD,
-                            color=T.PRIMARY,
+                            weight=ft.FontWeight.W_600,
+                            color=tk["on_primary_container"],
                         ),
                     )
                 )
@@ -857,7 +902,7 @@ def secao_calendario_dashboard(
         if eh_multi_mes or num_semanas > 6:
             col_grade_semanas.controls.append(
                 ft.Container(
-                    height=360 if mobile else 440,
+                    height=360 if mobile else 420,
                     content=ft.Column(
                         spacing=4 if mobile else 6,
                         scroll=ft.ScrollMode.AUTO,
@@ -870,15 +915,35 @@ def secao_calendario_dashboard(
 
     _render_grade()
 
+    sombra_card = (
+        None
+        if is_dark
+        else ft.BoxShadow(
+            spread_radius=0,
+            blur_radius=8,
+            color=T.cor_com_opacidade("#0F172A", 0.05),
+            offset=ft.Offset(0, 2),
+        )
+    )
+
+    seletor_pill_container = ft.Container(
+        padding=pad(all_=2),
+        border_radius=999,
+        bgcolor=tk["surface_container_high"],
+        border=borda(1, tk["outline"]),
+        content=row_seletor_segmentado,
+    )
+
     return ft.Container(
-        padding=pad(all_=14 if mobile else 18),
-        bgcolor=T.SURFACE,
+        padding=pad(all_=14 if mobile else 16),
+        bgcolor=tk["surface_container"],
         border_radius=16,
-        border=borda(),
+        border=borda(1, tk["outline"]),
+        shadow=sombra_card,
         content=ft.Column(
             spacing=12,
             controls=[
-                # Cabeçalho do Card de Calendário no Dashboard
+                # Cabeçalho compacto fiel ao Stitch Desktop
                 ft.Row(
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -886,96 +951,53 @@ def secao_calendario_dashboard(
                     spacing=8,
                     controls=[
                         ft.Row(
-                            spacing=10,
+                            spacing=8,
+                            tight=True,
                             vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             controls=[
-                                ft.Container(
-                                    padding=pad(all_=8),
-                                    border_radius=10,
-                                    bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.12),
-                                    content=ft.Icon(ft.Icons.CALENDAR_MONTH_ROUNDED, color=T.PRIMARY, size=18),
+                                ft.Text(
+                                    "Calendário Financeiro",
+                                    size=15 if mobile else 16,
+                                    weight=ft.FontWeight.W_600,
+                                    color=tk["on_surface"],
                                 ),
-                                ft.Column(
-                                    spacing=1,
-                                    controls=[
-                                        ft.Row(
-                                            spacing=8,
-                                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                            controls=[
-                                                ft.Text(
-                                                    "Calendário Financeiro",
-                                                    size=15 if mobile else 16,
-                                                    weight=ft.FontWeight.BOLD,
-                                                    color=T.TEXT_PRIMARY,
-                                                ),
-                                                ft.Container(
-                                                    padding=pad(h=8, v=2),
-                                                    border_radius=8,
-                                                    bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.09),
-                                                    content=ft.Text(nome_mes_cap, size=11, weight=ft.FontWeight.BOLD, color=T.PRIMARY),
-                                                ),
-                                            ],
-                                        ),
-                                        (
-                                            ft.Row(
-                                                spacing=6,
-                                                wrap=True,
-                                                controls=[
-                                                    ft.Text(
-                                                        f"Despesas: {formatar_moeda(desp_cons_mes)} ({dias_saida} dias)",
-                                                        size=11.5,
-                                                        color=T.TEXT_MUTED,
-                                                    ),
-                                                    ft.Text("·", size=11.5, color=T.TEXT_MUTED),
-                                                    ft.Text(
-                                                        f"🚀 Investido: {formatar_moeda(inv_mes)}",
-                                                        size=11.5,
-                                                        weight=ft.FontWeight.BOLD,
-                                                        color=cor_investimento_adaptativa(solido=False),
-                                                    ),
-                                                    ft.Text("·", size=11.5, color=T.TEXT_MUTED),
-                                                    ft.Text(
-                                                        f"Entradas: {formatar_moeda(rec_mes)}",
-                                                        size=11.5,
-                                                        color=T.TEXT_MUTED,
-                                                    ),
-                                                ],
-                                            )
-                                            if inv_mes > 0.005
-                                            else ft.Text(
-                                                f"Saídas: {formatar_moeda(desp_mes)} ({dias_saida} dias) · Entradas: {formatar_moeda(rec_mes)}",
-                                                size=11.5,
-                                                color=T.TEXT_MUTED,
-                                            )
-                                        ),
-                                    ],
+                                ft.Container(
+                                    padding=pad(h=10, v=3),
+                                    border_radius=999,
+                                    bgcolor=tk["primary_container"],
+                                    content=ft.Text(
+                                        nome_mes_pill,
+                                        size=11,
+                                        weight=ft.FontWeight.W_600,
+                                        color=tk["on_primary_container"],
+                                    ),
                                 ),
                             ],
                         ),
                         ft.Row(
-                            spacing=6,
+                            spacing=8,
+                            tight=True,
                             wrap=True,
                             vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             controls=[
-                                row_seletor_modo,
-                                row_botoes_modo,
-                                ft.TextButton(
-                                    content=ft.Row(
-                                        spacing=3,
-                                        tight=True,
-                                        controls=[
-                                            ft.Text("Ver completo", size=12, weight=ft.FontWeight.W_600, color=T.PRIMARY),
-                                            ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, size=15, color=T.PRIMARY),
-                                        ],
-                                    ),
+                                seletor_pill_container,
+                                ft.Container(
+                                    padding=pad(h=4, v=2),
+                                    border_radius=6,
+                                    ink=True,
                                     on_click=lambda _: navegar(page, "/calendario"),
+                                    content=ft.Text(
+                                        "Ver completo ›",
+                                        size=12,
+                                        weight=ft.FontWeight.W_600,
+                                        color=tk["primary"] if is_dark else tk["on_primary_container"],
+                                    ),
                                 ),
                             ],
                         ),
                     ],
                 ),
                 faixa_gargalo_dash,
-                barra_hover,
                 col_grade_semanas,
             ],
         ),

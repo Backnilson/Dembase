@@ -39,8 +39,11 @@ _DARK = {
     "ON_PRIMARY": "#052E1E",       # Contraste sobre PRIMARY no tema escuro
     # Cores dos 6 Potes (Stitch)
     "POT_BLUE": "#3B82F6",
+    "POT_PINK": "#EC4899",
+    "POT_PINK_PILL": "#EC4899",
     "POT_GREEN": "#10B981",
     "POT_PURPLE": "#A855F7",
+    "POT_INDIGO": "#6366F1",
     "POT_CYAN": "#06B6D4",
     "POT_AMBER": "#F59E0B",
 }
@@ -72,11 +75,14 @@ _LIGHT = {
     "ON_ERROR_CONTAINER": "#991B1B",
     "WARNING": "#D97706",
     "INFO": "#2563EB",
-    "ON_PRIMARY": "#02211A",       # Contraste Stitch Light
+    "ON_PRIMARY": "#FFFFFF",       # Contraste WCAG AA+ sobre #059669 no tema claro
     # Cores dos 6 Potes (Stitch)
     "POT_BLUE": "#3B82F6",
+    "POT_PINK": "#EC4899",
+    "POT_PINK_PILL": "#DB2777",    # Rosa sólido para pílulas Light com texto branco
     "POT_GREEN": "#059669",
     "POT_PURPLE": "#A855F7",
+    "POT_INDIGO": "#6366F1",
     "POT_CYAN": "#06B6D4",
     "POT_AMBER": "#D97706",
 }
@@ -85,11 +91,17 @@ PALETA_DARK: dict[str, str] = dict(_DARK)
 PALETA_LIGHT: dict[str, str] = dict(_LIGHT)
 
 # Tokens de geometria e tipografia extraídos do Stitch
+FONT_FAMILY = "Plus Jakarta Sans"
+
 RADIUS_SM = 8
 RADIUS_MD = 12
 RADIUS_LG = 16
 RADIUS_XL = 20
 RADIUS_FULL = 9999
+
+RADIUS_CELL = RADIUS_SM       # 8px células/botões
+RADIUS_SUBCARD = RADIUS_MD    # 12px sub-cards
+RADIUS_CARD = RADIUS_LG       # 16px cards principais
 
 GUTTER_XS = 4
 GUTTER_SM = 8
@@ -163,7 +175,9 @@ def obter_tokens_tema(page_ou_modo: ft.Page | str | None = None) -> dict[str, st
     Retorna uma cópia da paleta de tokens ('dark' ou 'light') isolada para a
     sessão informada ou modo explícito ('dark'/'light').
     """
-    if isinstance(page_ou_modo, str):
+    if isinstance(page_ou_modo, bool):
+        modo = "dark" if page_ou_modo else "light"
+    elif isinstance(page_ou_modo, str):
         modo = "light" if page_ou_modo.strip().lower() == "light" else "dark"
     else:
         modo = obter_tema_sessao(page_ou_modo)
@@ -172,6 +186,86 @@ def obter_tokens_tema(page_ou_modo: ft.Page | str | None = None) -> dict[str, st
     tokens["MODE"] = modo
     tokens["IS_DARK"] = (modo == "dark")
     return tokens
+
+
+def card_shadow(is_dark: bool) -> list[ft.BoxShadow] | None:
+    """Sombra sutil para cards principais no Light Mode (None no Dark Mode)."""
+    if is_dark:
+        return None
+    return [
+        ft.BoxShadow(
+            spread_radius=0,
+            blur_radius=6,
+            color=ft.Colors.with_opacity(0.05, "#0F172A"),
+            offset=ft.Offset(0, 1),
+        )
+    ]
+
+
+def get_desktop_tokens(is_dark_or_page: bool | ft.Page | str | None = None) -> dict:
+    """
+    Retorna o dicionário completo e isolado de Design Tokens Stitch (Dark & Light Mode)
+    para o Modo Essencial Desktop.
+
+    Inclui:
+    - Chaves canônicas Stitch em snake_case: `surface`, `surface_container`,
+      `surface_container_high`, `outline`, `outline_variant`, `on_surface`,
+      `on_surface_variant`, `primary`, `on_primary`, `primary_container`,
+      `on_primary_container`, `secondary`, `on_secondary`, `secondary_container`,
+      `on_secondary_container`, `error`, `on_error`, `error_container`,
+      `on_error_container`, `pot_blue`, `pot_pink`, `pot_pink_pill`,
+      `pot_purple`, `pot_indigo`, `pot_cyan`, `pot_green`, `pot_amber`,
+      `font_family`, `radius_card`, `radius_subcard`, `radius_cell`, `radius_full`,
+      `card_shadow`, `is_dark`, `mode`.
+    - Todas as chaves legadas em UPPERCASE (`BG`, `SURFACE`, `TEXT_PRIMARY`, etc.)
+      para compatibilidade total entre widgets novos e existentes.
+    """
+    raw = obter_tokens_tema(is_dark_or_page)
+    is_dark = bool(raw["IS_DARK"])
+    tokens = dict(raw)
+    tokens.update({
+        "is_dark": is_dark,
+        "mode": raw["MODE"],
+        "surface": raw["BG"],
+        "surface_container": raw["SURFACE"],
+        "surface_container_high": raw["SURFACE_ALT"],
+        "outline": raw["BORDER"],
+        "outline_variant": raw["OUTLINE_VARIANT"],
+        "on_surface": raw["TEXT_PRIMARY"],
+        "on_surface_variant": raw["TEXT_MUTED"],
+        "primary": raw["PRIMARY"],
+        "on_primary": raw["ON_PRIMARY"],
+        "primary_container": raw["PRIMARY_CONTAINER"],
+        "on_primary_container": raw["ON_PRIMARY_CONTAINER"],
+        "secondary": raw["SECONDARY"],
+        "on_secondary": raw["ON_SECONDARY"],
+        "secondary_container": raw["SECONDARY_CONTAINER"],
+        "on_secondary_container": raw["ON_SECONDARY_CONTAINER"],
+        "error": raw["ERROR"],
+        "on_error": raw["ON_ERROR"],
+        "error_container": raw["ERROR_CONTAINER"],
+        "on_error_container": raw["ON_ERROR_CONTAINER"],
+        "pot_blue": raw["POT_BLUE"],
+        "pot_pink": raw["POT_PINK"],
+        "pot_pink_pill": raw["POT_PINK_PILL"],
+        "pot_purple": raw["POT_PURPLE"],
+        "pot_indigo": raw["POT_INDIGO"],
+        "pot_cyan": raw["POT_CYAN"],
+        "pot_green": raw["POT_GREEN"],
+        "pot_amber": raw["POT_AMBER"],
+        "font_family": FONT_FAMILY,
+        "radius_card": RADIUS_CARD,
+        "radius_subcard": RADIUS_SUBCARD,
+        "radius_cell": RADIUS_CELL,
+        "radius_full": RADIUS_FULL,
+        "card_shadow": card_shadow(is_dark),
+    })
+    return tokens
+
+
+def get_theme_tokens(page_or_dark: ft.Page | bool | str | None = None) -> dict:
+    """Alias semântico para `get_desktop_tokens(page_or_dark)`."""
+    return get_desktop_tokens(page_or_dark)
 
 
 async def alternar_tema_sessao(page: ft.Page) -> str:

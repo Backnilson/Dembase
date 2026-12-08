@@ -1359,18 +1359,22 @@ def dispensar_alerta_ciclo(
 # =============================================================================
 # MODO PRIVACIDADE DA HOME (OLHINHO) — ISOLADO POR SESSÃO
 # =============================================================================
+KEY_PRIVACY_MODE: str = "home_privacidade_oculta"
+KEY_SIDEBAR_COLLAPSED: str = "sidebar_collapsed"
+
+
 def obter_modo_privacidade(page: Optional[ft.Page]) -> bool:
     """Retorna True se o modo privacidade (mascarar valores monetários) está ativo na sessão."""
     if page is None:
         return False
-    return bool(session_get(page, "home_privacidade_oculta", False))
+    return bool(session_get(page, KEY_PRIVACY_MODE, False))
 
 
 def salvar_modo_privacidade_sync(page: Optional[ft.Page], oculto: bool) -> bool:
     """Define o estado do modo privacidade isoladamente na sessão do usuário."""
     val = bool(oculto)
     if page is not None:
-        session_set(page, "home_privacidade_oculta", val)
+        session_set(page, KEY_PRIVACY_MODE, val)
     return val
 
 
@@ -1378,6 +1382,46 @@ def alternar_modo_privacidade(page: Optional[ft.Page]) -> bool:
     """Alterna o modo privacidade (olhinho) na sessão atual e retorna o novo estado."""
     novo = not obter_modo_privacidade(page)
     return salvar_modo_privacidade_sync(page, novo)
+
+
+# =============================================================================
+# SIDEBAR DESKTOP RECOLHIDA — ISOLADO POR SESSÃO (+ JSON LOCAL NO DESKTOP)
+# =============================================================================
+def obter_sidebar_recolhida(page: Optional[ft.Page]) -> bool:
+    """
+    Retorna True se a sidebar desktop está recolhida (~72px), False se expandida (~224px).
+    Isolado por sessão (`page.session`), com default False (expandida).
+    """
+    if page is None:
+        return False
+    val_sess = session_get(page, KEY_SIDEBAR_COLLAPSED, None)
+    if isinstance(val_sess, bool):
+        return val_sess
+    if _permitir_arquivo_local(page):
+        local = _ler_local_json(page)
+        val_local = local.get(KEY_SIDEBAR_COLLAPSED)
+        if isinstance(val_local, bool):
+            session_set(page, KEY_SIDEBAR_COLLAPSED, val_local)
+            return val_local
+    return False
+
+
+def salvar_sidebar_recolhida_sync(page: Optional[ft.Page], recolhida: bool) -> bool:
+    """Persiste o estado recolhido da sidebar isoladamente na sessão (e JSON local no Desktop)."""
+    val = bool(recolhida)
+    if page is not None:
+        session_set(page, KEY_SIDEBAR_COLLAPSED, val)
+        if _permitir_arquivo_local(page):
+            dados = _ler_local_json(page)
+            dados[KEY_SIDEBAR_COLLAPSED] = val
+            _salvar_local_json(dados, page)
+    return val
+
+
+def alternar_sidebar_recolhida(page: Optional[ft.Page]) -> bool:
+    """Alterna o estado recolhido da sidebar desktop na sessão atual e retorna o novo estado."""
+    novo = not obter_sidebar_recolhida(page)
+    return salvar_sidebar_recolhida_sync(page, novo)
 
 
 # =============================================================================

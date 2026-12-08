@@ -34759,3 +34759,99 @@ def garantir_dembox_ponte(
         "resultado_aporte": res_aporte,
         "caixinha": cx_final,
     }
+
+
+def obter_balanco_ultimos_meses(
+    meses: int = 12,
+    mes_ref: int | None = None,
+    ano_ref: int | None = None,
+) -> list[dict]:
+    """
+    Retorna o histórico financeiro mensal real (3M, 6M ou 1A/12M) isolado pelo
+    usuário e membro ativo (`_aplicar_filtro_dono`).
+    Formato compatível com `obter_balanco_6_meses`:
+    `[{mes, ano, label, receitas, despesas, saldo}]` ordenado do mais antigo ao mais recente.
+    """
+    qtd = max(1, min(24, int(meses or 6)))
+    import calendar as _calendar
+    from datetime import date as _date
+
+    hoje_d = _date.today()
+    m_fim = max(1, min(12, int(mes_ref or hoje_d.month)))
+    a_fim = int(ano_ref or hoje_d.year)
+
+    meses_abrev = ("Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez")
+    slots: list[tuple[int, int]] = []
+    a_cur, m_cur = a_fim, m_fim
+    for _ in range(qtd):
+        slots.append((a_cur, m_cur))
+        m_cur -= 1
+        if m_cur < 1:
+            m_cur = 12
+            a_cur -= 1
+    slots.reverse()
+
+    a_ini, m_ini = slots[0]
+    ult_dia_fim = _calendar.monthrange(a_fim, m_fim)[1]
+    dt_ini_iso = f"{a_ini:04d}-{m_ini:02d}-01"
+    dt_fim_iso = f"{a_fim:04d}-{m_fim:02d}-{ult_dia_fim:02d}"
+
+    mapa: dict[tuple[int, int], dict] = {
+        (a_s, m_s): {
+            "mes": m_s,
+            "ano": a_s,
+            "label": f"{meses_abrev[m_s - 1]}/{str(a_s)[2:]}",
+            "receitas": 0.0,
+            "despesas": 0.0,
+            "saldo": 0.0,
+        }
+        for a_s, m_s in slots
+    }
+
+    try:
+        q = (
+            supabase.table("lancamentos")
+            .select("data, tipo, subtipo, forma_movimentacao, valor, status")
+            .gte("data", dt_ini_iso)
+            .lte("data", dt_fim_iso)
+        )
+        rows = (_aplicar_filtro_dono(q).execute().data) or []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            dt_s = str(r.get("data") or "")[:10]
+            if len(dt_s) < 7:
+                continue
+            try:
+                aa = int(dt_s[:4])
+                mm = int(dt_s[5:7])
+            except (TypeError, ValueError):
+                continue
+            item = mapa.get((aa, mm))
+            if item is None:
+                continue
+            forma = str(r.get("forma_movimentacao") or "").strip().lower()
+            subtipo = str(r.get("subtipo") or "").strip().lower()
+            if "transfer" in forma or subtipo == "consumo caixinha":
+                continue
+            val = float(r.get("valor") or 0.0)
+            if val <= 0.0:
+                continue
+            tipo = str(r.get("tipo") or "").strip().lower()
+            if tipo == "receita":
+                item["receitas"] = round(item["receitas"] + val, 2)
+            elif tipo == "despesa":
+                item["despesas"] = round(item["despesas"] + val, 2)
+
+        for item in mapa.values():
+            item["saldo"] = round(item["receitas"] - item["despesas"], 2)
+        return [mapa[k] for k in slots]
+    except Exception:
+        try:
+            b6 = obter_balanco_6_meses() or []
+            if isinstance(b6, list) and b6:
+                return b6[-qtd:]
+        except Exception:
+            pass
+        return [mapa[k] for k in slots]
+
