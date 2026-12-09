@@ -26,6 +26,13 @@ import flet as ft
 
 from core import auth_flow, nav_guard, storage
 from core import theme as T
+from core.card_styles import (
+    ACCOUNT_COLOR_PRESETS,
+    get_account_card_style,
+    get_bank_badge_colors,
+    normalize_hex_color,
+    suggest_account_color,
+)
 from core.constants import (
     ROTA_CONTAS_CARTOES,
     formatar_moeda,
@@ -55,10 +62,7 @@ from views.cartoes_view import calcular_melhor_cartao
 from views.contas_view import CORES_PRESET, LABELS_TIPOS_CONTA, TIPOS_CONTA_OPCOES
 from views.shell_view import criar_shell
 from views.widgets.cartao_modal import abrir_modal_cartao
-from views.widgets.horizontal_carousel import (
-    create_horizontal_carousel,
-    group_items_into_columns,
-)
+from views.widgets.horizontal_carousel import create_paginated_carousel
 from views.widgets.physical_card import build_physical_card
 import services.supabase_client as db
 
@@ -239,21 +243,12 @@ def filtrar_cartoes_por_aba(
 
 
 def _cor_banco_conta(conta: dict, tk: dict[str, Any]) -> tuple[str, str]:
-    """Resolve (cor_icone, cor_fundo_icone) da conta bancária."""
-    cor_custom = str(conta.get("cor") or "").strip()
-    if cor_custom.startswith("#") and len(cor_custom) in (4, 7):
-        return cor_custom, T.cor_com_opacidade(cor_custom, 0.14)
-
-    nome = str(conta.get("nome") or "").strip().lower()
-    if "santander" in nome or "bradesco" in nome:
-        return tk["error"], tk["error_container"]
-    if "itau" in nome or "itaú" in nome or "inter" in nome:
-        return tk["secondary"], tk["secondary_container"]
-    if "mercado" in nome or "caixa" in nome or "bb" in nome:
-        return tk["pot_blue"], T.cor_com_opacidade(tk["pot_blue"], 0.15)
-    if "nubank" in nome:
-        return tk["pot_purple"], T.cor_com_opacidade(tk["pot_purple"], 0.15)
-    return tk["primary"], tk["primary_container"]
+    """Resolve (cor_icone, cor_fundo_icone) da conta bancária via core.card_styles."""
+    badge = get_bank_badge_colors(
+        conta.get("nome"),
+        cor_fallback=conta.get("cor"),
+    )
+    return str(badge.get("icon") or tk["primary"]), str(badge.get("bg") or tk["primary_container"])
 
 
 def _invalidar_caches_unificados(page: ft.Page | None) -> None:
@@ -449,7 +444,7 @@ def build_contas_cartoes_content(
             ],
         )
 
-    # ── 2. 4 KPIs UNIFICADOS (mesmo estilo e altura do Dashboard) ────────────
+    # ── 2. 4 KPIs UNIFICADOS (proporção confortável Stitch Dark & Light) ────
     def _build_kpi_card(
         *,
         data_id: str,
@@ -463,7 +458,7 @@ def build_contas_cartoes_content(
         on_click: Callable | None = None,
     ) -> ft.Container:
         valor_widget: ft.Control = (
-            skeleton_box(tk, width=136, height=28, border_radius=RADIUS_SM, is_dark=is_dark)
+            skeleton_box(tk, width=136, height=26, border_radius=RADIUS_SM, is_dark=is_dark)
             if is_loading
             else ft.Text(
                 valor_str,
@@ -488,16 +483,16 @@ def build_contas_cartoes_content(
         return ft.Container(
             data=data_id,
             col={"xs": 12, "sm": 6, "lg": 3},
-            height=136,
+            height=118,
             bgcolor=tk["surface_container"],
             border_radius=RADIUS_LG,
             border=borda(1, tk["outline"]),
             shadow=sombra,
-            padding=pad(all_=GUTTER_LG),
+            padding=ft.Padding.symmetric(horizontal=18, vertical=16),
             ink=(not is_loading) and callable(on_click),
             on_click=(lambda _: on_click()) if ((not is_loading) and callable(on_click)) else None,
             content=ft.Column(
-                spacing=GUTTER_SM,
+                spacing=6,
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 controls=[
                     ft.Row(
@@ -594,10 +589,9 @@ def build_contas_cartoes_content(
         ],
     )
 
-    # ── 3. SEÇÃO 1 — CONTAS BANCÁRIAS ────────────────────────────────────────
-    largura_card_conta = 312.0 if is_mobile_view else 368.0
-    altura_card_conta = 204.0
-    cap_contas = 1 if is_mobile_view else 3
+    # ── 3. SEÇÃO 1 — CONTAS BANCÁRIAS (3 por página, altura natural sem corte)
+    cols_contas = 1 if is_mobile_view else 3
+    itens_por_pag_contas = 1 if is_mobile_view else 3
 
     def _build_conta_card(conta: dict) -> ft.Container:
         cid = str(conta.get("id") or "")
@@ -610,7 +604,19 @@ def build_contas_cartoes_content(
         saidas_p = _safe_float(conta.get("saidas_periodo", 0.0), 0.0)
         qtd_vinc = contagem_vinculados.get(cid, 0)
 
-        cor_ic, cor_ic_bg = _cor_banco_conta(conta, tk)
+        card_style = get_account_card_style(conta, is_dark=is_dark)
+        cor_ic = str(card_style.get("icon_color") or tk["primary"])
+        cor_ic_bg = str(card_style.get("icon_bg") or tk["primary_container"])
+        card_gradient = (
+            ft.LinearGradient(
+                begin=ft.Alignment(0, -1),
+                end=ft.Alignment(0, 1),
+                colors=list(card_style["gradient_colors"]),
+                stops=list(card_style["gradient_stops"]),
+            )
+            if (not card_style.get("is_neutral") and card_style.get("gradient_colors"))
+            else None
+        )
         cor_saldo = (
             tk["error"]
             if (not ocultar_valores and saldo_atual < -0.005)
@@ -734,37 +740,40 @@ def build_contas_cartoes_content(
 
         return ft.Container(
             data=f"conta_card_{cid}",
-            width=largura_card_conta,
-            height=altura_card_conta,
-            bgcolor=tk["surface_container"],
+            bgcolor=str(card_style.get("surface") or tk["surface_container"]),
+            gradient=card_gradient,
             border_radius=RADIUS_LG,
-            border=borda(1.2 if filtro_ativo_nesta else 1, tk["primary"] if filtro_ativo_nesta else tk["outline"]),
+            border=borda(
+                1.4 if filtro_ativo_nesta else 1,
+                tk["primary"] if filtro_ativo_nesta else str(card_style.get("border_color") or tk["outline"]),
+            ),
             shadow=sombra,
-            padding=pad(all_=GUTTER_LG),
+            padding=pad(all_=18),
             content=ft.Column(
-                spacing=GUTTER_MD,
+                spacing=14,
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 controls=[
-                    # Topo: ícone colorido + nome/subtipo + menu •••
+                    # Topo: ícone colorido 36x36 + nome/subtipo + menu •••
                     ft.Row(
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         spacing=GUTTER_SM,
                         controls=[
                             ft.Row(
-                                spacing=GUTTER_MD,
+                                spacing=12,
                                 expand=True,
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                 controls=[
                                     ft.Container(
-                                        width=40,
-                                        height=40,
-                                        border_radius=RADIUS_MD,
+                                        data=f"conta_badge_{cid}",
+                                        width=36,
+                                        height=36,
+                                        border_radius=10,
                                         bgcolor=cor_ic_bg,
                                         alignment=ft.Alignment(0, 0),
                                         content=ft.Icon(
                                             ft.Icons.ACCOUNT_BALANCE_OUTLINED,
-                                            size=20,
+                                            size=19,
                                             color=cor_ic,
                                         ),
                                     ),
@@ -774,8 +783,8 @@ def build_contas_cartoes_content(
                                         controls=[
                                             ft.Text(
                                                 nome,
-                                                size=15.5,
-                                                weight=ft.FontWeight.W_600,
+                                                size=15,
+                                                weight=ft.FontWeight.BOLD,
                                                 color=tk["on_surface"],
                                                 max_lines=1,
                                                 overflow=ft.TextOverflow.ELLIPSIS,
@@ -796,7 +805,7 @@ def build_contas_cartoes_content(
                     ),
                     # Meio: Saldo Atual + linha compacta entradas/saídas
                     ft.Column(
-                        spacing=2,
+                        spacing=3,
                         controls=[
                             ft.Text(
                                 "Saldo Atual",
@@ -814,17 +823,18 @@ def build_contas_cartoes_content(
                             ),
                             ft.Text(
                                 linha_fluxo,
-                                size=11.5,
+                                size=12,
                                 color=tk["on_surface_variant"],
                                 max_lines=1,
                                 overflow=ft.TextOverflow.ELLIPSIS,
                             ),
                         ],
                     ),
-                    # Rodapé: divisor + pílula cartões vinculados + Ver extrato ›
+                    # Rodapé 100% visível: divisor 1px + pílula cartões vinculados + Ver extrato ›
                     ft.Container(
+                        data=f"conta_footer_{cid}",
                         border=ft.Border(top=ft.BorderSide(1, tk["outline"])),
-                        padding=pad(top=10),
+                        padding=pad(top=12),
                         content=ft.Row(
                             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -839,30 +849,29 @@ def build_contas_cartoes_content(
     if is_loading:
         skeleton_contas = [
             ft.Container(
-                width=largura_card_conta,
-                height=altura_card_conta,
                 bgcolor=tk["surface_container"],
                 border_radius=RADIUS_LG,
                 border=borda(1, tk["outline"]),
-                padding=pad(all_=GUTTER_LG),
+                padding=pad(all_=18),
                 content=ft.Column(
-                    spacing=12,
+                    spacing=14,
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     controls=[
-                        skeleton_box(tk, width=160, height=20, border_radius=RADIUS_SM, is_dark=is_dark),
-                        skeleton_box(tk, width=140, height=28, border_radius=RADIUS_SM, is_dark=is_dark),
-                        skeleton_box(tk, width=220, height=16, border_radius=RADIUS_SM, is_dark=is_dark),
+                        skeleton_box(tk, width=140, height=20, border_radius=RADIUS_SM, is_dark=is_dark),
+                        skeleton_box(tk, width=130, height=28, border_radius=RADIUS_SM, is_dark=is_dark),
+                        skeleton_box(tk, width=190, height=16, border_radius=RADIUS_SM, is_dark=is_dark),
                     ],
                 ),
             )
             for _ in range(3 if not is_mobile_view else 1)
         ]
-        bundle_contas = create_horizontal_carousel(
+        bundle_contas = create_paginated_carousel(
             skeleton_contas,
-            height=altura_card_conta,
-            item_width=largura_card_conta,
-            spacing=GUTTER_LG,
-            visible_capacity=cap_contas,
+            items_per_page=itens_por_pag_contas,
+            columns_per_row=cols_contas,
+            row_height=None,
+            row_spacing=14.0,
+            col_spacing=14.0,
             is_dark=is_dark,
         )
         corpo_contas: ft.Control = bundle_contas.track
@@ -917,12 +926,13 @@ def build_contas_cartoes_content(
         )
     else:
         cards_contas = [_build_conta_card(c) for c in contas_validas]
-        bundle_contas = create_horizontal_carousel(
+        bundle_contas = create_paginated_carousel(
             cards_contas,
-            height=altura_card_conta,
-            item_width=largura_card_conta,
-            spacing=GUTTER_LG,
-            visible_capacity=cap_contas,
+            items_per_page=itens_por_pag_contas,
+            columns_per_row=cols_contas,
+            row_height=None,
+            row_spacing=14.0,
+            col_spacing=14.0,
             is_dark=is_dark,
         )
         corpo_contas = bundle_contas.track
@@ -999,37 +1009,37 @@ def build_contas_cartoes_content(
     else:
         cartoes_ordenados = list(cartoes_filtrados)
 
-    largura_card_cartao = 312.0 if is_mobile_view else 368.0
-    altura_card_cartao = 198.0
-    cap_cartoes = 1 if is_mobile_view else 3
+    altura_card_cartao = 172.0
+    cols_cartoes = 1 if is_mobile_view else 3
+    itens_por_pag_cartoes = 1 if is_mobile_view else 6
 
     if is_loading:
         skeleton_cartoes = [
             ft.Container(
-                width=largura_card_cartao,
                 height=altura_card_cartao,
                 bgcolor=tk["surface_container"],
                 border_radius=18,
                 border=borda(1, tk["outline"]),
-                padding=pad(all_=GUTTER_LG),
+                padding=pad(h=16, v=14),
                 content=ft.Column(
-                    spacing=12,
+                    spacing=10,
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     controls=[
-                        skeleton_box(tk, width=150, height=20, border_radius=RADIUS_SM, is_dark=is_dark),
-                        skeleton_box(tk, width=120, height=26, border_radius=RADIUS_SM, is_dark=is_dark),
-                        skeleton_box(tk, width=260, height=12, border_radius=RADIUS_SM, is_dark=is_dark),
+                        skeleton_box(tk, width=140, height=18, border_radius=RADIUS_SM, is_dark=is_dark),
+                        skeleton_box(tk, width=110, height=22, border_radius=RADIUS_SM, is_dark=is_dark),
+                        skeleton_box(tk, width=200, height=10, border_radius=RADIUS_SM, is_dark=is_dark),
                     ],
                 ),
             )
             for _ in range(3 if not is_mobile_view else 1)
         ]
-        bundle_cartoes = create_horizontal_carousel(
+        bundle_cartoes = create_paginated_carousel(
             skeleton_cartoes,
-            height=altura_card_cartao,
-            item_width=largura_card_cartao,
-            spacing=GUTTER_LG,
-            visible_capacity=cap_cartoes,
+            items_per_page=itens_por_pag_cartoes,
+            columns_per_row=cols_cartoes,
+            row_height=altura_card_cartao,
+            row_spacing=14.0,
+            col_spacing=14.0,
             is_dark=is_dark,
         )
         corpo_cartoes: ft.Control = bundle_cartoes.track
@@ -1114,7 +1124,7 @@ def build_contas_cartoes_content(
 
             card_ctrl = build_physical_card(
                 c,
-                width=largura_card_cartao,
+                width=None,
                 height=altura_card_cartao,
                 fatura_atual=fat_info["valor_total"],
                 conta_nome=conta_nome,
@@ -1129,21 +1139,14 @@ def build_contas_cartoes_content(
             )
             cards_fisicos.append(card_ctrl)
 
-        # Layout 3x2 no desktop (1 linha limpa se <= 3; 4ª+ coluna à direita se 7+)
-        colunas_cartoes, altura_trilha_cartoes = group_items_into_columns(
+        # Paginação limpa em grade 3x2 (<=3 cartões = 1 linha limpa; 7+ = página 2)
+        bundle_cartoes = create_paginated_carousel(
             cards_fisicos,
-            item_width=largura_card_cartao,
-            item_height=altura_card_cartao,
-            rows_per_column=1 if is_mobile_view else 2,
-            row_spacing=GUTTER_LG,
-            single_row_threshold=1 if is_mobile_view else 3,
-        )
-        bundle_cartoes = create_horizontal_carousel(
-            colunas_cartoes,
-            height=altura_trilha_cartoes,
-            item_width=largura_card_cartao,
-            spacing=GUTTER_LG,
-            visible_capacity=cap_cartoes,
+            items_per_page=itens_por_pag_cartoes,
+            columns_per_row=cols_cartoes,
+            row_height=altura_card_cartao,
+            row_spacing=14.0,
+            col_spacing=14.0,
             is_dark=is_dark,
         )
         corpo_cartoes = bundle_cartoes.track
@@ -1360,6 +1363,415 @@ def build_contas_cartoes_content(
 
 
 # =============================================================================
+# MODAL DE CONTA (+ NOVA CONTA / EDITAR CONTA / AJUSTAR SALDO) COM COR SUAVE
+# =============================================================================
+def build_conta_modal(
+    page: ft.Page | None,
+    *,
+    conta_edicao: dict | None = None,
+    modo_ajuste: bool = False,
+    is_dark: bool | None = None,
+    on_saved: Callable[[dict], None] | None = None,
+) -> ft.AlertDialog:
+    """
+    Constrói o `ft.AlertDialog` de criação/edição/ajuste de saldo da Conta Bancária
+    com seção "Cor do Card (tom suave)":
+      - Mini-preview ao vivo do card no tema atual (Dark/Light)
+      - Bolinhas clicáveis de `ACCOUNT_COLOR_PRESETS` (incluindo "Neutro (Sem cor)")
+      - Campo HEX opcional com tintura suave automática
+      - Auto-sugestão inteligente via `suggest_account_color(nome)` enquanto não escolhido manualmente
+    """
+    eh_edicao = isinstance(conta_edicao, dict) and bool(conta_edicao.get("id"))
+    dados_ini = conta_edicao if isinstance(conta_edicao, dict) else {}
+    tk_m = T.get_desktop_tokens(is_dark if is_dark is not None else page)
+    escuro = bool(tk_m["is_dark"])
+    btn_bg, btn_fg = _primary_solid_colors(tk_m)
+
+    if modo_ajuste and eh_edicao:
+        titulo_modal = f"Ajustar Saldo — {dados_ini.get('nome', 'Conta')}"
+    else:
+        titulo_modal = "Editar Conta" if eh_edicao else "Nova Conta"
+
+    nome_ini = str(dados_ini.get("nome") or "") if eh_edicao else ""
+    tipo_inicial = (
+        db.normalizar_tipo_conta(dados_ini.get("tipo_conta"))
+        if eh_edicao and hasattr(db, "normalizar_tipo_conta")
+        else str(dados_ini.get("tipo_conta") or "corrente")
+    )
+    saldo_base = (
+        _safe_float(dados_ini.get("saldo_atual", dados_ini.get("saldo_inicial", 0.0)), 0.0)
+        if eh_edicao
+        else 0.0
+    )
+
+    # Cor inicial: respeita "neutro" ou HEX salvo; em legado/criação tenta auto-sugestão
+    cor_raw_ini = dados_ini.get("cor") if eh_edicao else None
+    if isinstance(cor_raw_ini, str) and cor_raw_ini.strip().lower() == "neutro":
+        cor_inicial: str | None = "neutro"
+    elif normalize_hex_color(cor_raw_ini):
+        cor_inicial = normalize_hex_color(cor_raw_ini)
+    else:
+        cor_inicial = suggest_account_color(nome_ini) or "neutro"
+
+    cor_selecionada: list[str] = [cor_inicial]
+    cor_manual: list[bool] = [eh_edicao and bool(cor_raw_ini)]
+
+    # ── Mini-preview ao vivo do card da conta ────────────────────────────────
+    preview_host = ft.Container(data="conta_modal_preview")
+
+    def _render_preview() -> ft.Container:
+        nome_prev = (txt_nome.value or "").strip() or "Minha Conta"
+        tipo_prev = LABELS_TIPOS_CONTA.get(str(dd_tipo.value or "corrente"), "Conta Corrente")
+        saldo_prev = parse_moeda_seguro(txt_saldo.value)
+        cor_arg = cor_selecionada[0]
+        st = get_account_card_style(nome_prev, cor=cor_arg, is_dark=escuro)
+        grad = (
+            ft.LinearGradient(
+                begin=ft.Alignment(0, -1),
+                end=ft.Alignment(0, 1),
+                colors=list(st["gradient_colors"]),
+                stops=list(st["gradient_stops"]),
+            )
+            if (not st.get("is_neutral") and st.get("gradient_colors"))
+            else None
+        )
+        cor_val = (
+            tk_m["error"]
+            if saldo_prev < -0.005
+            else (tk_m["primary"] if saldo_prev > 0.005 else tk_m["on_surface"])
+        )
+        return ft.Container(
+            data="conta_modal_preview_card",
+            bgcolor=str(st.get("surface") or tk_m["surface_container"]),
+            gradient=grad,
+            border_radius=RADIUS_MD,
+            border=borda(1, str(st.get("border_color") or tk_m["outline"])),
+            shadow=tk_m.get("card_shadow"),
+            padding=pad(h=14, v=12),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=10,
+                controls=[
+                    ft.Row(
+                        spacing=10,
+                        expand=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Container(
+                                width=34,
+                                height=34,
+                                border_radius=9,
+                                bgcolor=str(st.get("icon_bg") or tk_m["primary_container"]),
+                                alignment=ft.Alignment(0, 0),
+                                content=ft.Icon(
+                                    ft.Icons.ACCOUNT_BALANCE_OUTLINED,
+                                    size=18,
+                                    color=str(st.get("icon_color") or tk_m["primary"]),
+                                ),
+                            ),
+                            ft.Column(
+                                spacing=1,
+                                expand=True,
+                                controls=[
+                                    ft.Text(
+                                        nome_prev,
+                                        size=13.5,
+                                        weight=ft.FontWeight.BOLD,
+                                        color=tk_m["on_surface"],
+                                        max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS,
+                                    ),
+                                    ft.Text(
+                                        tipo_prev,
+                                        size=11,
+                                        color=tk_m["on_surface_variant"],
+                                        max_lines=1,
+                                    ),
+                                ],
+                            ),
+                        ],
+                    ),
+                    ft.Column(
+                        spacing=1,
+                        horizontal_alignment=ft.CrossAxisAlignment.END,
+                        tight=True,
+                        controls=[
+                            ft.Text("Saldo Atual", size=10, color=tk_m["on_surface_variant"]),
+                            ft.Text(
+                                _fmt_moeda(saldo_prev, False),
+                                size=15,
+                                weight=ft.FontWeight.BOLD,
+                                color=cor_val,
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        )
+
+    def _atualizar_preview():
+        preview_host.content = _render_preview()
+        try:
+            preview_host.update()
+        except Exception:
+            pass
+
+    def _sync_bolinhas():
+        sel_atual = cor_selecionada[0]
+        for c_box in row_cores.controls:
+            chave = str(c_box.data or "neutro")
+            ativo = chave.upper() == str(sel_atual or "neutro").upper()
+            c_box.border = (
+                borda(2.2, tk_m["on_surface"])
+                if ativo
+                else borda(1, tk_m["outline"])
+            )
+        try:
+            row_cores.update()
+        except Exception:
+            pass
+
+    def _aplicar_cor(nova_cor: str, *, manual: bool = True, atualizar_hex: bool = True):
+        if manual:
+            cor_manual[0] = True
+        if not nova_cor or str(nova_cor).strip().lower() == "neutro":
+            cor_selecionada[0] = "neutro"
+            if atualizar_hex:
+                txt_hex.value = ""
+        else:
+            norm = normalize_hex_color(nova_cor)
+            if norm:
+                cor_selecionada[0] = norm
+                if atualizar_hex:
+                    txt_hex.value = norm
+        if atualizar_hex:
+            try:
+                txt_hex.update()
+            except Exception:
+                pass
+        _sync_bolinhas()
+        _atualizar_preview()
+
+    def _ao_digitar_nome(_=None):
+        if not cor_manual[0] and not modo_ajuste:
+            sug = suggest_account_color(txt_nome.value)
+            if sug:
+                _aplicar_cor(sug, manual=False, atualizar_hex=True)
+                return
+        _atualizar_preview()
+
+    def _ao_digitar_hex(_=None):
+        bruto = (txt_hex.value or "").strip()
+        if not bruto:
+            _aplicar_cor("neutro", manual=True, atualizar_hex=False)
+            return
+        norm = normalize_hex_color(bruto)
+        if norm:
+            _aplicar_cor(norm, manual=True, atualizar_hex=False)
+
+    txt_nome = ft.TextField(
+        data="conta_modal_nome",
+        label="Nome da Conta *",
+        hint_text="Ex: Santander, Nubank, Itaú, Carteira",
+        value=nome_ini,
+        read_only=modo_ajuste,
+        on_change=_ao_digitar_nome,
+        **T.campo_estilo(),
+    )
+
+    dd_tipo = ft.Dropdown(
+        label="Tipo de Conta *",
+        options=[ft.dropdown.Option(key=k, text=lbl) for k, lbl in TIPOS_CONTA_OPCOES],
+        value=tipo_inicial,
+        disabled=modo_ajuste,
+        on_select=lambda _: _atualizar_preview(),
+        **T.dropdown_estilo(),
+    )
+
+    txt_banco = ft.TextField(
+        label="Instituição / Banco (Opcional)",
+        hint_text="Ex: Itaú Unibanco, Inter",
+        value=(dados_ini.get("banco") or "") if eh_edicao else "",
+        read_only=modo_ajuste,
+        **T.campo_estilo(),
+    )
+
+    txt_saldo = ft.TextField(
+        label="Saldo Atual da Conta (R$)" if eh_edicao else "Saldo Inicial (R$)",
+        hint_text="0,00",
+        keyboard_type=ft.KeyboardType.NUMBER,
+        prefix="R$ ",
+        value=formatar_moeda_input(saldo_base),
+        autofocus=modo_ajuste,
+        on_change=lambda _: _atualizar_preview(),
+        helper=(
+            "O novo saldo atualizará o card imediatamente mantendo o histórico intacto."
+            if eh_edicao
+            else "Saldo inicial ao cadastrar a conta (valores negativos permitidos)."
+        ),
+        helper_style=ft.TextStyle(size=11, color=tk_m["on_surface_variant"]),
+        **T.campo_estilo(),
+    )
+
+    txt_hex = ft.TextField(
+        data="conta_modal_hex",
+        label="Cor personalizada HEX (Opcional)",
+        hint_text="#EF4444 (vazio = neutro)",
+        value="" if cor_selecionada[0] == "neutro" else cor_selecionada[0],
+        on_change=_ao_digitar_hex,
+        **T.campo_estilo(),
+    )
+
+    bolinhas_cores: list[ft.Control] = []
+    for preset in ACCOUNT_COLOR_PRESETS:
+        p_hex = preset.get("hex")
+        chave = p_hex if p_hex else "neutro"
+        ativo = str(chave).upper() == str(cor_selecionada[0]).upper()
+        bolinhas_cores.append(
+            ft.Container(
+                data=chave,
+                width=28,
+                height=28,
+                border_radius=14,
+                bgcolor=p_hex if p_hex else tk_m["surface_container_high"],
+                border=borda(2.2, tk_m["on_surface"]) if ativo else borda(1, tk_m["outline"]),
+                alignment=ft.Alignment(0, 0),
+                tooltip=str(preset.get("nome") or "Cor"),
+                ink=True,
+                on_click=lambda _, ch=chave: _aplicar_cor(ch, manual=True, atualizar_hex=True),
+                content=(
+                    ft.Icon(ft.Icons.BLOCK_ROUNDED, size=14, color=tk_m["on_surface_variant"])
+                    if p_hex is None
+                    else None
+                ),
+            )
+        )
+
+    # Zero expand dentro de Row(wrap=True) — cada bolinha tem width=28, height=28 fixos
+    row_cores = ft.Row(
+        data="conta_modal_presets",
+        spacing=8,
+        run_spacing=8,
+        wrap=True,
+        controls=bolinhas_cores,
+    )
+
+    # Popula mini-preview inicial
+    preview_host.content = _render_preview()
+
+    def _fechar(_=None):
+        if page is not None:
+            fechar_dialogo(page, modal)
+
+    def _salvar_conta(_):
+        nome = (txt_nome.value or "").strip()
+        if not nome:
+            if page is not None:
+                mostrar_feedback(page, "Informe o nome da conta.", "alerta")
+            return
+
+        saldo_digitado = parse_moeda_seguro(txt_saldo.value)
+        banco_val = (txt_banco.value or "").strip() or None
+        cor_final = cor_selecionada[0] if cor_selecionada[0] else "neutro"
+
+        dados: dict[str, Any] = {
+            "nome": nome,
+            "tipo_conta": db.normalizar_tipo_conta(dd_tipo.value) if hasattr(db, "normalizar_tipo_conta") else str(dd_tipo.value or "corrente"),
+            "banco": banco_val,
+            "cor": cor_final,
+            "icone": "account_balance",
+            "ativo": True,
+        }
+
+        try:
+            if eh_edicao:
+                old_atual = _safe_float(dados_ini.get("saldo_atual", dados_ini.get("saldo_inicial", 0.0)), 0.0)
+                old_ini = _safe_float(dados_ini.get("saldo_inicial", 0.0), 0.0)
+                old_prev = _safe_float(dados_ini.get("saldo_previsto", old_atual), 0.0)
+                diff = saldo_digitado - old_atual
+
+                dados["saldo_atual"] = float(round(saldo_digitado, 2))
+                dados["saldo_inicial"] = float(round(old_ini + diff, 2))
+                dados["saldo_previsto"] = float(round(old_prev + diff, 2))
+
+                resp = db.atualizar_conta(dados_ini["id"], dados)
+                if not (resp and resp.data):
+                    raise RuntimeError("O banco de dados não confirmou a atualização da conta.")
+                msg_ok = "Saldo ajustado com sucesso!" if modo_ajuste else "Conta atualizada com sucesso!"
+            else:
+                saldo_val = float(round(saldo_digitado, 2))
+                dados["saldo_inicial"] = saldo_val
+                dados["saldo_atual"] = saldo_val
+                dados["saldo_previsto"] = saldo_val
+                resp = db.criar_conta(dados)
+                if not (resp and resp.data):
+                    raise RuntimeError("O banco de dados não confirmou a criação da conta.")
+                msg_ok = "Conta criada com sucesso!"
+
+            _invalidar_caches_unificados(page)
+            if page is not None:
+                fechar_dialogo(page, modal)
+                mostrar_feedback(page, msg_ok, "sucesso")
+            if callable(on_saved):
+                on_saved(dados)
+        except Exception as ex:
+            if page is not None:
+                mostrar_feedback(page, f"Erro ao salvar conta: {ex}", "erro")
+
+    campos_modal: list[ft.Control] = (
+        [txt_saldo]
+        if modo_ajuste
+        else [
+            preview_host,
+            txt_nome,
+            dd_tipo,
+            txt_banco,
+            txt_saldo,
+            ft.Text(
+                "Cor do Card (tom suave)",
+                color=tk_m["on_surface_variant"],
+                size=12,
+                weight=ft.FontWeight.W_600,
+            ),
+            row_cores,
+            txt_hex,
+        ]
+    )
+
+    modal = ft.AlertDialog(
+        title=ft.Text(titulo_modal, color=tk_m["on_surface"], size=18, weight=ft.FontWeight.BOLD),
+        content=ft.Container(
+            width=440,
+            content=ft.Column(
+                spacing=12,
+                tight=True,
+                scroll=ft.ScrollMode.AUTO,
+                controls=campos_modal,
+            ),
+        ),
+        actions=[
+            ft.TextButton(
+                content=ft.Text("Cancelar", color=tk_m["on_surface_variant"]),
+                on_click=_fechar,
+            ),
+            ft.FilledButton(
+                content=ft.Text("Salvar", color=btn_fg, weight=ft.FontWeight.W_600),
+                style=ft.ButtonStyle(bgcolor=btn_bg, color=btn_fg),
+                on_click=_salvar_conta,
+            ),
+        ],
+        actions_alignment=ft.MainAxisAlignment.END,
+    )
+    # Expõe referências úteis para testes automatizados
+    modal._txt_nome = txt_nome
+    modal._txt_hex = txt_hex
+    modal._preview_host = preview_host
+    modal._cor_selecionada = cor_selecionada
+    return modal
+
+
+# =============================================================================
 # VIEW PRINCIPAL (ROTA UNIFICADA /contas-cartoes, /contas, /cartoes)
 # =============================================================================
 def criar_view_contas_cartoes(
@@ -1429,175 +1841,12 @@ def criar_view_contas_cartoes(
 
     # ── Modal de Conta (Criar / Editar / Ajustar Saldo) ──────────────────────
     def abrir_modal_conta(conta_edicao: dict | None = None, modo_ajuste: bool = False):
-        eh_edicao = isinstance(conta_edicao, dict) and bool(conta_edicao.get("id"))
-        tk_m = T.get_desktop_tokens(page)
-        btn_bg, btn_fg = _primary_solid_colors(tk_m)
-
-        if modo_ajuste and eh_edicao:
-            titulo_modal = f"Ajustar Saldo — {conta_edicao.get('nome', 'Conta')}"
-        else:
-            titulo_modal = "Editar Conta" if eh_edicao else "Nova Conta"
-
-        txt_nome = ft.TextField(
-            label="Nome da Conta *",
-            hint_text="Ex: Santander, Nubank, Carteira",
-            value=(conta_edicao.get("nome") or "") if eh_edicao else "",
-            read_only=modo_ajuste,
-            **T.campo_estilo(),
-        )
-
-        tipo_inicial = (
-            db.normalizar_tipo_conta(conta_edicao.get("tipo_conta"))
-            if eh_edicao
-            else "corrente"
-        )
-        dd_tipo = ft.Dropdown(
-            label="Tipo de Conta *",
-            options=[ft.dropdown.Option(key=k, text=lbl) for k, lbl in TIPOS_CONTA_OPCOES],
-            value=tipo_inicial,
-            disabled=modo_ajuste,
-            **T.dropdown_estilo(),
-        )
-
-        txt_banco = ft.TextField(
-            label="Instituição / Banco (Opcional)",
-            hint_text="Ex: Itaú Unibanco, Inter",
-            value=(conta_edicao.get("banco") or "") if eh_edicao else "",
-            read_only=modo_ajuste,
-            **T.campo_estilo(),
-        )
-
-        saldo_base = (
-            _safe_float(conta_edicao.get("saldo_atual", conta_edicao.get("saldo_inicial", 0.0)), 0.0)
-            if eh_edicao
-            else 0.0
-        )
-        txt_saldo = ft.TextField(
-            label="Saldo Atual da Conta (R$)" if eh_edicao else "Saldo Inicial (R$)",
-            hint_text="0,00",
-            keyboard_type=ft.KeyboardType.NUMBER,
-            prefix="R$ ",
-            value=formatar_moeda_input(saldo_base),
-            autofocus=modo_ajuste,
-            helper=(
-                "O novo saldo atualizará o card imediatamente mantendo o histórico intacto."
-                if eh_edicao
-                else "Saldo inicial ao cadastrar a conta (valores negativos permitidos)."
-            ),
-            helper_style=ft.TextStyle(size=11, color=tk_m["on_surface_variant"]),
-            **T.campo_estilo(),
-        )
-
-        cor_padrao = conta_edicao.get("cor") if eh_edicao else None
-        cor_selecionada = [cor_padrao or CORES_PRESET[0]["hex"]]
-
-        def _selecionar_cor(hex_cor: str):
-            cor_selecionada[0] = hex_cor
-            for c_box in row_cores.controls:
-                c_box.border = borda(2, ft.Colors.WHITE) if c_box.data == hex_cor else borda(1, tk_m["outline"])
-            try:
-                row_cores.update()
-            except Exception:
-                pass
-
-        row_cores = ft.Row(
-            spacing=8,
-            controls=[
-                ft.Container(
-                    width=28,
-                    height=28,
-                    bgcolor=c["hex"],
-                    border_radius=14,
-                    data=c["hex"],
-                    border=borda(2, ft.Colors.WHITE) if c["hex"] == cor_selecionada[0] else borda(1, tk_m["outline"]),
-                    tooltip=c["label"],
-                    on_click=lambda _, h=c["hex"]: _selecionar_cor(h),
-                )
-                for c in CORES_PRESET
-            ],
-        )
-
-        def _salvar_conta(_):
-            nome = (txt_nome.value or "").strip()
-            if not nome:
-                mostrar_feedback(page, "Informe o nome da conta.", "alerta")
-                return
-
-            saldo_digitado = parse_moeda_seguro(txt_saldo.value)
-            banco_val = (txt_banco.value or "").strip() or None
-
-            dados: dict[str, Any] = {
-                "nome": nome,
-                "tipo_conta": db.normalizar_tipo_conta(dd_tipo.value),
-                "banco": banco_val,
-                "cor": cor_selecionada[0],
-                "icone": "account_balance",
-                "ativo": True,
-            }
-
-            try:
-                if eh_edicao:
-                    old_atual = _safe_float(conta_edicao.get("saldo_atual", conta_edicao.get("saldo_inicial", 0.0)), 0.0)
-                    old_ini = _safe_float(conta_edicao.get("saldo_inicial", 0.0), 0.0)
-                    old_prev = _safe_float(conta_edicao.get("saldo_previsto", old_atual), 0.0)
-                    diff = saldo_digitado - old_atual
-
-                    dados["saldo_atual"] = float(round(saldo_digitado, 2))
-                    dados["saldo_inicial"] = float(round(old_ini + diff, 2))
-                    dados["saldo_previsto"] = float(round(old_prev + diff, 2))
-
-                    resp = db.atualizar_conta(conta_edicao["id"], dados)
-                    if not (resp and resp.data):
-                        raise RuntimeError("O banco de dados não confirmou a atualização da conta.")
-                    msg_ok = "Saldo ajustado com sucesso!" if modo_ajuste else "Conta atualizada com sucesso!"
-                else:
-                    saldo_val = float(round(saldo_digitado, 2))
-                    dados["saldo_inicial"] = saldo_val
-                    dados["saldo_atual"] = saldo_val
-                    dados["saldo_previsto"] = saldo_val
-                    resp = db.criar_conta(dados)
-                    if not (resp and resp.data):
-                        raise RuntimeError("O banco de dados não confirmou a criação da conta.")
-                    msg_ok = "Conta criada com sucesso!"
-
-                _invalidar_caches_unificados(page)
-                fechar_dialogo(page, modal)
-                mostrar_feedback(page, msg_ok, "sucesso")
-                carregar_dados(inicial=False, forcar=True)
-            except Exception as ex:
-                mostrar_feedback(page, f"Erro ao salvar conta: {ex}", "erro")
-
-        campos_modal: list[ft.Control] = (
-            [txt_saldo]
-            if modo_ajuste
-            else [
-                txt_nome,
-                dd_tipo,
-                txt_banco,
-                txt_saldo,
-                ft.Text("Cor da Conta", color=tk_m["on_surface_variant"], size=12, weight=ft.FontWeight.W_500),
-                row_cores,
-            ]
-        )
-
-        modal = ft.AlertDialog(
-            title=ft.Text(titulo_modal, color=tk_m["on_surface"], size=18, weight=ft.FontWeight.BOLD),
-            content=ft.Container(
-                width=420,
-                content=ft.Column(spacing=12, tight=True, controls=campos_modal),
-            ),
-            actions=[
-                ft.TextButton(
-                    content=ft.Text("Cancelar", color=tk_m["on_surface_variant"]),
-                    on_click=lambda _: fechar_dialogo(page, modal),
-                ),
-                ft.FilledButton(
-                    content=ft.Text("Salvar", color=btn_fg, weight=ft.FontWeight.W_600),
-                    style=ft.ButtonStyle(bgcolor=btn_bg, color=btn_fg),
-                    on_click=_salvar_conta,
-                ),
-            ],
-            actions_alignment=ft.MainAxisAlignment.END,
+        modal = build_conta_modal(
+            page,
+            conta_edicao=conta_edicao,
+            modo_ajuste=modo_ajuste,
+            is_dark=is_dark_atual[0],
+            on_saved=lambda _dados=None: carregar_dados(inicial=False, forcar=True),
         )
         abrir_dialogo(page, modal)
 

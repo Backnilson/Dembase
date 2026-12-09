@@ -6488,6 +6488,18 @@ def normalizar_tipo_conta(tipo: str | None) -> str:
 
 
 
+def _normalizar_cor_conta(valor) -> str:
+    """Normaliza o campo `cor` da tabela `contas` (NOT NULL): aceita '#RRGGBB' ou 'neutro'."""
+    from core.card_styles import normalize_hex_color
+
+    if valor is None:
+        return "neutro"
+    texto = str(valor).strip()
+    if not texto or texto.lower() == "neutro":
+        return "neutro"
+    return normalize_hex_color(texto) or "neutro"
+
+
 def criar_conta(dados: dict):
 
 
@@ -6633,6 +6645,9 @@ def criar_conta(dados: dict):
 
 
     payload["tipo_conta"] = normalizar_tipo_conta(payload.get("tipo_conta"))
+
+    if "cor" in payload:
+        payload["cor"] = _normalizar_cor_conta(payload.get("cor"))
 
 
 
@@ -7101,22 +7116,10 @@ def atualizar_conta(conta_id: str, dados: dict):
 
 
     if "tipo_conta" in payload:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         payload["tipo_conta"] = normalizar_tipo_conta(payload["tipo_conta"])
+
+    if "cor" in payload:
+        payload["cor"] = _normalizar_cor_conta(payload.get("cor"))
 
 
 
@@ -7421,52 +7424,10 @@ def atualizar_conta(conta_id: str, dados: dict):
 
 
     if user:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         recalcular_saldos_usuario(user.id)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    invalidar_cache("contas")
+    invalidar_cache("dashboard")
 
     return resp
 

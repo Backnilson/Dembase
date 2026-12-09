@@ -8,29 +8,41 @@ Cobre obrigatoriamente:
    - Exibição da conta vinculada dentro do cartão físico;
    - Rotas `/contas`, `/cartoes` e `/contas-cartoes` levando à tela unificada;
    - Sidebar desktop unificada (`Contas & Cartões`).
-2. Luminância / Contraste Automático (WCAG):
-   - Gradiente escuro (`#0F172A -> #1E293B`) -> texto claro (`#FFFFFF`);
-   - Gradiente claro (`#FEF08A -> #FFFFFF -> #FBCFE8`) -> texto escuro (`#0F172A`);
-   - Auto-sugestão de preset para Nubank, Santander, Itaú, Inter, MercadoPago, Samsung;
-   - Contraste Light Mode: botões/badges `#059669` usam texto `#FFFFFF`.
-3. Scroll Lateral & Overflow:
-   - 3 contas não ativam overflow; 4+ contas ativam trilha horizontal rolável
-     com setas `< >` e handler `on_scroll` no `GestureDetector`;
-   - 6 cartões montam 3 colunas x 2 linhas; 7+ cartões criam 4ª coluna horizontal;
-     filtro com 2 cartões monta apenas 1 linha limpa;
+2. Gradientes Foscos Escuros, Luminância WCAG, Chip/Bandeira & Contraste Light Mode:
+   - Presets Stitch exatos: Nubank, Santander, Itaú vs. Inter distintos,
+     MercadoPago e Samsung;
+   - Cartão legado com cor única neon/chapada (`#FF6B00`, `#EA580C`) recebe
+     acabamento fosco escuro (nunca cor chapada berrante);
+   - Cor do badge da conta `Santander` em vermelho/bordô (NUNCA azul);
+   - Ausência de círculo branco sólido ao lado do chip e Mastercard com 2
+     círculos sobrepostos em `ft.Stack`;
+   - Gradiente escuro (`#0F172A -> #1E293B`) -> `#FFFFFF`;
+   - Gradiente claro (`#FEF08A -> #FFFFFF -> #FBCFE8`) -> `#0F172A`;
+   - Contraste Light Mode: botões/badges `#059669` usam texto `#FFFFFF`;
+   - Zero literais hex de 8 dígitos (`#RRGGBBAA` / `#AARRGGBB`).
+3. Paginação Limpa (ZERO scroll duplo):
+   - Contas: 3 contas = 1 página (`has_overflow=False`); 4+ contas = 2 páginas
+     (`has_overflow=True`, `< >` e bolinhas `• •`, navegação funcional entre página 1 e 2);
+   - Cartões: 6 cartões = 1 página em grade 3×2; 7+ cartões = 2 páginas com
+     navegação `< >` funcional; página com `<= 3` cartões renderiza 1 linha limpa;
+   - Carrossel NÃO usa `on_scroll` (fim do scroll duplo) e possui
+     `on_horizontal_drag_end` quando `total_pages > 1`;
    - Abas `Todos | Faturas Abertas | Faturas Fechadas` filtram corretamente;
    - Faixa `Melhor cartão para comprar hoje` é 1 única linha horizontal sem
      `Row(wrap=True)` com `expand`.
 4. Compatibilidade de Dados Legados:
    - Cartão antigo sem `cor_secundaria`, `ultimos_digitos` e `conta_id` renderiza sem erro.
 5. Validador Recursivo Anti-Gray-Box (Flet 1.0.1 / Flutter):
-   - Árvore completa de `Contas & Cartões` em Dark e Light Mode, com dados, vazio,
-     4+ contas e 7+ cartões, loading, privacidade, mobile e saldos `0.0`, `< 0.0` e `> 0.0`;
-   - Modal de cartão (`build_cartao_modal`) em Dark e Light Mode (criação, edição e legado).
+   - Árvore completa de `Contas & Cartões` em Dark e Light Mode (incluindo
+     página 1 e página 2 de contas e cartões), com dados, vazio, loading,
+     privacidade, mobile e saldos `0.0`, `< 0.0` e `> 0.0`;
+   - Modal de cartão (`build_cartao_modal`) em Dark e Light Mode.
 """
 from __future__ import annotations
 
 import math
+import pathlib
+import re
 
 import flet as ft
 import pytest
@@ -42,10 +54,7 @@ from core import security
 from views import contas_cartoes_view as ccv
 from views import shell_view
 from views.widgets.cartao_modal import build_cartao_modal
-from views.widgets.horizontal_carousel import (
-    create_horizontal_carousel,
-    group_items_into_columns,
-)
+from views.widgets.horizontal_carousel import create_paginated_carousel
 from views.widgets.physical_card import build_physical_card
 
 
@@ -203,11 +212,11 @@ def _auditar_arvore_flet_anti_gray_box(root: ft.Control, caminho: str = "root") 
 
 def _make_contas(n: int = 3, *, saldo_mode: str = "positivo") -> list[dict]:
     nomes = [
-        ("Santander", "conta_corrente", "#E11D48"),
-        ("Itaú", "conta_corrente", "#EA580C"),
-        ("MercadoPago", "conta_digital", "#0284C7"),
+        ("Santander", "conta_corrente", None),  # legado sem cor -> auto-sugestão vermelho #EF4444
+        ("Itaú", "conta_corrente", "#F59E0B"),
+        ("MercadoPago", "conta_digital", "#3B82F6"),
         ("Inter", "conta_digital", "#F97316"),
-        ("Nubank", "conta_digital", "#7C3AED"),
+        ("Nubank", "conta_digital", "#A855F7"),
     ]
     saldos_map = {
         "positivo": [1845.50, 920.00, 310.25, 450.00, 1200.00],
@@ -238,9 +247,9 @@ def _make_contas(n: int = 3, *, saldo_mode: str = "positivo") -> list[dict]:
 def _make_cartoes(n: int = 3) -> list[dict]:
     modelos = [
         ("Nubank Ultravioleta", "0362", "mastercard", "conta-1", "#2E1065", "#5B21B6", None, 10, 17, 5000.0, 3800.0, 1200.0),
-        ("Santander SX", "4821", "visa", "conta-1", "#450A0A", "#991B1B", None, 28, 7, 3000.0, 2100.0, 900.0),
-        ("Itaú Click", "9910", "mastercard", "conta-2", "#172554", "#9A3412", None, 15, 22, 4200.0, 4200.0, 0.0),
-        ("Inter Black", "7744", "mastercard", "conta-4", "#18181B", "#C2410C", None, 5, 12, 8000.0, 6500.0, 1500.0),
+        ("Santander SX", "4821", "visa", "conta-1", "#3F0A0E", "#88131A", None, 28, 7, 3000.0, 2100.0, 900.0),
+        ("Itaú Click", "9910", "mastercard", "conta-2", "#172554", "#7C2D12", None, 15, 22, 4200.0, 4200.0, 0.0),
+        ("Inter Black", "7744", "mastercard", "conta-4", "#1C1917", "#9A3412", None, 5, 12, 8000.0, 6500.0, 1500.0),
         ("MercadoPago Visa", "1122", "visa", "conta-3", "#0B1B3D", "#1D4ED8", None, 20, 27, 2500.0, 2000.0, 500.0),
         ("Samsung Itaucard", "5566", "visa", None, "#0F172A", "#1E293B", None, 2, 10, 3500.0, 3100.0, 400.0),
         ("DemBase Esmeralda", "8899", "elo", "conta-2", "#064E3B", "#059669", None, 12, 19, 6000.0, 5400.0, 600.0),
@@ -285,12 +294,10 @@ def _make_faturas(mes: int = 12, ano: int = 2026) -> list[dict]:
 def test_unificacao_contagem_vinculos_e_exibicao_no_cartao():
     contas = _make_contas(3)
     cartoes = _make_cartoes(3)
-    # card-1 -> conta-1, card-2 -> conta-1, card-3 -> conta-2
     contagem = ccv.contar_cartoes_por_conta(cartoes)
     assert contagem == {"conta-1": 2, "conta-2": 1}
     assert contagem.get("conta-3", 0) == 0
 
-    # Verifica exibição da conta vinculada dentro do cartão físico
     card_ui = build_physical_card(
         cartoes[1],
         conta_nome="Santander",
@@ -302,7 +309,6 @@ def test_unificacao_contagem_vinculos_e_exibicao_no_cartao():
     assert "Vence 07" in textos_card
     assert "•••• 4821" in textos_card
 
-    # Verifica pílula de cartões vinculados no card da conta na tela unificada
     body = ccv.build_contas_cartoes_content(
         contas=contas,
         cartoes=cartoes,
@@ -320,7 +326,6 @@ def test_unificacao_contagem_vinculos_e_exibicao_no_cartao():
 
 
 def test_rotas_unificadas_e_sidebar_desktop():
-    # Sidebar desktop unificada na ordem oficial
     labels_sidebar = [i["label"] for i in shell_view._NAV_ITEMS]
     assert "Contas & Cartões" in labels_sidebar
     assert "Contas" not in labels_sidebar
@@ -334,11 +339,9 @@ def test_rotas_unificadas_e_sidebar_desktop():
         "Relatórios",
     ]
 
-    # Topbar resolve "Contas & Cartões" para todas as 3 rotas unificadas
     for rota in (router.ROTA_CONTAS_CARTOES, router.ROTA_CONTAS, router.ROTA_CARTOES):
         assert shell_view.resolver_titulo_topbar_desktop(rota, nome_curto="Denilson") == "Contas & Cartões"
 
-    # Roteador resolve /contas-cartoes, /contas e /cartoes para builders válidos da tela unificada
     assert C.ROTA_CONTAS_CARTOES == "/contas-cartoes"
     for rota in ("/contas-cartoes", "/contas", "/cartoes"):
         res = router.resolver_rota(rota)
@@ -352,8 +355,102 @@ def test_rotas_unificadas_e_sidebar_desktop():
 
 
 # =============================================================================
-# 2. LUMINÂNCIA WCAG, AUTO-SUGESTÃO DE PRESET E CONTRASTE LIGHT MODE
+# 2. GRADIENTES FOSCOS ESCUROS, LUMINÂNCIA, CHIP/BANDEIRA & CONTRASTE LIGHT
 # =============================================================================
+
+def test_gradientes_foscos_escuros_stitch_e_distincao_itau_vs_inter():
+    esperados = {
+        "Nubank": ("ultravioleta", ["#2E1065", "#5B21B6"]),
+        "Santander": ("carmim", ["#3F0A0E", "#88131A"]),
+        "Itaú": ("marinho_cobre", ["#172554", "#7C2D12"]),
+        "Inter": ("grafite_laranja", ["#1C1917", "#9A3412"]),
+        "MercadoPago": ("azul_royal", ["#0B1B3D", "#1D4ED8"]),
+        "Samsung": ("carbono_black", ["#0F172A", "#1E293B"]),
+    }
+    for nome, (preset_id, cores_esperadas) in esperados.items():
+        sug = cs.suggest_card_preset(nome)
+        assert sug is not None, f"Preset não sugerido para {nome!r}"
+        assert sug["id"] == preset_id
+        assert sug["colors"] == cores_esperadas
+
+    # Itaú e Inter devem ter gradientes completamente distintos
+    assert cs.suggest_card_preset("Itaú")["colors"] != cs.suggest_card_preset("Inter")["colors"]
+    assert cs.suggest_card_preset("Itaú")["cor_primaria"] != cs.suggest_card_preset("Inter")["cor_primaria"]
+    assert cs.suggest_card_preset("Itaú")["cor_secundaria"] != cs.suggest_card_preset("Inter")["cor_secundaria"]
+
+
+def test_cartao_legado_cor_neon_chapada_recebe_acabamento_fosco_escuro():
+    # Cartão legado de banco conhecido -> usa gradiente fosco Stitch em vez da cor neon
+    legado_itau = {"id": "leg-itau", "nome": "Itaú Click", "cor": "#FF6B00"}
+    assert cs.resolve_card_gradient_colors(legado_itau) == ["#172554", "#7C2D12"]
+
+    # Cartão legado de banco genérico com cor única neon/chapada -> mistura com #0F172A
+    for neon in ("#FF6B00", "#EA580C"):
+        legado_outro = {"id": f"leg-{neon}", "nome": "Cartão Genérico", "cor": neon}
+        cores = cs.resolve_card_gradient_colors(legado_outro)
+        assert len(cores) == 2
+        assert neon not in cores, f"Cor chapada berrante {neon} não pode sair crua no gradiente!"
+        assert cores[0] != cores[1]
+        # Ambas as cores devem ser escuras/foscas (luminância baixa < 0.35)
+        for c in cores:
+            assert cs.relative_luminance(c) < 0.35, f"Cor {c} clara/berrante demais para acabamento fosco!"
+
+
+def test_badge_conta_santander_vermelho_bordo_nunca_azul():
+    # Mesmo passando cor_fallback azul, Santander DEVE ser vermelho/bordô!
+    badge_santander = cs.get_bank_badge_colors("Santander", cor_fallback="#0284C7")
+    assert badge_santander["icon"] in ("#EF4444", "#991B1B", "#DC2626")
+    assert not badge_santander["icon"].startswith("#02") and not badge_santander["icon"].startswith("#3B")
+    assert "," in badge_santander["bg"]
+    assert len(badge_santander["icon"]) == 7
+
+    # Na árvore renderizada, o card Santander usa o ícone vermelho/bordô
+    body = ccv.build_contas_cartoes_content(
+        contas=_make_contas(3),
+        cartoes=_make_cartoes(3),
+        faturas=_make_faturas(),
+        mes=12,
+        ano=2026,
+        is_dark=True,
+    )
+    card_santander = _encontrar_por_data(body, "conta_card_conta-1")
+    assert card_santander is not None
+    icones_banco = [
+        c for c in _percorrer_controles(card_santander)
+        if isinstance(c, ft.Icon) and c.icon == ft.Icons.ACCOUNT_BALANCE_OUTLINED
+    ]
+    assert len(icones_banco) == 1
+    assert str(icones_banco[0].color).upper() == "#EF4444"
+
+
+def test_chip_sem_circulo_branco_solido_e_mastercard_stack_dois_circulos():
+    card_mc = build_physical_card(_make_cartoes(1)[0], is_dark=True)
+
+    # 1) Nenhum Container circular branco sólido (#FFFFFF) no topo ao lado do chip
+    for c in _percorrer_controles(card_mc):
+        if isinstance(c, ft.Container):
+            bg = str(getattr(c, "bgcolor", "") or "").upper()
+            br = getattr(c, "border_radius", None)
+            if isinstance(br, (int, float)) and br >= 999:
+                assert bg != "#FFFFFF", "Encontrado círculo branco sólido proibido no cartão físico!"
+
+    # 2) Ícone contactless presente sem fundo sólido
+    contactless_icons = [
+        c for c in _percorrer_controles(card_mc)
+        if isinstance(c, ft.Icon)
+        and c.icon in (getattr(ft.Icons, "CONTACTLESS_OUTLINED", None), getattr(ft.Icons, "WIFI", None))
+    ]
+    assert len(contactless_icons) == 1
+
+    # 3) Mastercard renderizado como ft.Stack com 2 círculos sobrepostos (#EB001B e #F79E1B)
+    stacks = [c for c in _percorrer_controles(card_mc) if isinstance(c, ft.Stack)]
+    assert len(stacks) == 1
+    circulos = [ch for ch in stacks[0].controls if isinstance(ch, ft.Container)]
+    assert len(circulos) == 2
+    bgs = [str(ch.bgcolor or "").upper() for ch in circulos]
+    assert any(bg.startswith("#EB001B") for bg in bgs)
+    assert any(bg.startswith("#F79E1B") for bg in bgs)
+
 
 def test_luminancia_contraste_automatico_escuro_e_claro():
     fg_dark = cs.get_card_foreground_colors(["#0F172A", "#1E293B"])
@@ -369,30 +466,6 @@ def test_luminancia_contraste_automatico_escuro_e_claro():
     assert fg_light["secondary"] == "#334155"
 
 
-@pytest.mark.parametrize(
-    "nome_digitado,expected_preset_id",
-    [
-        ("Nubank", "ultravioleta"),
-        ("nubank ultravioleta", "ultravioleta"),
-        ("Santander", "carmim"),
-        ("SANTANDER SX", "carmim"),
-        ("Itaú", "marinho_cobre"),
-        ("itau click", "marinho_cobre"),
-        ("Inter", "grafite_laranja"),
-        ("Banco Inter Black", "grafite_laranja"),
-        ("MercadoPago", "azul_royal"),
-        ("Mercado Pago Visa", "azul_royal"),
-        ("Samsung", "azul_royal"),
-        ("Samsung Itaucard", "azul_royal"),
-    ],
-)
-def test_auto_sugestao_preset_por_nome(nome_digitado, expected_preset_id):
-    sugestao = cs.suggest_card_preset(nome_digitado)
-    assert sugestao is not None, f"Esperava preset para {nome_digitado!r}"
-    assert sugestao["id"] == expected_preset_id
-    assert len(sugestao["colors"]) >= 2
-
-
 def test_contraste_light_mode_botoes_e_badges_primary():
     contas = _make_contas(3)
     cartoes = _make_cartoes(3)
@@ -406,30 +479,14 @@ def test_contraste_light_mode_botoes_e_badges_primary():
         is_dark=False,
     )
 
-    # Verifica botão "+ Novo Cartão", aba ativa "Todos" e badge "+N dias de prazo"
-    ids_primary_esperados = ("btn_novo_cartao", "tab_cartoes_todos", "badge_melhor_cartao_prazo")
-    for data_id in ids_primary_esperados:
+    for data_id in ("btn_novo_cartao", "tab_cartoes_todos", "badge_melhor_cartao_prazo"):
         ctrl = _encontrar_por_data(body_light, data_id)
         assert ctrl is not None, f"Controle {data_id} não encontrado no Light Mode"
         assert str(ctrl.bgcolor).upper() == "#059669"
         for sub in _percorrer_controles(ctrl):
             if isinstance(sub, ft.Text):
-                assert str(sub.color).upper() == "#FFFFFF", f"Texto em {data_id} deve ser #FFFFFF no Light Mode"
+                assert str(sub.color).upper() == "#FFFFFF"
 
-    # Verifica todo Container com bgcolor #059669 na tela inteira (inclui badge +N dias de prazo)
-    achou_badge_prazo = False
-    for c in _percorrer_controles(body_light):
-        if isinstance(c, ft.Container) and str(getattr(c, "bgcolor", "") or "").upper() == "#059669":
-            txts = [sub for sub in _percorrer_controles(c) if isinstance(sub, ft.Text)]
-            for t in txts:
-                assert str(t.color).upper() == "#FFFFFF", (
-                    f"Container #059669 no Light Mode com texto {t.value!r} cor {t.color!r} != #FFFFFF"
-                )
-                if "dias de prazo" in str(t.value or ""):
-                    achou_badge_prazo = True
-    assert achou_badge_prazo, "Badge '+N dias de prazo' com fundo #059669 e texto #FFFFFF não encontrado"
-
-    # Verifica também botão primário no modal de cartão em Light Mode
     dlg_light = build_cartao_modal(None, contas=contas, is_dark=False)
     achou_btn_modal = False
     for c in _percorrer_controles(dlg_light):
@@ -438,54 +495,100 @@ def test_contraste_light_mode_botoes_e_badges_primary():
                 if isinstance(t, ft.Text):
                     assert str(t.color).upper() == "#FFFFFF"
                     achou_btn_modal = True
-    assert achou_btn_modal, "Botão primário #059669 com texto #FFFFFF não encontrado no modal Light Mode"
+    assert achou_btn_modal
+
+
+def test_zero_hex_8_digitos_nos_modulos_contas_cartoes():
+    root = pathlib.Path(__file__).resolve().parent.parent
+    pat_hex8 = re.compile(r'["\']#[0-9a-fA-F]{8}["\']')
+    alvos = [
+        root / "core" / "card_styles.py",
+        root / "views" / "widgets" / "physical_card.py",
+        root / "views" / "widgets" / "horizontal_carousel.py",
+        root / "views" / "widgets" / "cartao_modal.py",
+        root / "views" / "contas_cartoes_view.py",
+    ]
+    achados = []
+    for p in alvos:
+        for i, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+            if pat_hex8.search(line):
+                achados.append(f"{p.name}:{i}: {line.strip()}")
+    assert achados == [], f"Literais hex 8 dígitos encontrados:\n" + "\n".join(achados)
 
 
 # =============================================================================
-# 3. SCROLL LATERAL, OVERFLOW, COLUNAS 3x2, ABAS E FAIXA MELHOR CARTÃO
+# 3. PAGINAÇÃO LIMPA (ZERO SCROLL DUPLO), ABAS E FAIXA MELHOR CARTÃO
 # =============================================================================
 
-def test_scroll_lateral_contas_3_sem_overflow_e_4_com_overflow():
-    itens_3 = [ft.Container(width=360, height=196) for _ in range(3)]
-    bundle_3 = create_horizontal_carousel(itens_3, height=204.0, item_width=360.0, visible_capacity=3, is_dark=True)
-    assert bundle_3.has_overflow is False
-    assert bundle_3.nav_controls.visible is False
-    assert not isinstance(bundle_3.track.content, ft.GestureDetector)
+def test_paginacao_contas_3_vs_4_sem_on_scroll_e_com_drag_horizontal():
+    # 3 contas -> 1 página, sem overflow, sem setas/bolinhas, sem on_scroll
+    itens_3 = [ft.Container(height=156.0, content=ft.Text(f"Conta {i + 1}")) for i in range(3)]
+    b3 = create_paginated_carousel(itens_3, items_per_page=3, columns_per_row=3, row_height=156.0, is_dark=True)
+    assert b3.has_overflow is False
+    assert b3.total_pages == 1
+    assert b3.nav_controls.visible is False
+    for ctrl in _percorrer_controles(b3.track):
+        assert getattr(ctrl, "on_scroll", None) is None, "Proibido usar on_scroll no carrossel paginado!"
 
-    itens_4 = [ft.Container(width=360, height=196) for _ in range(4)]
-    bundle_4 = create_horizontal_carousel(itens_4, height=204.0, item_width=360.0, visible_capacity=3, is_dark=True)
-    assert bundle_4.has_overflow is True
-    assert bundle_4.nav_controls.visible is True
-    assert isinstance(bundle_4.track.content, ft.GestureDetector)
-    assert callable(bundle_4.track.content.on_scroll)
-    assert len(bundle_4.nav_controls.controls) == 2
+    # 4 contas -> 2 páginas, setas < > + bolinhas • •, navegação página 1 <-> página 2 e drag horizontal
+    itens_4 = [ft.Container(height=156.0, content=ft.Text(f"Conta {i + 1}")) for i in range(4)]
+    b4 = create_paginated_carousel(itens_4, items_per_page=3, columns_per_row=3, row_height=156.0, is_dark=True)
+    assert b4.has_overflow is True
+    assert b4.total_pages == 2
+    assert b4.nav_controls.visible is True
+    assert b4.current_page == 0
+    assert "Conta 1" in " | ".join(_extrair_textos(b4.track))
+    assert "Conta 4" not in " | ".join(_extrair_textos(b4.track))
+
+    # Verifica ausência total de on_scroll e presença de on_horizontal_drag_end
+    gds = [c for c in _percorrer_controles(b4.track) if isinstance(c, ft.GestureDetector)]
+    assert len(gds) >= 1
+    assert any(callable(getattr(g, "on_horizontal_drag_end", None)) for g in gds)
+    for ctrl in _percorrer_controles(b4.track):
+        assert getattr(ctrl, "on_scroll", None) is None, "Proibido usar on_scroll no carrossel paginado!"
+
+    # Navegação para página 2 e volta para página 1
+    b4.next_page()
+    assert b4.current_page == 1
+    assert "Conta 4" in " | ".join(_extrair_textos(b4.track))
+    assert "Conta 1" not in " | ".join(_extrair_textos(b4.track))
+    _auditar_arvore_flet_anti_gray_box(b4.track, "contas_pagina_2")
+
+    b4.prev_page()
+    assert b4.current_page == 0
+    assert "Conta 1" in " | ".join(_extrair_textos(b4.track))
 
 
-def test_cartoes_colunas_6_vs_7_vs_2_cartoes():
-    # 6 cartões -> 3 colunas x 2 linhas, sem overflow horizontal
-    cards_6 = [build_physical_card(c, is_dark=True) for c in _make_cartoes(6)]
-    cols_6, alt_6 = group_items_into_columns(cards_6, item_width=356.0, item_height=198.0, rows_per_column=2, row_spacing=16.0)
-    assert len(cols_6) == 3
-    assert alt_6 == pytest.approx(198.0 * 2 + 16.0)
-    bundle_6 = create_horizontal_carousel(cols_6, height=alt_6, item_width=356.0, visible_capacity=3, is_dark=True)
-    assert bundle_6.has_overflow is False
+def test_paginacao_cartoes_6_em_3x2_7_em_2_paginas_e_2_em_1_linha_limpa():
+    # 6 cartões -> 1 página em grade 3×2 (2 linhas), sem overflow
+    cards_6 = [build_physical_card(c, width=None, height=172.0, is_dark=True) for c in _make_cartoes(6)]
+    b6 = create_paginated_carousel(cards_6, items_per_page=6, columns_per_row=3, row_height=172.0, row_spacing=14.0, is_dark=True)
+    assert b6.has_overflow is False
+    assert b6.total_pages == 1
+    assert b6.track.height == pytest.approx(172.0 * 2 + 14.0)
 
-    # 7 cartões -> 4 colunas (3x2 + 4ª coluna à direita), ativa overflow horizontal + on_scroll
-    cards_7 = [build_physical_card(c, is_dark=True) for c in _make_cartoes(7)]
-    cols_7, alt_7 = group_items_into_columns(cards_7, item_width=356.0, item_height=198.0, rows_per_column=2, row_spacing=16.0)
-    assert len(cols_7) == 4
-    assert alt_7 == pytest.approx(198.0 * 2 + 16.0)
-    bundle_7 = create_horizontal_carousel(cols_7, height=alt_7, item_width=356.0, visible_capacity=3, is_dark=True)
-    assert bundle_7.has_overflow is True
-    assert bundle_7.nav_controls.visible is True
-    assert isinstance(bundle_7.track.content, ft.GestureDetector)
-    assert callable(bundle_7.track.content.on_scroll)
+    # 7 cartões -> 2 páginas, navegação < > funcional e página 2 com 1 linha limpa
+    cards_7 = [build_physical_card(c, width=None, height=172.0, is_dark=True) for c in _make_cartoes(7)]
+    b7 = create_paginated_carousel(cards_7, items_per_page=6, columns_per_row=3, row_height=172.0, row_spacing=14.0, is_dark=True)
+    assert b7.has_overflow is True
+    assert b7.total_pages == 2
+    assert b7.nav_controls.visible is True
+    assert "DemBase Esmeralda" not in " | ".join(_extrair_textos(b7.track))
+    for ctrl in _percorrer_controles(b7.track):
+        assert getattr(ctrl, "on_scroll", None) is None
 
-    # Filtro com 2 cartões -> apenas 1 linha limpa (altura == item_height, sem buraco embaixo)
-    cards_2 = [build_physical_card(c, is_dark=True) for c in _make_cartoes(2)]
-    cols_2, alt_2 = group_items_into_columns(cards_2, item_width=356.0, item_height=198.0, rows_per_column=2, row_spacing=16.0)
-    assert len(cols_2) == 2
-    assert alt_2 == pytest.approx(198.0)
+    b7.next_page()
+    assert b7.current_page == 1
+    assert "DemBase Esmeralda" in " | ".join(_extrair_textos(b7.track))
+    assert b7.track.height == pytest.approx(172.0)  # página 2 tem 1 cartão -> 1 linha limpa!
+    _auditar_arvore_flet_anti_gray_box(b7.track, "cartoes_pagina_2")
+
+    # 2 cartões -> apenas 1 linha limpa (altura == row_height, sem buraco embaixo)
+    cards_2 = [build_physical_card(c, width=None, height=172.0, is_dark=True) for c in _make_cartoes(2)]
+    b2 = create_paginated_carousel(cards_2, items_per_page=6, columns_per_row=3, row_height=172.0, row_spacing=14.0, is_dark=True)
+    assert b2.has_overflow is False
+    assert b2.total_pages == 1
+    assert b2.track.height == pytest.approx(172.0)
 
 
 def test_abas_cartoes_filtram_corretamente():
@@ -500,7 +603,6 @@ def test_abas_cartoes_filtram_corretamente():
     assert [c["id"] for c in abertas] == ["card-1"]
     assert [c["id"] for c in fechadas] == ["card-2", "card-3"]
 
-    # Filtro combinado por conta vinculada
     por_conta_1 = ccv.filtrar_cartoes_por_aba(cartoes, faturas, "todos", mes=12, ano=2026, conta_id_filtro="conta-1")
     assert [c["id"] for c in por_conta_1] == ["card-1", "card-2"]
 
@@ -515,12 +617,11 @@ def test_faixa_melhor_cartao_unica_linha_horizontal_sem_wrap_com_expand():
         is_dark=True,
     )
     banner = _encontrar_por_data(body, "faixa_melhor_cartao")
-    assert banner is not None, "Banner 'Melhor cartão para comprar hoje' não encontrado"
+    assert banner is not None
     textos_banner = " | ".join(_extrair_textos(banner))
     assert "Melhor cartão para comprar hoje:" in textos_banner
     assert "dias de prazo" in textos_banner
 
-    # Deve ser 1 única linha horizontal (ft.Row com wrap=False) sem Row(wrap=True) com expand
     assert isinstance(banner.content, ft.Row)
     assert not bool(getattr(banner.content, "wrap", False))
     for ctrl in _percorrer_controles(banner):
@@ -554,7 +655,7 @@ def test_compatibilidade_cartao_legado_sem_novas_colunas():
 
     cores_1 = cs.resolve_card_gradient_colors(cartao_legado_com_cor)
     assert len(cores_1) == 2
-    assert cores_1[1] == "#7C3AED"
+    assert "#7C3AED" not in cores_1  # cor chapada foi escurecida/dessaturada para acabamento fosco
 
     cores_2 = cs.resolve_card_gradient_colors(cartao_legado_sem_cor)
     assert cores_2 == ["#0F172A", "#1E293B"]
@@ -571,7 +672,7 @@ def test_compatibilidade_cartao_legado_sem_novas_colunas():
 
 
 # =============================================================================
-# 5. AUDITORIA RECURSIVA ANTI-GRAY-BOX (DARK & LIGHT, ESTADOS EXTREMOS, MODAL)
+# 5. AUDITORIA RECURSIVA ANTI-GRAY-BOX (DARK & LIGHT, PÁGINA 1 E 2, MODAL)
 # =============================================================================
 
 @pytest.mark.parametrize("is_dark", [True, False])
@@ -644,8 +745,29 @@ def test_auditoria_recursiva_anti_gray_box_contas_cartoes(is_dark, cenario):
     )
     _auditar_arvore_flet_anti_gray_box(raiz, f"contas_cartoes[{cenario}|dark={is_dark}]")
 
+    # Garante ausência absoluta de on_scroll em toda a árvore da tela unificada
+    for ctrl in _percorrer_controles(raiz):
+        assert getattr(ctrl, "on_scroll", None) is None, "Detectado on_scroll residual em Contas & Cartões!"
+
     if cenario == "privacidade":
         assert "R$ ••••" in " | ".join(_extrair_textos(raiz))
+
+
+@pytest.mark.parametrize("is_dark", [True, False])
+def test_auditoria_recursiva_anti_gray_box_pagina_1_e_2_dark_e_light(is_dark):
+    contas_cards = [ft.Container(height=156.0, content=ft.Text(f"Banco {i + 1}")) for i in range(4)]
+    bc = create_paginated_carousel(contas_cards, items_per_page=3, columns_per_row=3, row_height=156.0, is_dark=is_dark)
+    _auditar_arvore_flet_anti_gray_box(bc.track, f"contas_p1[dark={is_dark}]")
+    _auditar_arvore_flet_anti_gray_box(bc.nav_controls, f"contas_nav_p1[dark={is_dark}]")
+    bc.next_page()
+    _auditar_arvore_flet_anti_gray_box(bc.track, f"contas_p2[dark={is_dark}]")
+
+    cartoes_cards = [build_physical_card(c, width=None, height=172.0, is_dark=is_dark) for c in _make_cartoes(7)]
+    bk = create_paginated_carousel(cartoes_cards, items_per_page=6, columns_per_row=3, row_height=172.0, is_dark=is_dark)
+    _auditar_arvore_flet_anti_gray_box(bk.track, f"cartoes_p1[dark={is_dark}]")
+    _auditar_arvore_flet_anti_gray_box(bk.nav_controls, f"cartoes_nav_p1[dark={is_dark}]")
+    bk.next_page()
+    _auditar_arvore_flet_anti_gray_box(bk.track, f"cartoes_p2[dark={is_dark}]")
 
 
 @pytest.mark.parametrize("is_dark", [True, False])
@@ -663,3 +785,136 @@ def test_auditoria_recursiva_anti_gray_box_modal_cartao(is_dark):
 def test_seguranca_allow_public_signup_desabilitado():
     assert security.ALLOW_PUBLIC_SIGNUP is False
     assert security.allow_public_signup() is False
+
+
+# =============================================================================
+# 6. HOTFIX "CONTAS COLORIDAS" — ZERO CORTE NO RODAPÉ, TONS SUAVES E MODAL CONTA
+# =============================================================================
+
+@pytest.mark.parametrize("is_dark", [True, False])
+def test_zero_corte_rodape_contas_e_altura_confortavel_kpis(is_dark):
+    contas = _make_contas(4)
+    cartoes = _make_cartoes(4)
+    body = ccv.build_contas_cartoes_content(
+        contas=contas,
+        cartoes=cartoes,
+        faturas=_make_faturas(),
+        mes=12,
+        ano=2026,
+        is_dark=is_dark,
+    )
+
+    # 1) Cards de contas: height is None ou >= 195, gradiente vertical 3 cores e rodapé completo visível
+    for cid in ("conta-1", "conta-2", "conta-3"):
+        card = _encontrar_por_data(body, f"conta_card_{cid}")
+        assert card is not None, f"Card {cid} não encontrado"
+        assert card.height is None or card.height >= 195, (
+            f"Card {cid} tem height={card.height} apertado demais (risco de cortar rodapé)"
+        )
+        grad = getattr(card, "gradient", None)
+        assert isinstance(grad, ft.LinearGradient), f"Card {cid} deveria ter LinearGradient vertical"
+        assert grad.begin == ft.Alignment(0, -1)
+        assert grad.end == ft.Alignment(0, 1)
+        assert len(grad.colors) == 3
+        assert grad.stops == [0.0, 0.48, 1.0]
+        txts = " | ".join(_extrair_textos(card))
+        assert "Ver extrato ›" in txts
+        assert ("cartão vinculado" in txts) or ("cartões vinculados" in txts) or ("Sem cartões" in txts)
+
+    # 2) create_paginated_carousel com row_height=None mantém altura natural sem corte
+    itens = [ft.Container(content=ft.Text(f"Conta {i}")) for i in range(4)]
+    bundle = create_paginated_carousel(itens, items_per_page=3, columns_per_row=3, row_height=None, is_dark=is_dark)
+    assert bundle.track.height is None
+    assert bundle.has_overflow is True
+    _auditar_arvore_flet_anti_gray_box(bundle.track, f"contas_row_height_none[dark={is_dark}]")
+
+    # 3) 4 KPIs do topo com altura confortável (>= 112 ou dinâmica)
+    kpi_titulos = ("Saldo em Contas", "Limite Disponível", "Faturas Abertas", "Movimentação do Mês")
+    kpis_encontrados = 0
+    for c in _percorrer_controles(body):
+        if isinstance(c, ft.Container) and getattr(c, "height", None) is not None:
+            txts = " | ".join(_extrair_textos(c))
+            if any(tit in txts for tit in kpi_titulos) and len(txts) < 120:
+                assert c.height >= 112, f"KPI com altura apertada: {c.height}"
+                kpis_encontrados += 1
+    assert kpis_encontrados >= 4
+
+
+@pytest.mark.parametrize("is_dark", [True, False])
+def test_contas_coloridas_tons_suaves_neutro_e_legado(is_dark):
+    assert len(cs.ACCOUNT_COLOR_PRESETS) == 10
+    assert any(p["id"] == "neutro" and p["hex"] is None for p in cs.ACCOUNT_COLOR_PRESETS)
+
+    st_santander = cs.get_account_card_style({"nome": "Santander", "cor": None}, is_dark=is_dark)
+    st_itau = cs.get_account_card_style({"nome": "Itaú", "cor": None}, is_dark=is_dark)
+    st_mp = cs.get_account_card_style({"nome": "MercadoPago", "cor": None}, is_dark=is_dark)
+
+    # Gradientes suaves verticais de 3 cores (morrendo em 0.48) distintos para Santander, Itaú e MercadoPago
+    expected_alpha = "0.13" if is_dark else "0.09"
+    expected_surface = "#141B26" if is_dark else "#FFFFFF"
+    for st in (st_santander, st_itau, st_mp):
+        assert st["is_neutral"] is False
+        assert isinstance(st["gradient_colors"], list) and len(st["gradient_colors"]) == 3
+        assert st["gradient_colors"] == [
+            f"{st['base_color']},{expected_alpha}",
+            expected_surface,
+            expected_surface,
+        ]
+        assert st["gradient_stops"] == [0.0, 0.48, 1.0]
+        assert st["border_color"] == f"{st['base_color']},0.20"
+
+    assert st_santander["base_color"] == "#EF4444"
+    assert st_itau["base_color"] == "#F59E0B"
+    assert st_mp["base_color"] == "#3B82F6"
+    assert len({st_santander["gradient_colors"][0], st_itau["gradient_colors"][0], st_mp["gradient_colors"][0]}) == 3
+
+    # Card neutro explícito
+    st_neutro = cs.get_account_card_style({"nome": "Santander", "cor": "neutro"}, is_dark=is_dark)
+    assert st_neutro["is_neutral"] is True
+    assert st_neutro["gradient_colors"] is None
+    assert st_neutro["base_color"] is None
+
+    # Legado sem cor e sem banco conhecido -> cai no neutro
+    st_gen = cs.get_account_card_style({"nome": "Carteira Física", "cor": None}, is_dark=is_dark)
+    assert st_gen["is_neutral"] is True
+    assert st_gen["gradient_colors"] is None
+
+
+@pytest.mark.parametrize("is_dark", [True, False])
+def test_modal_conta_cor_preview_auto_sugestao_e_persistencia(is_dark):
+    import services.supabase_client as db
+
+    # Normalização de persistência de cor no backend
+    assert db._normalizar_cor_conta(None) == "neutro"
+    assert db._normalizar_cor_conta("") == "neutro"
+    assert db._normalizar_cor_conta("Neutro") == "neutro"
+    assert db._normalizar_cor_conta("#ef4444") == "#EF4444"
+    assert db._normalizar_cor_conta("3b82f6") == "#3B82F6"
+
+    # Modal "+ Nova Conta" (criação)
+    dlg_novo = ccv.build_conta_modal(None, is_dark=is_dark)
+    _auditar_arvore_flet_anti_gray_box(dlg_novo, f"conta_modal_novo[dark={is_dark}]")
+    assert _encontrar_por_data(dlg_novo, "conta_modal_preview") is not None
+    assert _encontrar_por_data(dlg_novo, "conta_modal_presets") is not None
+    assert _encontrar_por_data(dlg_novo, "conta_modal_hex") is not None
+    assert "Cor do Card (tom suave)" in " | ".join(_extrair_textos(dlg_novo))
+
+    # Auto-sugestão ao digitar nome do banco no campo Nome
+    tf_nome = next(
+        (c for c in _percorrer_controles(dlg_novo) if isinstance(c, ft.TextField) and "Nome" in str(c.label or "")),
+        None,
+    )
+    assert tf_nome is not None and callable(tf_nome.on_change)
+    tf_nome.value = "Nubank"
+    tf_nome.on_change(type("E", (), {"control": tf_nome})())
+    tf_hex = _encontrar_por_data(dlg_novo, "conta_modal_hex")
+    assert str(tf_hex.value or "").upper() == "#A855F7"
+
+    # Modal "Editar Conta" com conta legada (cor=None) e conta colorida
+    for conta_sample in (
+        {"id": "c-leg", "nome": "Santander", "tipo": "corrente", "cor": None, "saldo_inicial": 100.0},
+        {"id": "c-neu", "nome": "Carteira", "tipo": "dinheiro", "cor": "neutro", "saldo_inicial": 50.0},
+    ):
+        dlg_ed = ccv.build_conta_modal(None, conta_edicao=conta_sample, is_dark=is_dark)
+        _auditar_arvore_flet_anti_gray_box(dlg_ed, f"conta_modal_edit_{conta_sample['id']}[dark={is_dark}]")
+

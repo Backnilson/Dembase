@@ -183,8 +183,8 @@ def build_cartao_modal(
     # ── Preview ao vivo ──────────────────────────────────────────────────────
     page_w = getattr(page, "width", None) if page is not None else None
     largura_modal = min(520, int(page_w - 32)) if (page_w and page_w < 580) else 520
-    preview_w = float(min(368, max(280, largura_modal - 24)))
-    preview_h = 184.0
+    preview_w = float(min(320, max(260, largura_modal - 24)))
+    preview_h = 172.0
 
     preview_holder = ft.Container(
         alignment=T.centro(),

@@ -81,26 +81,26 @@ CARD_STYLE_PRESETS: list[dict] = [
     {
         "id": "carmim",
         "nome": "Carmim",
-        "cor_primaria": "#450A0A",
-        "cor_secundaria": "#991B1B",
+        "cor_primaria": "#3F0A0E",
+        "cor_secundaria": "#88131A",
         "cor_terciaria": None,
-        "colors": ["#450A0A", "#991B1B"],
+        "colors": ["#3F0A0E", "#88131A"],
     },
     {
         "id": "marinho_cobre",
         "nome": "Marinho & Cobre",
         "cor_primaria": "#172554",
-        "cor_secundaria": "#9A3412",
+        "cor_secundaria": "#7C2D12",
         "cor_terciaria": None,
-        "colors": ["#172554", "#9A3412"],
+        "colors": ["#172554", "#7C2D12"],
     },
     {
         "id": "grafite_laranja",
         "nome": "Grafite Laranja",
-        "cor_primaria": "#18181B",
-        "cor_secundaria": "#C2410C",
+        "cor_primaria": "#1C1917",
+        "cor_secundaria": "#9A3412",
         "cor_terciaria": None,
-        "colors": ["#18181B", "#C2410C"],
+        "colors": ["#1C1917", "#9A3412"],
     },
     {
         "id": "azul_royal",
@@ -196,6 +196,18 @@ def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
     )
 
 
+def blend_hex(color_a: str, color_b: str, weight_b: float = 0.45) -> str:
+    """Mistura duas cores hex (weight_b em [0.0, 1.0] define o peso de color_b)."""
+    ra, ga, ba = _hex_to_rgb(color_a)
+    rb, gb, bb = _hex_to_rgb(color_b)
+    wb = max(0.0, min(1.0, float(weight_b)))
+    wa = 1.0 - wb
+    nr = max(0, min(255, int(round(ra * wa + rb * wb))))
+    ng = max(0, min(255, int(round(ga * wa + gb * wb))))
+    nb = max(0, min(255, int(round(ba * wa + bb * wb))))
+    return f"#{nr:02X}{ng:02X}{nb:02X}"
+
+
 def darken_hex(hex_color: str, factor: float = 0.35) -> str:
     """Escurece uma cor hex mantendo matiz agradável para fallback de gradiente legado."""
     r, g, b = _hex_to_rgb(hex_color)
@@ -218,9 +230,10 @@ def _normalize_text(text: str) -> str:
 _SUGGESTION_RULES: list[tuple[str, str]] = [
     (r"\bnubank\b|\bnu\s*bank\b", "ultravioleta"),
     (r"\bsantander\b", "carmim"),
+    (r"\bsamsung\b", "carbono_black"),
     (r"\bitau\b|\bpersonnalite\b", "marinho_cobre"),
     (r"\binter\b|\bbanco\s+inter\b", "grafite_laranja"),
-    (r"\bmercadopago\b|\bmercado\s+pago\b|\bsamsung\b", "azul_royal"),
+    (r"\bmercadopago\b|\bmercado\s+pago\b", "azul_royal"),
     (r"\bc6\b|\bc6\s*bank\b|\bbtg\b", "carbono_black"),
 ]
 
@@ -321,15 +334,31 @@ def get_card_foreground_colors(colors: list[str]) -> dict:
 
 
 # -----------------------------------------------------------------------------
-# Resolução de gradiente com fallback para dados legados
+# Resolução de gradiente com fallback fosco/escuro para dados legados
 # -----------------------------------------------------------------------------
+_MATTE_DARK_BASE: str = "#0F172A"
+
+
+def _build_matte_dark_gradient(single_color: str) -> list[str]:
+    """
+    Gera um gradiente fosco escuro [base_escura, acento_fosco] misturando a cor
+    legada com #0F172A (escurecendo/dessaturando ~45%-72%), evitando cores
+    chapadas berrantes em cartões antigos.
+    """
+    base_escura = blend_hex(single_color, _MATTE_DARK_BASE, 0.72)
+    acento_fosco = blend_hex(single_color, _MATTE_DARK_BASE, 0.45)
+    return [base_escura, acento_fosco]
+
+
 def resolve_card_gradient_colors(cartao: Optional[dict]) -> list[str]:
     """
     Resolve a lista de 2 ou 3 cores hex para o LinearGradient do cartão físico:
     1. Se `cor_primaria` e `cor_secundaria` existirem (e opcionalmente `cor_terciaria`),
        retorna [cor_primaria, cor_secundaria(, cor_terciaria)].
-    2. Se apenas `cor_primaria` existir, gera [darken_hex(cor_primaria), cor_primaria].
-    3. Fallback legado: se o cartão antigo tiver apenas `cor`, gera [darken_hex(cor), cor].
+    2. Se for cartão legado (sem `cor_secundaria`), tenta primeiro `suggest_card_preset(nome)`
+       para aplicar o gradiente fosco escuro calibrado do banco.
+    3. Caso contrário, se houver `cor_primaria` ou `cor` legada, mistura com `#0F172A`
+       para produzir acabamento fosco escuro (nunca cor chapada berrante).
     4. Sem nenhuma cor válida: fallback Carbono Black ['#0F172A', '#1E293B'].
     """
     if not isinstance(cartao, dict):
@@ -342,14 +371,51 @@ def resolve_card_gradient_colors(cartao: Optional[dict]) -> list[str]:
     if c1 and c2:
         return [c1, c2, c3] if c3 else [c1, c2]
 
-    if c1:
-        return [darken_hex(c1, 0.35), c1]
+    suggested = suggest_card_preset(str(cartao.get("nome") or ""))
+    if suggested:
+        return list(suggested["colors"])
 
-    legacy = normalize_hex_color(cartao.get("cor"))
-    if legacy:
-        return [darken_hex(legacy, 0.35), legacy]
+    single = c1 or normalize_hex_color(cartao.get("cor"))
+    if single:
+        return _build_matte_dark_gradient(single)
 
     return list(DEFAULT_CARD_PRESET["colors"])
+
+
+# -----------------------------------------------------------------------------
+# Badges de contas bancárias (cores suaves no formato Flet 1.0.1 "#RRGGBB,0.xx")
+# -----------------------------------------------------------------------------
+_BANK_BADGE_RULES: list[tuple[str, dict[str, str]]] = [
+    (r"\bsantander\b", {"icon": "#EF4444", "bg": "#991B1B,0.16"}),
+    (r"\bitau\b|\bpersonnalite\b|\buniclass\b", {"icon": "#F59E0B", "bg": "#EA580C,0.14"}),
+    (r"\bmercadopago\b|\bmercado\s+pago\b", {"icon": "#3B82F6", "bg": "#3B82F6,0.14"}),
+    (r"\bnubank\b|\bnu\s*bank\b", {"icon": "#A855F7", "bg": "#A855F7,0.14"}),
+    (r"\binter\b|\bbanco\s+inter\b", {"icon": "#F97316", "bg": "#F97316,0.14"}),
+]
+
+_DEFAULT_BANK_BADGE: dict[str, str] = {"icon": "#10B981", "bg": "#10B981,0.14"}
+
+
+def get_bank_badge_colors(
+    nome_conta: Optional[str],
+    cor_fallback: Optional[str] = None,
+) -> dict[str, str]:
+    """
+    Retorna `{"icon": "#RRGGBB", "bg": "#RRGGBB,0.xx"}` (formato oficial Flet 1.0.1,
+    sem literais hex de 8 dígitos) para o badge de ícone de cada conta bancária.
+    Regras de banco (ex.: Santander -> vermelho/bordô) têm prioridade sobre cor_fallback.
+    """
+    norm = _normalize_text(nome_conta or "")
+    if norm:
+        for pattern, badge in _BANK_BADGE_RULES:
+            if re.search(pattern, norm):
+                return dict(badge)
+
+    fb = normalize_hex_color(cor_fallback)
+    if fb:
+        return {"icon": fb, "bg": f"{fb},0.14"}
+
+    return dict(_DEFAULT_BANK_BADGE)
 
 
 def sanitize_ultimos_digitos(value: Optional[str]) -> Optional[str]:
@@ -360,3 +426,117 @@ def sanitize_ultimos_digitos(value: Optional[str]) -> Optional[str]:
     if not digits:
         return None
     return digits[-4:]
+
+
+# -----------------------------------------------------------------------------
+# Contas Bancárias — Presets, Auto-sugestão e Acabamento Suave (Dark & Light)
+# -----------------------------------------------------------------------------
+ACCOUNT_COLOR_PRESETS: list[dict] = [
+    {"id": "neutro", "nome": "Neutro (Sem cor)", "hex": None},
+    {"id": "vermelho", "nome": "Vermelho (Santander)", "hex": "#EF4444"},
+    {"id": "ambar", "nome": "Âmbar (Itaú)", "hex": "#F59E0B"},
+    {"id": "azul", "nome": "Azul (MercadoPago)", "hex": "#3B82F6"},
+    {"id": "roxo", "nome": "Roxo (Nubank)", "hex": "#A855F7"},
+    {"id": "laranja", "nome": "Laranja (Inter)", "hex": "#F97316"},
+    {"id": "esmeralda", "nome": "Esmeralda (DemBase)", "hex": "#10B981"},
+    {"id": "indigo", "nome": "Índigo", "hex": "#6366F1"},
+    {"id": "rosa", "nome": "Rosa", "hex": "#EC4899"},
+    {"id": "grafite", "nome": "Grafite", "hex": "#64748B"},
+]
+
+_ACCOUNT_SUGGESTION_RULES: list[tuple[str, str]] = [
+    (r"\bsantander\b", "#EF4444"),
+    (r"\bitau\b|\bpersonnalite\b|\buniclass\b", "#F59E0B"),
+    (r"\bmercadopago\b|\bmercado\s+pago\b", "#3B82F6"),
+    (r"\bnubank\b|\bnu\s*bank\b", "#A855F7"),
+    (r"\binter\b|\bbanco\s+inter\b", "#F97316"),
+    (r"\bbradesco\b", "#DC2626"),
+    (r"\bbanco\s+do\s+brasil\b", "#EAB308"),
+    (r"\bcaixa\b", "#2563EB"),
+    (r"\bc6\b|\bc6\s*bank\b|\bbtg\b", "#64748B"),
+]
+
+
+def suggest_account_color(nome: Optional[str]) -> Optional[str]:
+    """
+    Sugere automaticamente a cor hex suave de uma conta bancária a partir do nome
+    (case-insensitive e acento-insensível), ou None se não corresponder a nenhum banco.
+    """
+    if not nome or not isinstance(nome, str):
+        return None
+    norm = _normalize_text(nome)
+    if not norm:
+        return None
+    for pattern, hex_cor in _ACCOUNT_SUGGESTION_RULES:
+        if re.search(pattern, norm):
+            return hex_cor
+    return None
+
+
+def get_account_card_style(
+    conta_ou_nome: Optional[dict | str],
+    *,
+    cor: Optional[str] = None,
+    is_dark: bool = True,
+) -> dict:
+    """
+    Calcula o acabamento visual suave (Dark "Glow Suave" / Light "Pastel Bem Fraquinho")
+    para um card de Conta Bancária, no formato oficial Flet 1.0.1 `"#RRGGBB,0.xx"`.
+
+    Regras:
+    - `cor == "neutro"` (case-insensitive) -> card neutro explícito;
+    - `cor` hex válida -> usa a cor escolhida;
+    - `cor` ausente/None/vazio (legado) -> tenta `suggest_account_color(nome)`;
+      se não casar com nenhum banco conhecido, cai no card neutro.
+    """
+    if isinstance(conta_ou_nome, dict):
+        nome = conta_ou_nome.get("nome")
+        cor_raw = cor if cor is not None else conta_ou_nome.get("cor")
+    else:
+        nome = str(conta_ou_nome) if conta_ou_nome is not None else None
+        cor_raw = cor
+
+    def _neutral_style() -> dict:
+        return {
+            "is_neutral": True,
+            "base_color": None,
+            "gradient_colors": None,
+            "gradient_stops": None,
+            "surface": "#141B26" if is_dark else "#FFFFFF",
+            "border_color": "#FFFFFF,0.08" if is_dark else "#0F172A,0.08",
+            "icon_bg": "#64748B,0.16",
+            "icon_color": "#94A3B8" if is_dark else "#475569",
+        }
+
+    if isinstance(cor_raw, str) and cor_raw.strip().lower() == "neutro":
+        return _neutral_style()
+
+    hex_cor = normalize_hex_color(cor_raw) if isinstance(cor_raw, str) and cor_raw.strip() else None
+    if not hex_cor and (cor_raw is None or (isinstance(cor_raw, str) and not cor_raw.strip())):
+        hex_cor = suggest_account_color(nome)
+
+    if not hex_cor:
+        return _neutral_style()
+
+    if is_dark:
+        return {
+            "is_neutral": False,
+            "base_color": hex_cor,
+            "gradient_colors": [f"{hex_cor},0.13", "#141B26", "#141B26"],
+            "gradient_stops": [0.0, 0.48, 1.0],
+            "surface": "#141B26",
+            "border_color": f"{hex_cor},0.20",
+            "icon_bg": f"{hex_cor},0.18",
+            "icon_color": hex_cor,
+        }
+
+    return {
+        "is_neutral": False,
+        "base_color": hex_cor,
+        "gradient_colors": [f"{hex_cor},0.09", "#FFFFFF", "#FFFFFF"],
+        "gradient_stops": [0.0, 0.48, 1.0],
+        "surface": "#FFFFFF",
+        "border_color": f"{hex_cor},0.20",
+        "icon_bg": f"{hex_cor},0.14",
+        "icon_color": hex_cor,
+    }

@@ -336,7 +336,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 
           <div class="grid grid-cols-3 gap-gutter-lg items-stretch">
             <!-- Conta 1: Santander -->
-            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-lg bg-light-surface-container border border-light-outline shadow-sm p-gutter-lg flex flex-col justify-between gap-gutter-md">
+            <article data-component-id="card-bank-tinted" data-component-type="card" data-component-variant="elevated" class="h-full rounded-lg bg-light-surface-container border border-light-outline shadow-sm p-gutter-lg flex flex-col justify-between gap-gutter-md" style="background: linear-gradient(135deg, rgba(254, 226, 226, 0.55) 0%, rgba(255, 255, 255, 0.98) 100%); border-color: rgba(239, 68, 68, 0.22);">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-gutter-md">
                   <div class="w-10 h-10 rounded-md bg-light-error-container flex items-center justify-center shrink-0">
@@ -344,7 +344,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
                   </div>
                   <div class="flex flex-col">
                     <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Santander</span>
-                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Conta Corrente</span>
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-slate-600">Conta Corrente</span>
                   </div>
                 </div>
                 <button type="button" aria-label="Opções da conta Santander" class="w-8 h-8 rounded-md flex items-center justify-center text-slate-600 hover:text-light-on-surface hover:bg-light-surface-container-high">
@@ -353,9 +353,9 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               </div>
 
               <div class="flex flex-col gap-1">
-                <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Saldo Atual</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md text-slate-600">Saldo Atual</span>
                 <span data-privacy-value="R$ 398,82" data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-light-primary tabular-nums">R$ 398,82</span>
-                <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">↑ R$ 3.867,08 · ↓ R$ 2.220,93</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-slate-600 tabular-nums">↑ R$ 3.867,08 · ↓ R$ 2.220,93</span>
               </div>
 
               <footer class="border-t border-light-outline pt-gutter-md flex items-center justify-between gap-2">
@@ -368,7 +368,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             </article>
 
             <!-- Conta 2: Itaú -->
-            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-lg bg-light-surface-container border border-light-outline shadow-sm p-gutter-lg flex flex-col justify-between gap-gutter-md">
+            <article data-component-id="card-bank-tinted" data-component-type="card" data-component-variant="elevated" class="h-full rounded-lg bg-light-surface-container border border-light-outline shadow-sm p-gutter-lg flex flex-col justify-between gap-gutter-md" style="background: linear-gradient(135deg, rgba(254, 243, 199, 0.60) 0%, rgba(255, 255, 255, 0.98) 100%); border-color: rgba(245, 158, 11, 0.25);">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-gutter-md">
                   <div class="w-10 h-10 rounded-md bg-light-secondary-container flex items-center justify-center shrink-0">
@@ -376,7 +376,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
                   </div>
                   <div class="flex flex-col">
                     <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">Itaú</span>
-                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Conta Corrente</span>
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-slate-600">Conta Corrente</span>
                   </div>
                 </div>
                 <button type="button" aria-label="Opções da conta Itaú" class="w-8 h-8 rounded-md flex items-center justify-center text-slate-600 hover:text-light-on-surface hover:bg-light-surface-container-high">
@@ -385,9 +385,9 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               </div>
 
               <div class="flex flex-col gap-1">
-                <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Saldo Atual</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md text-slate-600">Saldo Atual</span>
                 <span data-privacy-value="R$ 0,03" data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-light-on-surface tabular-nums">R$ 0,03</span>
-                <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">↑ R$ 14,00 · ↓ R$ 0,00</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-slate-600 tabular-nums">↑ R$ 14,00 · ↓ R$ 0,00</span>
               </div>
 
               <footer class="border-t border-light-outline pt-gutter-md flex items-center justify-between gap-2">
@@ -400,7 +400,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
             </article>
 
             <!-- Conta 3: MercadoPago -->
-            <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="h-full rounded-lg bg-light-surface-container border border-light-outline shadow-sm p-gutter-lg flex flex-col justify-between gap-gutter-md">
+            <article data-component-id="card-bank-tinted" data-component-type="card" data-component-variant="elevated" class="h-full rounded-lg bg-light-surface-container border border-light-outline shadow-sm p-gutter-lg flex flex-col justify-between gap-gutter-md" style="background: linear-gradient(135deg, rgba(219, 234, 254, 0.60) 0%, rgba(255, 255, 255, 0.98) 100%); border-color: rgba(59, 130, 246, 0.22);">
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-gutter-md">
                   <div class="w-10 h-10 rounded-md bg-pot-blue/20 flex items-center justify-center shrink-0">
@@ -408,7 +408,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
                   </div>
                   <div class="flex flex-col">
                     <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface">MercadoPago</span>
-                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant">Conta Corrente</span>
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-slate-600">Conta Corrente</span>
                   </div>
                 </div>
                 <button type="button" aria-label="Opções da conta MercadoPago" class="w-8 h-8 rounded-md flex items-center justify-center text-slate-600 hover:text-light-on-surface hover:bg-light-surface-container-high">
@@ -417,9 +417,9 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
               </div>
 
               <div class="flex flex-col gap-1">
-                <span data-design-text-token="label-md" class="font-label text-label-md text-light-on-surface-variant">Saldo Atual</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md text-slate-600">Saldo Atual</span>
                 <span data-privacy-value="R$ 0,00" data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-light-on-surface tabular-nums">R$ 0,00</span>
-                <span data-design-text-token="body-sm" class="font-body text-body-sm text-light-on-surface-variant tabular-nums">↑ R$ 0,00 · ↓ R$ 0,00</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-slate-600 tabular-nums">↑ R$ 0,00 · ↓ R$ 0,00</span>
               </div>
 
               <footer class="border-t border-light-outline pt-gutter-md flex items-center justify-between gap-2">

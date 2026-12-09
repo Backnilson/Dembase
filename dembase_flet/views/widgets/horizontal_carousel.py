@@ -1,14 +1,16 @@
 """
 =============================================================================
 DemBase v3 — views/widgets/horizontal_carousel.py  (Flet 1.0.1)
-Componente reutilizável de trilha horizontal com:
-  - Conversão de Roda do Mouse (Vertical -> Horizontal) via GestureDetector
-  - Setas discretas < > para avançar/voltar 1 card/coluna por clique
-  - Suporte nativo a drag/touch via ListView(horizontal=True)
-  - Helper de grade em colunas de 2 (3x2 até 6 cartões; 4ª+ coluna para 7+;
-    1 linha limpa sem buraco embaixo quando <= 3 cartões)
-  - Blindagem total Anti-Gray-Box (height/width explícitos e finitos,
-    zero expand=True dentro de scroll vertical, zero None em controls)
+Carrossel Paginado Limpo (ZERO `on_scroll` / ZERO conflito de scroll duplo):
+  - Contas (`items_per_page=3, columns_per_row=3`): 1 linha `Row(wrap=False)`
+    com 3 colunas proporcionais `expand=1` (100% da largura, zero cortes!).
+  - Cartões (`items_per_page=6, columns_per_row=3`): grade 3x2 proporcional;
+    páginas com <= 3 cartões renderizam apenas 1 linha limpa (zero buraco!).
+  - Quando `total_pages <= 1`: `has_overflow=False`, sem setas nem bolinhas.
+  - Quando `total_pages > 1` (4+ contas ou 7+ cartões): exibe indicadores `• •`
+    clicáveis + setas `< >` no `nav_controls` e arraste horizontal
+    (`ft.GestureDetector(on_horizontal_drag_end=...)`) — ZERO `on_scroll`!
+  - Blindagem total Anti-Gray-Box e ZERO literais hex de 8 dígitos.
 =============================================================================
 """
 from __future__ import annotations
@@ -44,232 +46,232 @@ def _finite_non_neg(value: float | int | None, fallback: float = 0.0) -> float:
     return float(fallback)
 
 
-def group_items_into_columns(
-    items: list[ft.Control],
-    item_width: float,
-    item_height: float,
-    rows_per_column: int = 2,
-    row_spacing: float = 16.0,
-    single_row_threshold: int = 3,
-) -> tuple[list[ft.Control], float]:
-    """
-    Agrupa cards em colunas para a trilha horizontal de cartões:
-      - <= single_row_threshold (padrão 3): renderiza 1 única linha limpa
-        (sem espaço vazio embaixo), altura = item_height.
-      - 4 a 6 itens: distribui em 3 colunas x 2 linhas (ordem leitura horizontal:
-        itens 0,1,2 na linha superior e 3,4,5 na linha inferior).
-      - 7+ itens: mantém as 3 primeiras colunas 3x2 e cria 4ª+ colunas à direita
-        agrupadas de 2 em 2 (ativando overflow horizontal).
-
-    Retorna `(colunas, altura_total_finita)`.
-    """
-    clean_items = [ctrl for ctrl in (items or []) if ctrl is not None]
-    w = _finite_dim(item_width, 356.0)
-    h = _finite_dim(item_height, 198.0)
-    gap = _finite_non_neg(row_spacing, 16.0)
-    rows = max(1, int(rows_per_column or 2))
-    threshold = max(1, int(single_row_threshold or 3))
-
-    if not clean_items:
-        return [], h
-
-    # 1 linha limpa quando <= threshold (ex.: 1, 2 ou 3 cartões)
-    if len(clean_items) <= threshold or rows == 1:
-        wrapped = [
-            ft.Container(width=w, height=h, content=item)
-            for item in clean_items
-        ]
-        return wrapped, h
-
-    # 4+ itens: preenche a viewport inicial (threshold x rows) por linha
-    # e agrupa excedentes (7+) em novas colunas à direita.
-    total_height = (h * rows) + (gap * (rows - 1))
-    initial_cap = threshold * rows
-    buckets: list[list[ft.Control]] = [[] for _ in range(threshold)]
-
-    first_batch = clean_items[:initial_cap]
-    for idx, item in enumerate(first_batch):
-        col_idx = idx % threshold
-        buckets[col_idx].append(item)
-
-    extra_batch = clean_items[initial_cap:]
-    for start in range(0, len(extra_batch), rows):
-        buckets.append(extra_batch[start : start + rows])
-
-    columns: list[ft.Control] = []
-    for col_items in buckets:
-        if not col_items:
-            continue
-        col_controls = [
-            ft.Container(width=w, height=h, content=item)
-            for item in col_items
-        ]
-        columns.append(
-            ft.Container(
-                width=w,
-                height=total_height,
-                content=ft.Column(
-                    spacing=gap,
-                    tight=True,
-                    controls=col_controls,
-                ),
-            )
-        )
-
-    return columns, total_height
-
-
 @dataclass
-class HorizontalCarouselBundle:
+class PaginatedCarouselBundle:
     """
-    Pacote retornado por `create_horizontal_carousel` permitindo posicionar
-    as setas `< >` (`nav_controls`) diretamente no cabeçalho da seção e a
-    trilha (`track`) abaixo (inclusive com banner intermediário).
+    Pacote retornado por `create_paginated_carousel`:
+      - `track`: viewport da página ativa (altura finita, `GestureDetector(on_horizontal_drag_end=...)`
+        quando `total_pages > 1`, ZERO `on_scroll`).
+      - `nav_controls`: bolinhas `• •` + setas `< >` (oculto quando `total_pages <= 1`).
+      - `has_overflow`: True quando `total_pages > 1`.
+      - `total_pages` / `page_count`: número total de páginas.
+      - `current_page`: índice dinâmico (0-based) da página ativa.
+      - `go_to_page(idx)`, `prev_page()`, `next_page()`: navegação funcional.
     """
     track: ft.Control
     nav_controls: ft.Row
-    scroller: ft.Control
     has_overflow: bool
+    total_pages: int
+    page_count: int
     item_count: int
-    visible_capacity: int
-    scroll_prev: Callable
-    scroll_next: Callable
+    items_per_page: int
+    _state: dict
+    go_to_page: Callable[[int], int]
+    prev_page: Callable[..., int]
+    next_page: Callable[..., int]
+    get_page_items: Callable[[int | None], list[ft.Control]]
+
+    @property
+    def current_page(self) -> int:
+        return int(self._state.get("page", 0))
 
 
-def create_horizontal_carousel(
+# Alias de compatibilidade
+HorizontalCarouselBundle = PaginatedCarouselBundle
+
+
+def create_paginated_carousel(
     items: list[ft.Control],
     *,
-    height: float,
-    item_width: float = 360.0,
-    spacing: float = 16.0,
-    visible_capacity: int = 3,
+    items_per_page: int = 3,
+    columns_per_row: int = 3,
+    row_height: float | None = None,
+    row_spacing: float = 14.0,
+    col_spacing: float = 14.0,
     is_dark: bool | None = None,
-    scroll_step: float | None = None,
-    wheel_multiplier: float = 1.0,
-    wrap_items_with_width: bool = False,
-) -> HorizontalCarouselBundle:
+    initial_page: int = 0,
+    on_page_change: Callable[[int], None] | None = None,
+) -> PaginatedCarouselBundle:
     """
-    Cria uma trilha horizontal blindada (Flet 1.0.1) com:
-      - `height` explícito e finito (Anti-Gray-Box).
-      - Conversão de roda do mouse vertical -> horizontal via `ft.GestureDetector(on_scroll=...)`
-        + `await scroller.scroll_to(delta=..., duration=150, curve=ft.AnimationCurve.EASE_OUT)`
-        SOMENTE quando `has_overflow` for True (`len(items) > visible_capacity`).
-      - Quando `has_overflow` for False: não intercepta scroll vertical da página
-        e oculta as setas `< >`.
+    Cria um carrossel paginado proporcional (Flet 1.0.1) sem conflito de scroll:
+      - Cada linha usa `ft.Row(wrap=False, spacing=col_spacing)` com slots
+        `ft.Container(expand=1, height=row_height)`.
+      - Slots faltantes na última linha são preenchidos com `ft.Container(expand=1)`
+        vazio para manter proporção exata de `1 / columns_per_row`.
+      - Páginas com `<= columns_per_row` itens renderizam SOMENTE 1 linha
+        (sem buraco vazio embaixo).
+      - Navegação por setas `< >`, indicadores clicáveis `• •` e arraste horizontal
+        (`on_horizontal_drag_end`) quando `total_pages > 1`. ZERO `on_scroll`.
     """
     clean_items = [ctrl for ctrl in (items or []) if ctrl is not None]
-    track_h = _finite_dim(height, 200.0)
-    card_w = _finite_dim(item_width, 360.0)
-    gap = _finite_non_neg(spacing, 16.0)
-    cap = max(1, int(visible_capacity or 3))
-    step_px = _finite_dim(scroll_step, card_w + gap)
-    wheel_mult = _finite_dim(wheel_multiplier, 1.0)
+    per_page = max(1, int(items_per_page or 3))
+    cols = max(1, int(columns_per_row or 3))
+    r_height = _finite_dim(row_height, 172.0) if row_height is not None else None
+    r_gap = _finite_non_neg(row_spacing, 14.0)
+    c_gap = _finite_non_neg(col_spacing, 14.0)
 
     tokens = T.get_desktop_tokens(T.IS_DARK if is_dark is None else is_dark)
 
-    if wrap_items_with_width:
-        rendered_items: list[ft.Control] = [
-            ft.Container(width=card_w, height=track_h, content=item)
-            for item in clean_items
-        ]
-    else:
-        rendered_items = clean_items
+    total_pages = max(1, math.ceil(len(clean_items) / per_page)) if clean_items else 1
+    has_overflow = total_pages > 1
+    init_page = max(0, min(total_pages - 1, int(initial_page or 0)))
 
-    has_overflow = len(rendered_items) > cap
+    state = {"page": init_page}
 
-    # Estado local de rolagem para limites e estado visual das setas
-    scroll_state = {
-        "pixels": 0.0,
-        "max_extent": max(0.0, (len(rendered_items) - cap) * (card_w + gap)),
-    }
+    def _slice_page(page_idx: int | None = None) -> list[ft.Control]:
+        idx = state["page"] if page_idx is None else max(0, min(total_pages - 1, int(page_idx)))
+        start = idx * per_page
+        return clean_items[start : start + per_page]
+
+    def _build_page_view(page_idx: int) -> tuple[ft.Control, float | None, int]:
+        page_items = _slice_page(page_idx)
+        if not page_items:
+            return ft.Container(height=r_height), r_height, 0
+
+        rows_controls: list[ft.Control] = []
+        for start in range(0, len(page_items), cols):
+            chunk = page_items[start : start + cols]
+            row_slots: list[ft.Control] = [
+                ft.Container(expand=1, height=r_height, content=item)
+                for item in chunk
+            ]
+            # Completa slots faltantes para manter proporção exata de 1/cols
+            while len(row_slots) < cols:
+                row_slots.append(ft.Container(expand=1, height=r_height))
+
+            rows_controls.append(
+                ft.Row(
+                    wrap=False,
+                    spacing=c_gap,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
+                    controls=row_slots,
+                )
+            )
+
+        num_rows = len(rows_controls)
+        total_h = (
+            (num_rows * r_height) + (max(0, num_rows - 1) * r_gap)
+            if r_height is not None
+            else None
+        )
+        content = (
+            rows_controls[0]
+            if num_rows == 1
+            else ft.Column(spacing=r_gap, tight=True, controls=rows_controls)
+        )
+        return content, total_h, num_rows
+
+    init_content, init_h, init_rows = _build_page_view(init_page)
+    viewport = ft.Container(
+        height=init_h,
+        content=init_content,
+        animate=ft.Animation(180, ft.AnimationCurve.EASE_OUT),
+    )
+
+    dots_row = ft.Row(
+        spacing=5,
+        tight=True,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        controls=[],
+    )
 
     btn_prev_ref: list[ft.Container] = []
     btn_next_ref: list[ft.Container] = []
 
-    def _refresh_arrow_styles() -> None:
-        if not has_overflow or not btn_prev_ref or not btn_next_ref:
-            return
-        at_start = scroll_state["pixels"] <= 1.0
-        at_end = (
-            scroll_state["max_extent"] > 0
-            and scroll_state["pixels"] >= (scroll_state["max_extent"] - 1.0)
-        )
-        btn_prev_ref[0].opacity = 0.42 if at_start else 1.0
-        btn_next_ref[0].opacity = 0.42 if at_end else 1.0
-        for btn in (btn_prev_ref[0], btn_next_ref[0]):
-            try:
-                btn.update()
-            except Exception:
-                pass
-
-    def _on_track_scroll(e: ft.OnScrollEvent) -> None:
-        pixels = getattr(e, "pixels", None)
-        max_ext = getattr(e, "max_scroll_extent", None)
-        if isinstance(pixels, (int, float)) and math.isfinite(pixels):
-            scroll_state["pixels"] = max(0.0, float(pixels))
-        if isinstance(max_ext, (int, float)) and math.isfinite(max_ext) and max_ext >= 0:
-            scroll_state["max_extent"] = float(max_ext)
-        _refresh_arrow_styles()
-
-    scroller = ft.ListView(
-        horizontal=True,
-        height=track_h,
-        spacing=gap,
-        controls=rendered_items,
-        on_scroll=_on_track_scroll if has_overflow else None,
-    )
-
-    async def _scroll_by(delta: float, duration_ms: int = 150) -> None:
-        if not has_overflow or not math.isfinite(delta) or abs(delta) < 0.5:
-            return
-        cur = scroll_state["pixels"]
-        max_ext = scroll_state["max_extent"]
-        if max_ext > 0:
-            target = max(0.0, min(max_ext, cur + delta))
-            eff_delta = target - cur
-            if abs(eff_delta) < 0.5:
-                return
-            scroll_state["pixels"] = target
-        else:
-            eff_delta = delta
-            scroll_state["pixels"] = max(0.0, cur + eff_delta)
-
-        try:
-            await scroller.scroll_to(
-                delta=eff_delta,
-                duration=duration_ms,
-                curve=ft.AnimationCurve.EASE_OUT,
-            )
-        except Exception:
-            pass
-        _refresh_arrow_styles()
-
-    async def _on_wheel_scroll(e: ft.ScrollEvent) -> None:
+    def _refresh_nav_visuals(call_update: bool = False) -> None:
         if not has_overflow:
             return
-        scroll_delta = getattr(e, "scroll_delta", None)
-        if scroll_delta is not None:
-            dy = float(getattr(scroll_delta, "y", 0.0) or 0.0)
-            dx = float(getattr(scroll_delta, "x", 0.0) or 0.0)
-        else:
-            dy = float(getattr(e, "scroll_delta_y", 0.0) or 0.0)
-            dx = float(getattr(e, "scroll_delta_x", 0.0) or 0.0)
+        cur = state["page"]
+        at_start = cur <= 0
+        at_end = cur >= (total_pages - 1)
 
-        raw_delta = dy if abs(dy) >= abs(dx) else dx
-        if not math.isfinite(raw_delta) or abs(raw_delta) < 0.5:
+        if btn_prev_ref:
+            btn_prev_ref[0].opacity = 0.42 if at_start else 1.0
+            btn_prev_ref[0].disabled = at_start
+        if btn_next_ref:
+            btn_next_ref[0].opacity = 0.42 if at_end else 1.0
+            btn_next_ref[0].disabled = at_end
+
+        dots_row.controls = [
+            ft.Container(
+                width=16 if i == cur else 6,
+                height=6,
+                border_radius=999,
+                bgcolor=tokens["primary"] if i == cur else tokens["outline_variant"],
+                tooltip=f"Página {i + 1} de {total_pages}",
+                ink=True,
+                on_click=lambda _, target=i: go_to_page(target),
+                animate=ft.Animation(150, ft.AnimationCurve.EASE_OUT),
+            )
+            for i in range(total_pages)
+        ]
+
+        if call_update:
+            for ctrl in (dots_row, *(btn_prev_ref[:1]), *(btn_next_ref[:1])):
+                try:
+                    ctrl.update()
+                except Exception:
+                    pass
+
+    def go_to_page(page_idx: int) -> int:
+        clamped = max(0, min(total_pages - 1, int(page_idx)))
+        if clamped == state["page"] and viewport.content is not None:
+            return clamped
+        state["page"] = clamped
+        new_content, new_h, new_rows = _build_page_view(clamped)
+        viewport.content = new_content
+        viewport.height = new_h
+        track_container.height = new_h
+        track_container.data = {
+            "has_overflow": has_overflow,
+            "total_pages": total_pages,
+            "current_page": clamped,
+            "rows_on_page": new_rows,
+            "item_count": len(clean_items),
+            "items_per_page": per_page,
+            "height": new_h,
+        }
+        _refresh_nav_visuals(call_update=True)
+        for ctrl in (viewport, track_container):
+            try:
+                ctrl.update()
+            except Exception:
+                pass
+        if on_page_change is not None:
+            try:
+                on_page_change(clamped)
+            except Exception:
+                pass
+        return clamped
+
+    def prev_page(_=None) -> int:
+        return go_to_page(state["page"] - 1)
+
+    def next_page(_=None) -> int:
+        return go_to_page(state["page"] + 1)
+
+    def _on_horizontal_drag_end(e: ft.DragEndEvent) -> None:
+        if not has_overflow:
             return
-        await _scroll_by(raw_delta * wheel_mult, duration_ms=150)
-
-    async def _scroll_prev(_=None) -> None:
-        await _scroll_by(-step_px, duration_ms=180)
-
-    async def _scroll_next(_=None) -> None:
-        await _scroll_by(step_px, duration_ms=180)
+        pv = getattr(e, "primary_velocity", None)
+        if pv is None:
+            vel = getattr(e, "velocity", None)
+            pv = getattr(vel, "x", 0.0) if vel is not None else 0.0
+        try:
+            vx = float(pv or 0.0)
+        except (TypeError, ValueError):
+            vx = 0.0
+        if not math.isfinite(vx):
+            return
+        if vx < -120.0:
+            next_page()
+        elif vx > 120.0:
+            prev_page()
 
     def _build_arrow_button(icon_name, tooltip: str, handler) -> ft.Container:
         return ft.Container(
-            width=32,
-            height=32,
+            width=30,
+            height=30,
             border_radius=8,
             bgcolor=tokens["surface_container"],
             border=T.borda(1, tokens["outline"]),
@@ -284,53 +286,119 @@ def create_horizontal_carousel(
             ),
         )
 
-    btn_prev = _build_arrow_button(
-        ft.Icons.CHEVRON_LEFT_ROUNDED,
-        "Rolar para a esquerda",
-        _scroll_prev,
-    )
-    btn_next = _build_arrow_button(
-        ft.Icons.CHEVRON_RIGHT_ROUNDED,
-        "Rolar para a direita",
-        _scroll_next,
-    )
-    btn_prev.opacity = 0.42  # inicia no começo da trilha
-    btn_prev_ref.append(btn_prev)
-    btn_next_ref.append(btn_next)
-
-    nav_controls = ft.Row(
-        spacing=6,
-        tight=True,
-        visible=has_overflow,
-        controls=[btn_prev, btn_next],
-    )
-
     if has_overflow:
+        btn_prev = _build_arrow_button(
+            ft.Icons.CHEVRON_LEFT_ROUNDED,
+            "Página anterior",
+            prev_page,
+        )
+        btn_next = _build_arrow_button(
+            ft.Icons.CHEVRON_RIGHT_ROUNDED,
+            "Próxima página",
+            next_page,
+        )
+        btn_prev_ref.append(btn_prev)
+        btn_next_ref.append(btn_next)
+        _refresh_nav_visuals(call_update=False)
+
+        nav_controls = ft.Row(
+            spacing=8,
+            tight=True,
+            visible=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[dots_row, btn_prev, btn_next],
+        )
+
+        # Arraste horizontal entre páginas — ZERO `on_scroll`!
         inner_track: ft.Control = ft.GestureDetector(
-            on_scroll=_on_wheel_scroll,
-            content=scroller,
+            on_horizontal_drag_end=_on_horizontal_drag_end,
+            content=viewport,
         )
     else:
-        inner_track = scroller
+        nav_controls = ft.Row(
+            spacing=6,
+            tight=True,
+            visible=False,
+            controls=[],
+        )
+        inner_track = viewport
 
-    track = ft.Container(
-        height=track_h,
+    track_container = ft.Container(
+        height=init_h,
         content=inner_track,
         data={
             "has_overflow": has_overflow,
-            "item_count": len(rendered_items),
-            "visible_capacity": cap,
-            "height": track_h,
+            "total_pages": total_pages,
+            "current_page": init_page,
+            "rows_on_page": init_rows,
+            "item_count": len(clean_items),
+            "items_per_page": per_page,
+            "height": init_h,
         },
     )
 
-    return HorizontalCarouselBundle(
-        track=track,
+    return PaginatedCarouselBundle(
+        track=track_container,
         nav_controls=nav_controls,
-        scroller=scroller,
         has_overflow=has_overflow,
-        item_count=len(rendered_items),
-        visible_capacity=cap,
-        scroll_prev=_scroll_prev,
-        scroll_next=_scroll_next,
+        total_pages=total_pages,
+        page_count=total_pages,
+        item_count=len(clean_items),
+        items_per_page=per_page,
+        _state=state,
+        go_to_page=go_to_page,
+        prev_page=prev_page,
+        next_page=next_page,
+        get_page_items=_slice_page,
+    )
+
+
+def group_items_into_columns(
+    items: list[ft.Control],
+    item_width: float = 320.0,
+    item_height: float = 172.0,
+    rows_per_column: int = 2,
+    row_spacing: float = 14.0,
+    single_row_threshold: int = 3,
+) -> tuple[list[ft.Control], float]:
+    """
+    Helper de compatibilidade para agrupamento em colunas de 2 linhas.
+    Mantido para retrocompatibilidade com imports existentes.
+    """
+    clean_items = [ctrl for ctrl in (items or []) if ctrl is not None]
+    h = _finite_dim(item_height, 172.0)
+    gap = _finite_non_neg(row_spacing, 14.0)
+    rows = max(1, int(rows_per_column or 2))
+    threshold = max(1, int(single_row_threshold or 3))
+
+    if not clean_items:
+        return [], h
+
+    if len(clean_items) <= threshold or rows == 1:
+        return clean_items, h
+
+    total_height = (h * rows) + (gap * (rows - 1))
+    return clean_items, total_height
+
+
+def create_horizontal_carousel(
+    items: list[ft.Control],
+    *,
+    height: float = 172.0,
+    item_width: float = 320.0,
+    spacing: float = 14.0,
+    visible_capacity: int = 3,
+    is_dark: bool | None = None,
+    **_kwargs,
+) -> PaginatedCarouselBundle:
+    """
+    Alias retrocompatível delegando ao carrossel paginado limpo (ZERO `on_scroll`).
+    """
+    return create_paginated_carousel(
+        items,
+        items_per_page=max(1, int(visible_capacity or 3)),
+        columns_per_row=max(1, int(visible_capacity or 3)),
+        row_height=height,
+        col_spacing=spacing,
+        is_dark=is_dark,
     )

@@ -1,14 +1,15 @@
 """
 =============================================================================
 DemBase v3 — views/widgets/physical_card.py  (Flet 1.0.1)
-Componente reutilizável do Cartão Físico Minimalista.
+Componente reutilizável do Cartão Físico Minimalista (escala compacta 1280-1366px).
   - ZERO caixa cinza pendurada embaixo: todas as informações ficam DENTRO do cartão.
-  - Gradiente rico via `resolve_card_gradient_colors(cartao)` (2 ou 3 cores).
+  - Gradiente fosco escuro via `resolve_card_gradient_colors(cartao)` (2 ou 3 cores).
   - Contraste automático WCAG via `get_card_foreground_colors(colors)`.
-  - Compatível com Dark Mode, Light Mode, privacidade (`R$ ••••`), preview ao vivo
-    no modal e dados legados (sem cor_secundaria, ultimos_digitos ou conta_id).
-  - Blindagem total Anti-Gray-Box: dimensões explícitas e finitas, ProgressBar
-    estritamente clamped em [0.0, 1.0], zero None em controls.
+  - Suporta `width=None` (preenche 100% de coluna proporcional `expand=1`) e
+    `width` explícito (ex.: `width=320.0` no preview do modal), com `height=172.0`.
+  - Chip EMV metálico discreto + `CONTACTLESS_OUTLINED` limpo (sem círculo sólido).
+  - Bandeira Mastercard (2 círculos sobrepostos em `ft.Stack`) e VISA estilizada.
+  - Blindagem total Anti-Gray-Box e ZERO literais hex de 8 dígitos.
 =============================================================================
 """
 from __future__ import annotations
@@ -50,23 +51,23 @@ def _safe_day(value, default: int = 10) -> int:
 
 
 def _build_emv_chip(fg: dict) -> ft.Container:
-    """Chip EMV minimalista construído com controles puros Flet 1.0.1."""
-    chip_fill = T.cor_com_opacidade(fg["chip_bg"], 0.28)
+    """Chip EMV retangular metálico translúcido discreto (puro Flet 1.0.1)."""
+    chip_fill = T.cor_com_opacidade(fg["chip_bg"], 0.24)
     chip_line = fg["chip_border"]
     return ft.Container(
-        width=32,
-        height=22,
+        width=30,
+        height=20,
         border_radius=5,
         bgcolor=chip_fill,
         border=T.borda(1, chip_line),
-        padding=T.pad(h=4, v=3),
+        padding=T.pad(h=3, v=2),
         content=ft.Column(
-            spacing=3,
+            spacing=2,
             alignment=ft.MainAxisAlignment.CENTER,
             controls=[
                 ft.Container(height=1, bgcolor=chip_line),
                 ft.Row(
-                    spacing=4,
+                    spacing=3,
                     controls=[
                         ft.Container(width=7, height=5, border_radius=1, border=T.borda(0.8, chip_line)),
                         ft.Container(width=11, height=5, border_radius=1, border=T.borda(0.8, chip_line)),
@@ -79,32 +80,30 @@ def _build_emv_chip(fg: dict) -> ft.Container:
 
 
 def _build_bandeira_widget(bandeira: str | None, fg: dict) -> ft.Control | None:
-    """Wordmark minimalista da bandeira (ou círculos Mastercard como no Stitch)."""
+    """Wordmark minimalista da bandeira (Mastercard em Stack; VISA italic bold)."""
     chave = str(bandeira or "").strip().lower()
     if chave in ("mastercard", "master"):
-        return ft.Container(
+        return ft.Stack(
             width=28,
             height=18,
-            content=ft.Stack(
-                controls=[
-                    ft.Container(
-                        left=0,
-                        top=1,
-                        width=16,
-                        height=16,
-                        border_radius=9999,
-                        bgcolor=T.cor_com_opacidade("#EB001B", 0.90),
-                    ),
-                    ft.Container(
-                        left=10,
-                        top=1,
-                        width=16,
-                        height=16,
-                        border_radius=9999,
-                        bgcolor=T.cor_com_opacidade("#F79E1B", 0.90),
-                    ),
-                ],
-            ),
+            controls=[
+                ft.Container(
+                    left=0,
+                    top=0,
+                    width=18,
+                    height=18,
+                    border_radius=9999,
+                    bgcolor="#EB001B,0.88",
+                ),
+                ft.Container(
+                    left=10,
+                    top=0,
+                    width=18,
+                    height=18,
+                    border_radius=9999,
+                    bgcolor="#F79E1B,0.88",
+                ),
+            ],
         )
 
     wordmark = get_bandeira_wordmark(chave)
@@ -114,10 +113,11 @@ def _build_bandeira_widget(bandeira: str | None, fg: dict) -> ft.Control | None:
     is_visa = chave == "visa"
     return ft.Text(
         wordmark,
-        size=13 if is_visa else 12,
+        size=13.5 if is_visa else 12,
         weight=ft.FontWeight.W_800 if is_visa else ft.FontWeight.W_700,
         italic=is_visa,
         color=fg["primary"],
+        style=ft.TextStyle(letter_spacing=0.8) if is_visa else None,
         max_lines=1,
         overflow=ft.TextOverflow.CLIP,
     )
@@ -128,16 +128,16 @@ def _build_card_shadow(is_dark: bool) -> list[ft.BoxShadow]:
         return [
             ft.BoxShadow(
                 spread_radius=0,
-                blur_radius=16,
-                color=T.cor_com_opacidade("#000000", 0.34),
-                offset=ft.Offset(0, 6),
+                blur_radius=12,
+                color="#000000,0.28",
+                offset=ft.Offset(0, 4),
             )
         ]
     return [
         ft.BoxShadow(
             spread_radius=0,
             blur_radius=14,
-            color=T.cor_com_opacidade("#0F172A", 0.14),
+            color="#0F172A,0.16",
             offset=ft.Offset(0, 5),
         )
     ]
@@ -153,8 +153,8 @@ def _format_pill_text(
         return f"★ Melhor hoje · Vence {dia_vencimento:02d}"
     conta_limpa = (conta_nome or "").strip()
     if conta_limpa:
-        if len(conta_limpa) > 14:
-            conta_limpa = conta_limpa[:13].rstrip() + "…"
+        if len(conta_limpa) > 12:
+            conta_limpa = conta_limpa[:11].rstrip() + "…"
         return f"Conta {conta_limpa} · Vence {dia_vencimento:02d}"
     return f"Vence dia {dia_vencimento:02d}"
 
@@ -162,8 +162,8 @@ def _format_pill_text(
 def build_physical_card(
     cartao: dict,
     *,
-    width: float = 356.0,
-    height: float = 198.0,
+    width: float | None = None,
+    height: float = 172.0,
     fatura_atual: float | None = None,
     conta_nome: str | None = None,
     is_best_card: bool = False,
@@ -177,22 +177,13 @@ def build_physical_card(
     on_open_fatura: Callable[[dict], None] | None = None,
 ) -> ft.Container:
     """
-    Constrói o Cartão Físico Minimalista DemBase (Flet 1.0.1).
-
-    Parâmetros:
-      - `cartao`: dict com dados do cartão (compatível com dados legados).
-      - `width`, `height`: dimensões explícitas e finitas (Anti-Gray-Box).
-      - `fatura_atual`: override opcional do valor da fatura atual; se None,
-        lê `cartao.get("fatura_atual")` ou calcula `max(0, limite_total - limite_disponivel)`.
-      - `conta_nome`: nome da conta bancária vinculada (opcional).
-      - `is_best_card`: destaca pílula `★ Melhor hoje · Vence XX`.
-      - `ocultar_valores`: aplica máscara `R$ ••••` (Olhinho de privacidade).
-      - `preview_mode`: desabilita cliques e oculta menu `•••` (ideal para o modal).
-      - `on_click`, `on_edit`, `on_delete`, `on_open_fatura`: callbacks de ação.
+    Constrói o Cartão Físico Minimalista DemBase (Flet 1.0.1) em escala compacta
+    calibrada para 1280px–1366px (`height=172.0`, `width=None` para colunas
+    proporcionais `expand=1`, ou `width` explícito no preview do modal).
     """
     card_data = cartao if isinstance(cartao, dict) else {}
-    card_w = _safe_dim(width, 356.0)
-    card_h = _safe_dim(height, 198.0)
+    card_w = _safe_dim(width, 320.0) if width is not None else None
+    card_h = _safe_dim(height, 172.0)
     dark_mode = T.IS_DARK if is_dark is None else bool(is_dark)
 
     gradient_colors = resolve_card_gradient_colors(card_data)
@@ -234,11 +225,11 @@ def build_physical_card(
     def _fmt_money(val: float) -> str:
         return "R$ ••••" if ocultar_valores else formatar_moeda(val)
 
-    # ── TOPO: Chip + Contactless + Nome/4 dígitos (esq) | Bandeira + Menu (dir)
+    # ── TOPO: Chip EMV + Contactless Outlined (sem círculo sólido) + Nome/4 dígitos
     name_column_controls: list[ft.Control] = [
         ft.Text(
             nome,
-            size=15,
+            size=14,
             weight=ft.FontWeight.W_600,
             color=fg["primary"],
             max_lines=1,
@@ -249,23 +240,26 @@ def build_physical_card(
         name_column_controls.append(
             ft.Text(
                 f"•••• {ultimos}",
-                size=11,
+                size=10.5,
                 weight=ft.FontWeight.W_600,
                 color=fg["secondary"],
                 max_lines=1,
             )
         )
 
+    contactless_icon = getattr(ft.Icons, "CONTACTLESS_OUTLINED", ft.Icons.WIFI)
+    contactless_color = "#0F172A,0.45" if fg["is_light"] else "#FFFFFF,0.45"
+
     top_left = ft.Row(
-        spacing=8,
+        spacing=7,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         expand=True,
         controls=[
             _build_emv_chip(fg),
             ft.Icon(
-                ft.Icons.CONTACTLESS_ROUNDED,
-                size=16,
-                color=T.cor_com_opacidade(fg["icon"], 0.78),
+                contactless_icon,
+                size=14,
+                color=contactless_color,
             ),
             ft.Column(
                 spacing=1,
@@ -327,8 +321,8 @@ def build_physical_card(
             top_right_controls.append(
                 ft.PopupMenuButton(
                     icon=ft.Icons.MORE_HORIZ_ROUNDED,
-                    icon_size=18,
-                    icon_color=T.cor_com_opacidade(fg["icon"], 0.82),
+                    icon_size=17,
+                    icon_color=T.cor_com_opacidade(fg["icon"], 0.78),
                     tooltip="Opções do cartão",
                     padding=T.pad(all_=2),
                     items=menu_items,
@@ -336,7 +330,7 @@ def build_physical_card(
             )
 
     top_row = ft.Row(
-        spacing=8,
+        spacing=6,
         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         controls=[
@@ -359,13 +353,14 @@ def build_physical_card(
     )
 
     middle_row = ft.Row(
-        spacing=8,
+        spacing=6,
         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         vertical_alignment=ft.CrossAxisAlignment.END,
         controls=[
             ft.Column(
-                spacing=2,
+                spacing=1,
                 tight=True,
+                expand=True,
                 controls=[
                     ft.Text(
                         "FATURA ATUAL",
@@ -385,13 +380,13 @@ def build_physical_card(
                 ],
             ),
             ft.Container(
-                padding=T.pad(h=10, v=4),
+                padding=T.pad(h=9, v=3),
                 border_radius=9999,
                 bgcolor=fg["pill_bg"],
                 border=T.borda(1, fg["pill_border"]),
                 content=ft.Text(
                     pill_text,
-                    size=11,
+                    size=10.5,
                     weight=ft.FontWeight.W_600,
                     color=fg["primary"],
                     max_lines=1,
@@ -404,14 +399,14 @@ def build_physical_card(
     # ── BASE INTEGRADA: Barra de limite + Disp / Limite
     progress_bar = ft.ProgressBar(
         value=uso_ratio,
-        bar_height=6,
+        bar_height=5,
         color=bar_color,
         bgcolor=fg["track_bg"],
         border_radius=9999,
     )
 
     bottom_labels = ft.Row(
-        spacing=8,
+        spacing=6,
         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
         controls=[
@@ -435,7 +430,7 @@ def build_physical_card(
     )
 
     bottom_section = ft.Column(
-        spacing=6,
+        spacing=5,
         tight=True,
         controls=[progress_bar, bottom_labels],
     )
@@ -446,17 +441,19 @@ def build_physical_card(
         else None
     )
 
+    card_border_color = fg["card_border"] if fg["is_light"] else "#FFFFFF,0.14"
+
     return ft.Container(
         width=card_w,
         height=card_h,
         border_radius=18,
-        padding=T.pad(h=18, v=16),
+        padding=ft.Padding.symmetric(horizontal=16, vertical=14),
         gradient=ft.LinearGradient(
             begin=ft.Alignment(-1.0, -1.0),
             end=ft.Alignment(1.0, 1.0),
             colors=gradient_colors,
         ),
-        border=T.borda(1, fg["card_border"]),
+        border=T.borda(1, card_border_color),
         shadow=_build_card_shadow(dark_mode),
         ink=click_handler is not None,
         on_click=click_handler,
@@ -468,7 +465,7 @@ def build_physical_card(
             "uso_ratio": uso_ratio,
         },
         content=ft.Column(
-            spacing=10,
+            spacing=8,
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             controls=[top_row, middle_row, bottom_section],
         ),
