@@ -60,7 +60,7 @@ from core.theme import (
 )
 from views.cartoes_view import calcular_melhor_cartao
 from views.contas_view import CORES_PRESET, LABELS_TIPOS_CONTA, TIPOS_CONTA_OPCOES
-from views.shell_view import criar_shell
+from views.shell_view import criar_shell, is_mobile_contas_cartoes
 from views.widgets.cartao_modal import abrir_modal_cartao
 from views.widgets.horizontal_carousel import create_paginated_carousel
 from views.widgets.physical_card import build_physical_card
@@ -109,12 +109,12 @@ def _primary_solid_colors(tk: dict[str, Any]) -> tuple[str, str]:
 
 
 def contar_cartoes_por_conta(cartoes: list[dict] | None) -> dict[str, int]:
-    """Retorna {conta_id: qtd_cartoes_vinculados} considerando conta_id e conta_debito_id."""
+    """Retorna {conta_id: qtd_cartoes_vinculados} considerando conta_id, conta_debito_id e conta_pagamento_id."""
     contagem: dict[str, int] = {}
     for c in (cartoes or []):
         if not isinstance(c, dict):
             continue
-        cid = c.get("conta_id") or c.get("conta_debito_id")
+        cid = c.get("conta_id") or c.get("conta_debito_id") or c.get("conta_pagamento_id")
         if cid:
             chave = str(cid)
             contagem[chave] = contagem.get(chave, 0) + 1
@@ -220,7 +220,7 @@ def filtrar_cartoes_por_aba(
         if not isinstance(c, dict):
             continue
         if conta_id_filtro:
-            c_conta = str(c.get("conta_id") or c.get("conta_debito_id") or "")
+            c_conta = str(c.get("conta_id") or c.get("conta_debito_id") or c.get("conta_pagamento_id") or "")
             if c_conta != str(conta_id_filtro):
                 continue
         base.append(c)
@@ -314,20 +314,24 @@ def build_contas_cartoes_content(
     conta_filtro_id: str | None = None,
     mes: int | None = None,
     ano: int | None = None,
+    hoje: date | None = None,
     is_dark: bool = True,
     is_mobile_view: bool = False,
     ocultar_valores: bool = False,
     is_loading: bool = False,
     viewport_width: float | None = None,
+    bottom_padding: float = 96.0,
     on_nova_conta: Callable | None = None,
     on_novo_cartao: Callable | None = None,
     on_click_conta_extrato: Callable[[dict], None] | None = None,
+    on_transferir_conta: Callable[[dict], None] | None = None,
     on_editar_conta: Callable[[dict], None] | None = None,
     on_ajustar_saldo_conta: Callable[[dict], None] | None = None,
     on_excluir_conta: Callable[[dict], None] | None = None,
     on_filtrar_por_conta: Callable[[str | None], None] | None = None,
     on_mudar_aba_cartoes: Callable[[str], None] | None = None,
     on_click_cartao: Callable[[dict], None] | None = None,
+    on_lancar_despesa_cartao: Callable[[dict], None] | None = None,
     on_editar_cartao: Callable[[dict], None] | None = None,
     on_excluir_cartao: Callable[[dict], None] | None = None,
     on_click_kpi_contas: Callable | None = None,
@@ -341,6 +345,42 @@ def build_contas_cartoes_content(
       - Zero expand=True ou ListView sem height finito dentro de scroll vertical
       - Zero None em controls
     """
+    if is_mobile_view:
+        from views.widgets.contas_cartoes_mobile import build_contas_cartoes_mobile_content
+
+        return build_contas_cartoes_mobile_content(
+            contas=contas,
+            cartoes=cartoes,
+            faturas=faturas,
+            resumo_contas=resumo_contas,
+            resumo_cartoes=resumo_cartoes,
+            aba_cartoes=aba_cartoes,
+            conta_filtro_id=conta_filtro_id,
+            mes=mes,
+            ano=ano,
+            hoje=hoje,
+            is_dark=is_dark,
+            ocultar_valores=ocultar_valores,
+            is_loading=is_loading,
+            viewport_width=viewport_width,
+            bottom_padding=bottom_padding,
+            on_nova_conta=on_nova_conta,
+            on_novo_cartao=on_novo_cartao,
+            on_click_conta_extrato=on_click_conta_extrato,
+            on_transferir_conta=on_transferir_conta,
+            on_editar_conta=on_editar_conta,
+            on_ajustar_saldo_conta=on_ajustar_saldo_conta,
+            on_excluir_conta=on_excluir_conta,
+            on_filtrar_por_conta=on_filtrar_por_conta,
+            on_mudar_aba_cartoes=on_mudar_aba_cartoes,
+            on_click_cartao=on_click_cartao,
+            on_lancar_despesa_cartao=on_lancar_despesa_cartao,
+            on_editar_cartao=on_editar_cartao,
+            on_excluir_cartao=on_excluir_cartao,
+            on_click_kpi_contas=on_click_kpi_contas,
+            on_click_kpi_faturas=on_click_kpi_faturas,
+            on_click_kpi_mov=on_click_kpi_mov,
+        )
     tk = T.get_desktop_tokens(is_dark)
     sombra = tk.get("card_shadow")
     btn_pri_bg, btn_pri_fg = _primary_solid_colors(tk)
@@ -1836,7 +1876,7 @@ def criar_view_contas_cartoes(
     ctx: ReportContext | None = None,
     secao_foco: str | None = None,
 ) -> ft.View:
-    mobile = is_mobile(page)
+    mobile = is_mobile_contas_cartoes(page)
     tk_init = T.get_desktop_tokens(page)
     is_dark_atual = [bool(tk_init["is_dark"])]
     ocultar_valores = [storage.obter_modo_privacidade(page)]
@@ -1991,6 +2031,72 @@ def criar_view_contas_cartoes(
             on_saved=_ao_salvar_cartao,
         )
 
+    def _ao_salvar_lancamento_unificado():
+        _invalidar_caches_unificados(page)
+        carregar_dados(inicial=False, forcar=True)
+
+    def _abrir_transferencia_conta(conta: dict):
+        cid = str((conta or {}).get("id") or "").strip()
+        if not cid:
+            return
+        from views.widgets.lancamento_sheet import abrir_lancamento, abrir_lancamento_async
+
+        loop_check = getattr(page, "loop", None)
+        eh_loop_ativo = (
+            isinstance(loop_check, asyncio.AbstractEventLoop)
+            and loop_check.is_running()
+            and hasattr(page, "run_task")
+        )
+        if eh_loop_ativo:
+            async def _abrir_async():
+                await abrir_lancamento_async(
+                    page,
+                    tipo_inicial="Transferencia",
+                    conta_inicial=cid,
+                    conta_origem_id=cid,
+                    on_saved=_ao_salvar_lancamento_unificado,
+                )
+
+            page.run_task(_abrir_async)
+        else:
+            abrir_lancamento(
+                page,
+                tipo_inicial="Transferencia",
+                conta_inicial=cid,
+                conta_origem_id=cid,
+                on_saved=_ao_salvar_lancamento_unificado,
+            )
+
+    def _abrir_despesa_cartao(cartao: dict):
+        kid = str((cartao or {}).get("id") or "").strip()
+        if not kid:
+            return
+        from views.widgets.lancamento_sheet import abrir_lancamento, abrir_lancamento_async
+
+        loop_check = getattr(page, "loop", None)
+        eh_loop_ativo = (
+            isinstance(loop_check, asyncio.AbstractEventLoop)
+            and loop_check.is_running()
+            and hasattr(page, "run_task")
+        )
+        if eh_loop_ativo:
+            async def _abrir_async():
+                await abrir_lancamento_async(
+                    page,
+                    tipo_inicial="Despesa",
+                    cartao_inicial=kid,
+                    on_saved=_ao_salvar_lancamento_unificado,
+                )
+
+            page.run_task(_abrir_async)
+        else:
+            abrir_lancamento(
+                page,
+                tipo_inicial="Despesa",
+                cartao_inicial=kid,
+                on_saved=_ao_salvar_lancamento_unificado,
+            )
+
     # ── Renderização reativa ─────────────────────────────────────────────────
     def _sincronizar_viewport_carrosseis() -> None:
         novo_vw = calcular_viewport_width(page, mobile)
@@ -2022,15 +2128,18 @@ def criar_view_contas_cartoes(
             ocultar_valores=ocultar_valores[0],
             is_loading=bool(estado_dados["loading"]),
             viewport_width=calcular_viewport_width(page, mobile),
+            bottom_padding=16.0 if mobile else 96.0,
             on_nova_conta=lambda: abrir_modal_conta(None, modo_ajuste=False),
             on_novo_cartao=lambda: _abrir_modal_cartao_unificado(None),
             on_click_conta_extrato=lambda c: ir_conta(page, str(c.get("id") or "")) if c.get("id") else None,
+            on_transferir_conta=_abrir_transferencia_conta,
             on_editar_conta=lambda c: abrir_modal_conta(c, modo_ajuste=False),
             on_ajustar_saldo_conta=lambda c: abrir_modal_conta(c, modo_ajuste=True),
             on_excluir_conta=confirmar_exclusao_conta,
             on_filtrar_por_conta=_ao_filtrar_por_conta,
             on_mudar_aba_cartoes=_ao_mudar_aba_cartoes,
             on_click_cartao=lambda c: ir_cartao(page, str(c.get("id") or "")) if c.get("id") else None,
+            on_lancar_despesa_cartao=_abrir_despesa_cartao,
             on_editar_cartao=_abrir_modal_cartao_unificado,
             on_excluir_cartao=confirmar_exclusao_cartao,
             on_click_kpi_contas=lambda: ir_relatorio_lancamentos(page, origem="contas"),
@@ -2194,10 +2303,10 @@ def criar_view_contas_cartoes(
         on_periodo_change=_on_periodo,
         on_perfil_change=_on_perfil_change,
         on_privacy_change=_on_privacy_change,
-        on_lancamento_saved=lambda: carregar_dados(inicial=False, forcar=True),
+        on_lancamento_saved=_ao_salvar_lancamento_unificado,
     )
 
-    # Sincroniza viewport_width dos SmoothHorizontalCarousel ao redimensionar a janela
+    # Sincroniza viewport_width dos carrosseis e alternancia Mobile (<1024) <-> Desktop (>=1024)
     _tok_view = nav_guard.capturar(page)
     _prev_on_resize = getattr(page, "on_resize", None)
 
@@ -2208,6 +2317,14 @@ def criar_view_contas_cartoes(
             except Exception:
                 pass
         if nav_guard.vigente(page, _tok_view):
+            if is_mobile_contas_cartoes(page) != mobile:
+                fn_reb = getattr(page, "_reconstruir_rota", None)
+                if callable(fn_reb):
+                    try:
+                        fn_reb(forcar_rebuild=True)
+                        return
+                    except Exception:
+                        pass
             _sincronizar_viewport_carrosseis()
 
     try:

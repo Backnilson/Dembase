@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import calendar
+import math
 
 import flet as ft
 
@@ -208,6 +209,24 @@ def sincronizar_shell_privacidade(page: ft.Page) -> None:
 
 
 
+def is_mobile_contas_cartoes(page: ft.Page | None) -> bool:
+    """
+    Retorna True para telas abaixo de 1024px (Mobile/Tablet) na tela unificada
+    Contas & Cartões, preservando intacto o Desktop (>= 1024px) e o breakpoint
+    global MOBILE_BREAKPOINT = 768 das demais telas.
+    """
+    if is_mobile(page):
+        return True
+    raw_w = getattr(page, "width", None)
+    if raw_w is None:
+        return False
+    try:
+        largura = float(raw_w)
+        return math.isfinite(largura) and 0 < largura < 1024.0
+    except (TypeError, ValueError):
+        return False
+
+
 def criar_shell(
 
     page: ft.Page,
@@ -245,7 +264,11 @@ def criar_shell(
 
     setup_responsive_resize(page)
 
-    mobile = is_mobile(page)
+    rota_limpa_shell = str(rota_efetiva or rota_ativa or "").split("?", 1)[0].rstrip("/") or ROTA_DASHBOARD
+    eh_rota_cc = (not mostrar_voltar) and (
+        rota_limpa_shell in (ROTA_CONTAS_CARTOES, ROTA_CONTAS, ROTA_CARTOES)
+    )
+    mobile = is_mobile_contas_cartoes(page) if eh_rota_cc else is_mobile(page)
     extra_large = is_extra_large(page)
     tokens_m = T.obter_tokens_tema(page) if mobile else None
     tk_desk = T.get_desktop_tokens(page) if not mobile else None
@@ -336,6 +359,13 @@ def criar_shell(
             return f"{_MESES_PT[m - 1]} de {a}"
         return f"{m}/{a}"
 
+    def _formatar_subtitulo_mes_ano_mobile() -> str:
+        m = estado_p.get("mes") or date.today().month
+        a = estado_p.get("ano") or date.today().year
+        if isinstance(m, int) and 1 <= m <= 12:
+            return f"{_MESES_PT[m - 1]} {a}"
+        return f"{m}/{a}"
+
     _label_periodo_inicial = _formatar_label_periodo()
     txt_mes_ano = ft.Text(
 
@@ -369,6 +399,20 @@ def criar_shell(
         else None
     )
 
+    txt_subtitulo_mobile_cc = (
+        ft.Text(
+            _formatar_subtitulo_mes_ano_mobile(),
+            data="mobile_topbar_subtitle",
+            color=tokens_m["TEXT_MUTED"],
+            size=12,
+            weight=ft.FontWeight.W_400,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+        )
+        if (mobile and eh_rota_cc)
+        else None
+    )
+
 
 
     def _atualizar_label_periodo_externo():
@@ -381,6 +425,8 @@ def criar_shell(
         txt_mes_ano.value = novo_lbl
         if mobile:
             txt_mes_ano.width = 76 if len(novo_lbl) > 9 else None
+            if txt_subtitulo_mobile_cc is not None:
+                txt_subtitulo_mobile_cc.value = _formatar_subtitulo_mes_ano_mobile()
         elif txt_subtitulo_desktop is not None:
             txt_subtitulo_desktop.value = _formatar_subtitulo_mes_ano()
 
@@ -389,6 +435,8 @@ def criar_shell(
             txt_mes_ano.update()
             if txt_subtitulo_desktop is not None:
                 txt_subtitulo_desktop.update()
+            if txt_subtitulo_mobile_cc is not None:
+                txt_subtitulo_mobile_cc.update()
 
         except Exception:
 
@@ -414,6 +462,8 @@ def criar_shell(
         txt_mes_ano.value = novo_lbl
         if mobile:
             txt_mes_ano.width = 76 if len(novo_lbl) > 9 else None
+            if txt_subtitulo_mobile_cc is not None:
+                txt_subtitulo_mobile_cc.value = _formatar_subtitulo_mes_ano_mobile()
         elif txt_subtitulo_desktop is not None:
             txt_subtitulo_desktop.value = _formatar_subtitulo_mes_ano()
 
@@ -741,7 +791,11 @@ def criar_shell(
         "0",
         size=9.5,
         weight=ft.FontWeight.BOLD,
-        color=tokens_m["ON_SECONDARY"] if mobile else tk_desk["on_secondary"],
+        color=(
+            ("#FFFFFF" if not tokens_m["IS_DARK"] else tokens_m["ON_SECONDARY"])
+            if (mobile and eh_rota_cc)
+            else (tokens_m["ON_SECONDARY"] if mobile else tk_desk["on_secondary"])
+        ),
         text_align=ft.TextAlign.CENTER,
     )
     badge_inbox = ft.Container(
@@ -836,7 +890,7 @@ def criar_shell(
                 pass
 
     async def _abrir_inbox(_=None):
-        if is_mobile(page):
+        if mobile or is_mobile(page):
             from core.nav import ir_notificacoes
             ir_notificacoes(page)
             return
@@ -1113,33 +1167,266 @@ def criar_shell(
         btn_sininho.clip_behavior = ft.ClipBehavior.NONE
         btn_sininho.controls = [btn_sininho_box_mobile, badge_inbox]
 
-        # Top Bar Mobile compacta: exatamente os 5 elementos em 1 linha sem overflow (360px+)
-        top_bar_mobile = ft.Container(
-            data="topbar_mobile",
-            bgcolor=tokens_m["BG"],
-            border=ft.Border(bottom=ft.BorderSide(1, T.cor_com_opacidade(tokens_m["BORDER"], 0.6))),
-            padding=pad(h=12, v=10),
-            content=ft.Row(
+        if eh_rota_cc:
+            # Top Bar Mobile dedicada de Contas & Cartões (2 linhas enxutas — Dark & Light Stitch)
+            priv_m_init = storage.obter_modo_privacidade(page)
+            icon_priv_mobile = ft.Icon(
+                ft.Icons.VISIBILITY_OFF_OUTLINED if priv_m_init else ft.Icons.VISIBILITY_OUTLINED,
+                color=tokens_m["PRIMARY"] if priv_m_init else tokens_m["TEXT_MUTED"],
+                size=18,
+            )
+
+            def _atualizar_icone_privacidade_mobile():
+                oculto_atual = storage.obter_modo_privacidade(page)
+                icon_priv_mobile.icon = (
+                    ft.Icons.VISIBILITY_OFF_OUTLINED
+                    if oculto_atual
+                    else ft.Icons.VISIBILITY_OUTLINED
+                )
+                icon_priv_mobile.color = (
+                    tokens_m["PRIMARY"] if oculto_atual else tokens_m["TEXT_MUTED"]
+                )
+                btn_privacidade_mobile.tooltip = (
+                    "Exibir valores" if oculto_atual else "Ocultar valores"
+                )
+                try:
+                    btn_privacidade_mobile.update()
+                except Exception:
+                    try:
+                        page.update()
+                    except Exception:
+                        pass
+
+            page._shell_atualizar_privacidade = _atualizar_icone_privacidade_mobile
+
+            def _ao_clicar_privacidade_mobile(_=None):
+                novo_oculto = storage.alternar_modo_privacidade(page)
+                _atualizar_icone_privacidade_mobile()
+                if callable(on_privacy_change):
+                    try:
+                        on_privacy_change(novo_oculto)
+                        return
+                    except TypeError:
+                        on_privacy_change()
+                        return
+                    except Exception as ex_pm:
+                        print(f"[ShellView] Erro em on_privacy_change mobile: {ex_pm}")
+                hook_m = getattr(page, "_shell_on_privacy_change", None)
+                if callable(hook_m):
+                    try:
+                        hook_m(novo_oculto)
+                        return
+                    except TypeError:
+                        hook_m()
+                        return
+                    except Exception as ex_hm:
+                        print(f"[ShellView] Erro em _shell_on_privacy_change mobile: {ex_hm}")
+                from core.router import reconstruir_rota_atual
+                reconstruir_rota_atual(page)
+
+            btn_privacidade_mobile = ft.Container(
+                data="mobile_btn_privacidade",
+                width=34,
+                height=34,
+                border_radius=T.RADIUS_SM,
+                bgcolor=tokens_m["SURFACE"],
+                border=borda(1, tokens_m["BORDER"]),
+                alignment=ft.Alignment(0, 0),
+                ink=True,
+                tooltip="Exibir valores" if priv_m_init else "Ocultar valores",
+                on_click=_ao_clicar_privacidade_mobile,
+                content=icon_priv_mobile,
+            )
+
+            eh_dark_m = bool(tokens_m["IS_DARK"])
+
+            async def _ao_alternar_tema_mobile(_=None):
+                await T.alternar_tema_sessao(page)
+
+            btn_tema_mobile = ft.Container(
+                data="mobile_btn_tema",
+                width=34,
+                height=34,
+                border_radius=T.RADIUS_SM,
+                bgcolor=tokens_m["SURFACE"],
+                border=borda(1, tokens_m["BORDER"]),
+                alignment=ft.Alignment(0, 0),
+                ink=True,
+                tooltip="Alternar para tema claro" if eh_dark_m else "Alternar para tema escuro",
+                on_click=_ao_alternar_tema_mobile,
+                content=ft.Icon(
+                    ft.Icons.LIGHT_MODE_OUTLINED if eh_dark_m else ft.Icons.DARK_MODE_OUTLINED,
+                    color=tokens_m["TEXT_MUTED"],
+                    size=18,
+                ),
+            )
+
+            btn_sininho_box_mobile.width = 34
+            btn_sininho_box_mobile.height = 34
+            btn_sininho_box_mobile.border_radius = T.RADIUS_SM
+            btn_sininho.width = 34
+            btn_sininho.height = 34
+
+            logo_mobile_cc = ft.Container(
+                data="mobile_topbar_logo",
+                width=32,
+                height=32,
+                border_radius=T.RADIUS_SM,
+                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                alignment=ft.Alignment(0, 0),
+                content=ft.Image(
+                    src="icons/icon-192.png",
+                    width=32,
+                    height=32,
+                    fit=ft.BoxFit.CONTAIN,
+                    border_radius=T.RADIUS_SM,
+                ),
+            )
+
+            linha1_topbar_cc = ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=6,
+                spacing=8,
                 controls=[
                     ft.Row(
-                        spacing=6,
-                        tight=True,
+                        spacing=10,
+                        expand=True,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        controls=[btn_hamburguer_ou_voltar, seletor_perfil_mobile],
+                        controls=[
+                            logo_mobile_cc,
+                            ft.Column(
+                                spacing=0,
+                                tight=True,
+                                expand=True,
+                                controls=[
+                                    ft.Text(
+                                        titulo or "Contas & Cartões",
+                                        data="mobile_topbar_title",
+                                        size=16,
+                                        weight=ft.FontWeight.W_600,
+                                        color=tokens_m["TEXT_PRIMARY"],
+                                        max_lines=1,
+                                        overflow=ft.TextOverflow.ELLIPSIS,
+                                    ),
+                                    txt_subtitulo_mobile_cc,
+                                ],
+                            ),
+                        ],
                     ),
-                    seletor_mes_mobile,
                     ft.Row(
                         spacing=6,
                         tight=True,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        controls=[btn_mic_stitch, btn_sininho],
+                        controls=[btn_privacidade_mobile, btn_tema_mobile, btn_sininho],
                     ),
                 ],
-            ),
-        )
+            )
+
+            seletor_mes_cc_mobile = ft.Container(
+                data="topbar_seletor_mes_mobile_cc",
+                height=32,
+                bgcolor=tokens_m["SURFACE"],
+                border=borda(1, tokens_m["BORDER"]),
+                border_radius=T.RADIUS_FULL,
+                padding=pad(h=4, v=0),
+                alignment=ft.Alignment(0, 0),
+                content=ft.Row(
+                    spacing=2,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[
+                        ft.Container(
+                            data="mobile_mes_anterior",
+                            width=24,
+                            height=24,
+                            border_radius=T.RADIUS_FULL,
+                            alignment=ft.Alignment(0, 0),
+                            ink=True,
+                            tooltip="Mês anterior",
+                            on_click=lambda _: _passo_periodo(-1),
+                            content=ft.Icon(
+                                ft.Icons.CHEVRON_LEFT_ROUNDED,
+                                color=tokens_m["TEXT_MUTED"],
+                                size=16,
+                            ),
+                        ),
+                        ft.Container(
+                            data="mobile_mes_label",
+                            padding=pad(h=6, v=2),
+                            border_radius=T.RADIUS_FULL,
+                            ink=True,
+                            tooltip="Selecionar mês ou período",
+                            on_click=_abrir_modal_periodo,
+                            content=txt_mes_ano,
+                        ),
+                        ft.Container(
+                            data="mobile_mes_proximo",
+                            width=24,
+                            height=24,
+                            border_radius=T.RADIUS_FULL,
+                            alignment=ft.Alignment(0, 0),
+                            ink=True,
+                            tooltip="Próximo mês",
+                            on_click=lambda _: _passo_periodo(1),
+                            content=ft.Icon(
+                                ft.Icons.CHEVRON_RIGHT_ROUNDED,
+                                color=tokens_m["TEXT_MUTED"],
+                                size=16,
+                            ),
+                        ),
+                    ],
+                ),
+            )
+
+            linha2_topbar_cc = ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=8,
+                controls=[
+                    seletor_perfil_mobile,
+                    seletor_mes_cc_mobile,
+                ],
+            )
+
+            top_bar_mobile = ft.Container(
+                data="topbar_mobile",
+                bgcolor=tokens_m["BG"],
+                border=ft.Border(bottom=ft.BorderSide(1, T.cor_com_opacidade(tokens_m["BORDER"], 0.7))),
+                padding=pad(left=16, right=16, top=12, bottom=8),
+                content=ft.Column(
+                    spacing=8,
+                    tight=True,
+                    controls=[linha1_topbar_cc, linha2_topbar_cc],
+                ),
+            )
+        else:
+            # Top Bar Mobile compacta: exatamente os 5 elementos em 1 linha sem overflow (360px+)
+            top_bar_mobile = ft.Container(
+                data="topbar_mobile",
+                bgcolor=tokens_m["BG"],
+                border=ft.Border(bottom=ft.BorderSide(1, T.cor_com_opacidade(tokens_m["BORDER"], 0.6))),
+                padding=pad(h=12, v=10),
+                content=ft.Row(
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=6,
+                    controls=[
+                        ft.Row(
+                            spacing=6,
+                            tight=True,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            controls=[btn_hamburguer_ou_voltar, seletor_perfil_mobile],
+                        ),
+                        seletor_mes_mobile,
+                        ft.Row(
+                            spacing=6,
+                            tight=True,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            controls=[btn_mic_stitch, btn_sininho],
+                        ),
+                    ],
+                ),
+            )
 
         # 3. Bottom Navigation Bar Stitch (4 abas + FAB central circular verde)
         fab = ft.FloatingActionButton(
@@ -1154,25 +1441,47 @@ def criar_shell(
 
         notch_shape = ft.CircularRectangleNotchShape()
 
-        def _tab_bottom(rota: str, icone_ativo, icone_inativo, label: str) -> ft.Container:
-            if rota == ROTA_CARTOES:
+        def _tab_bottom(
+            rota: str | None,
+            icone_ativo,
+            icone_inativo,
+            label: str,
+            *,
+            on_click_custom=None,
+            ativo_forcado: bool | None = None,
+        ) -> ft.Container:
+            if ativo_forcado is not None:
+                ativo = ativo_forcado
+            elif rota in (ROTA_CARTOES, ROTA_CONTAS, ROTA_CONTAS_CARTOES):
                 ativo = (
                     rota_ativa in (ROTA_CARTOES, ROTA_CONTAS, ROTA_CONTAS_CARTOES)
                     or str(rota_efetiva or "").startswith("/cartoes")
                     or str(rota_efetiva or "").startswith("/contas")
                 )
-            else:
+            elif rota is not None:
                 ativo = (rota_ativa == rota) or (
                     rota != ROTA_DASHBOARD and str(rota_efetiva or "").startswith(rota + "/")
                 )
+            else:
+                ativo = False
             cor = tokens_m["PRIMARY"] if ativo else tokens_m["TEXT_MUTED"]
-            return ft.Container(
+            cor_lbl = (
+                tokens_m["ON_PRIMARY_CONTAINER"]
+                if (ativo and eh_rota_cc and not tokens_m["IS_DARK"])
+                else cor
+            )
+            click_handler = (
+                on_click_custom
+                if callable(on_click_custom)
+                else (lambda _, r=rota: navegar(page, r) if (r and rota_efetiva != r) else None)
+            )
+            ctrl_tab = ft.Container(
                 data=f"bottom_tab_{label.lower()}",
                 expand=1,
                 padding=pad(v=4),
                 ink=True,
                 border_radius=T.RADIUS_SM,
-                on_click=lambda _, r=rota: navegar(page, r) if rota_efetiva != r else None,
+                on_click=click_handler,
                 content=ft.Column(
                     spacing=2,
                     horizontal_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1184,12 +1493,45 @@ def criar_shell(
                             label,
                             size=10.5,
                             weight=ft.FontWeight.W_600 if ativo else ft.FontWeight.W_500,
-                            color=cor,
+                            color=cor_lbl,
                             max_lines=1,
                         ),
                     ],
                 ),
             )
+            if callable(on_click_custom):
+                ctrl_tab._dembase_bypass_guard = True
+            return ctrl_tab
+
+        if eh_rota_cc:
+            bottom_nav_controls = [
+                _tab_bottom(ROTA_DASHBOARD, ft.Icons.HOME_ROUNDED, ft.Icons.HOME_OUTLINED, "Início"),
+                _tab_bottom(ROTA_CAIXINHAS, ft.Icons.SAVINGS_ROUNDED, ft.Icons.SAVINGS_OUTLINED, "DemBoxes"),
+                ft.Container(width=56),  # Espaço centralizado para o FAB elevado
+                _tab_bottom(
+                    ROTA_CONTAS_CARTOES,
+                    ft.Icons.CREDIT_CARD_ROUNDED,
+                    ft.Icons.CREDIT_CARD_OUTLINED,
+                    "Contas",
+                    ativo_forcado=True,
+                ),
+                _tab_bottom(
+                    None,
+                    ft.Icons.MENU_ROUNDED,
+                    ft.Icons.MENU_ROUNDED,
+                    "Mais",
+                    on_click_custom=_abrir_drawer_mobile,
+                    ativo_forcado=False,
+                ),
+            ]
+        else:
+            bottom_nav_controls = [
+                _tab_bottom(ROTA_DASHBOARD, ft.Icons.HOME_ROUNDED, ft.Icons.HOME_OUTLINED, "Início"),
+                _tab_bottom(ROTA_CARTOES, ft.Icons.CREDIT_CARD_ROUNDED, ft.Icons.CREDIT_CARD_OUTLINED, "Cartões"),
+                ft.Container(width=56),  # Espaço centralizado para o FAB elevado
+                _tab_bottom(ROTA_CALENDARIO, ft.Icons.CALENDAR_TODAY_ROUNDED, ft.Icons.CALENDAR_TODAY_OUTLINED, "Calendário"),
+                _tab_bottom(ROTA_RELATORIOS, ft.Icons.BAR_CHART_ROUNDED, ft.Icons.BAR_CHART_OUTLINED, "Relatórios"),
+            ]
 
         bottom_appbar = ft.BottomAppBar(
             bgcolor=tokens_m["SURFACE"],
@@ -1199,13 +1541,7 @@ def criar_shell(
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_AROUND,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                controls=[
-                    _tab_bottom(ROTA_DASHBOARD, ft.Icons.HOME_ROUNDED, ft.Icons.HOME_OUTLINED, "Início"),
-                    _tab_bottom(ROTA_CARTOES, ft.Icons.CREDIT_CARD_ROUNDED, ft.Icons.CREDIT_CARD_OUTLINED, "Cartões"),
-                    ft.Container(width=56),  # Espaço centralizado para o FAB elevado
-                    _tab_bottom(ROTA_CALENDARIO, ft.Icons.CALENDAR_TODAY_ROUNDED, ft.Icons.CALENDAR_TODAY_OUTLINED, "Calendário"),
-                    _tab_bottom(ROTA_RELATORIOS, ft.Icons.BAR_CHART_ROUNDED, ft.Icons.BAR_CHART_OUTLINED, "Relatórios"),
-                ],
+                controls=bottom_nav_controls,
             ),
         )
 

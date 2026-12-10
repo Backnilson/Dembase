@@ -511,6 +511,7 @@ def test_zero_hex_8_digitos_nos_modulos_contas_cartoes():
         root / "views" / "widgets" / "physical_card.py",
         root / "views" / "widgets" / "horizontal_carousel.py",
         root / "views" / "widgets" / "cartao_modal.py",
+        root / "views" / "widgets" / "contas_cartoes_mobile.py",
         root / "views" / "contas_cartoes_view.py",
     ]
     achados = []
@@ -1058,4 +1059,569 @@ def test_drag_peek_ativacao_condicional_contas_e_cartoes_e_clique_preservado():
     assert cliques_cartao == ["card-1"]
 
     _auditar_arvore_flet_anti_gray_box(root_ov, "drag_peek_overflow_light")
+
+
+# =============================================================================
+# 8. MOBILE CONTAS & CARTÕES (WIDTH < 1024PX — DARK & LIGHT, DRAG & PEEK,
+#    LISTA VERTICAL, AÇÕES RÁPIDAS, FILTRO VINCULADO, URGÊNCIA, SHELL E E2E)
+# =============================================================================
+
+class _DummySession:
+    def __init__(self) -> None:
+        self._store: dict = {}
+
+    @property
+    def store(self):
+        return self
+
+    def get(self, key: str, default=None):
+        return self._store.get(key, default)
+
+    def set(self, key: str, value) -> None:
+        self._store[key] = value
+
+    def remove(self, key: str) -> None:
+        self._store.pop(key, None)
+
+
+class _DummyPage:
+    def __init__(self, *, width: float = 390.0, is_dark: bool = True) -> None:
+        self.width = width
+        self.height = 844.0
+        self.route = "/contas-cartoes"
+        self.theme_mode = ft.ThemeMode.DARK if is_dark else ft.ThemeMode.LIGHT
+        self.session = _DummySession()
+        self.session.set("preferencia_tema", "dark" if is_dark else "light")
+        self.overlay: list = []
+        self.views: list = []
+        self.loop = None
+        self.on_resize = None
+        self.updated = False
+
+    def update(self) -> None:
+        self.updated = True
+
+    def show_dialog(self, dlg) -> None:
+        self.overlay.append(dlg)
+
+    def pop_dialog(self) -> None:
+        if self.overlay:
+            self.overlay.pop()
+
+
+@pytest.mark.parametrize("is_dark", [True, False])
+def test_mobile_1_conta_largura_total_sem_peek_e_sem_indicador(is_dark):
+    from views.widgets.contas_cartoes_mobile import (
+        MobileBankCarousel,
+        build_contas_cartoes_mobile_content,
+    )
+
+    root = build_contas_cartoes_mobile_content(
+        contas=_make_contas(1),
+        cartoes=_make_cartoes(2),
+        faturas=_make_faturas(),
+        mes=12,
+        ano=2026,
+        is_dark=is_dark,
+        viewport_width=358.0,
+    )
+    _auditar_arvore_flet_anti_gray_box(root, f"mobile_1_conta[dark={is_dark}]")
+
+    car = root._bundle_contas
+    assert isinstance(car, MobileBankCarousel)
+    assert car.total_cards == 1
+    assert car.has_peek is False
+    assert car.card_width == pytest.approx(358.0)
+    assert car.indicator.visible is False
+    assert car.track.height == pytest.approx(218.0)
+    assert car.track.clip_behavior == ft.ClipBehavior.HARD_EDGE
+    # 1 única conta não usa GestureDetector de arraste horizontal
+    assert [c for c in _percorrer_controles(car.track) if isinstance(c, ft.GestureDetector)] == []
+
+
+@pytest.mark.parametrize("is_dark", [True, False])
+def test_mobile_3_contas_drag_peek_indicador_e_navegacao(is_dark):
+    from views.widgets.contas_cartoes_mobile import (
+        MobileBankCarousel,
+        build_contas_cartoes_mobile_content,
+    )
+
+    root = build_contas_cartoes_mobile_content(
+        contas=_make_contas(3),
+        cartoes=_make_cartoes(3),
+        faturas=_make_faturas(),
+        mes=12,
+        ano=2026,
+        is_dark=is_dark,
+        viewport_width=358.0,
+    )
+    _auditar_arvore_flet_anti_gray_box(root, f"mobile_3_contas[dark={is_dark}]")
+
+    car = root._bundle_contas
+    assert isinstance(car, MobileBankCarousel)
+    assert car.total_cards == 3
+    assert car.has_peek is True
+    # ~88% de largura útil -> peek entre 24px e 32px à direita
+    assert 358.0 * 0.85 <= car.card_width <= 358.0 * 0.90
+    peek_px = 358.0 - car.card_width - car.gap
+    assert 20.0 <= peek_px <= 36.0
+    assert car.track.height == pytest.approx(218.0)
+    assert car.track.clip_behavior == ft.ClipBehavior.HARD_EDGE
+
+    # GestureDetector presente com drag start/update/end e ZERO on_tap / on_scroll
+    gds = [c for c in _percorrer_controles(car.track) if isinstance(c, ft.GestureDetector)]
+    assert len(gds) == 1
+    gd = gds[0]
+    assert callable(getattr(gd, "on_horizontal_drag_start", None))
+    assert callable(getattr(gd, "on_horizontal_drag_update", None))
+    assert callable(getattr(gd, "on_horizontal_drag_end", None))
+    assert getattr(gd, "on_tap", None) is None
+    for ctrl in _percorrer_controles(car.track):
+        assert getattr(ctrl, "on_scroll", None) is None
+
+    # Indicador 1/3 · deslize para o lado + setas < >
+    counter = _encontrar_por_data(root, "mobile_bank_carousel_counter")
+    assert counter is not None
+    assert "1/3" in str(counter.value)
+    assert "deslize para o lado" in str(counter.value)
+
+    # Drag 1:1 + snap para conta 2 (index=1)
+    car.on_drag_start(type("E", (), {})())
+    assert car._sliding_track.animate_position is None
+    car.on_drag_update(type("E", (), {"delta_x": -120.0})())
+    assert car.offset_px == pytest.approx(-120.0)
+    car.on_drag_end(type("E", (), {"primary_velocity": -300.0})())
+    assert car.current_index == 1
+    assert "2/3" in str(counter.value)
+    assert isinstance(car._sliding_track.animate_position, ft.Animation)
+
+    # Navegação pelas setas < > e resize
+    btn_next = _encontrar_por_data(root, "mobile_bank_next")
+    btn_prev = _encontrar_por_data(root, "mobile_bank_prev")
+    assert btn_next is not None and callable(btn_next.on_click)
+    assert btn_prev is not None and callable(btn_prev.on_click)
+    btn_next.on_click(None)
+    assert car.current_index == 2
+    assert "3/3" in str(counter.value)
+    btn_prev.on_click(None)
+    assert car.current_index == 1
+    assert "2/3" in str(counter.value)
+
+    car.set_viewport_width(400.0)
+    assert car.viewport_width == pytest.approx(400.0)
+    assert car.card_width == pytest.approx(round(400.0 * 0.88, 1))
+    _auditar_arvore_flet_anti_gray_box(root, f"mobile_3_contas_after_drag[dark={is_dark}]")
+
+
+@pytest.mark.parametrize("is_dark", [True, False])
+def test_mobile_7_cartoes_empilhados_verticalmente_e_padding_bottom(is_dark):
+    root = ccv.build_contas_cartoes_content(
+        contas=_make_contas(3),
+        cartoes=_make_cartoes(7),
+        faturas=_make_faturas(),
+        mes=12,
+        ano=2026,
+        is_dark=is_dark,
+        is_mobile_view=True,
+        viewport_width=358.0,
+    )
+    _auditar_arvore_flet_anti_gray_box(root, f"mobile_7_cartoes[dark={is_dark}]")
+
+    assert root._bundle_cartoes is None
+    lista_cartoes = _encontrar_por_data(root, "mobile_cartoes_lista")
+    assert isinstance(lista_cartoes, ft.Column)
+    assert lista_cartoes.spacing == 12
+    assert len(lista_cartoes.controls) == 7
+
+    for card_ctrl in lista_cartoes.controls:
+        assert isinstance(card_ctrl, ft.Container)
+        assert card_ctrl.width is None
+        assert card_ctrl.height is None
+        assert isinstance(card_ctrl.data, dict) and card_ctrl.data.get("cartao_id")
+        txts = " | ".join(_extrair_textos(card_ctrl))
+        assert "Ver fatura ›" in txts
+        assert "Lançar despesa" in txts
+
+    spacer = _encontrar_por_data(root, "mobile_bottom_spacer")
+    assert spacer is not None
+    assert float(spacer.height) >= 96.0
+
+
+@pytest.mark.parametrize("is_dark", [True, False])
+@pytest.mark.parametrize("saldo_mode", ["zero", "negativo", "positivo", "vazio"])
+def test_mobile_estados_vazios_e_saldos_extremos_dark_e_light(is_dark, saldo_mode):
+    if saldo_mode == "vazio":
+        contas, cartoes, faturas = [], [], []
+    else:
+        contas = _make_contas(3, saldo_mode=saldo_mode)
+        cartoes = _make_cartoes(3)
+        if saldo_mode == "zero":
+            for c in cartoes:
+                c["limite_total"] = 0.0
+                c["limite_disponivel"] = 0.0
+                c["fatura_atual"] = 0.0
+            faturas = []
+        elif saldo_mode == "negativo":
+            cartoes[0]["limite_disponivel"] = -180.0
+            faturas = _make_faturas()
+        else:
+            faturas = _make_faturas()
+
+    root = ccv.build_contas_cartoes_content(
+        contas=contas,
+        cartoes=cartoes,
+        faturas=faturas,
+        mes=12,
+        ano=2026,
+        is_dark=is_dark,
+        is_mobile_view=True,
+        viewport_width=358.0,
+    )
+    _auditar_arvore_flet_anti_gray_box(root, f"mobile_{saldo_mode}[dark={is_dark}]")
+
+    if saldo_mode == "vazio":
+        assert _encontrar_por_data(root, "empty_contas") is not None
+        assert _encontrar_por_data(root, "empty_cartoes") is not None
+    else:
+        assert _encontrar_por_data(root, "empty_contas") is None
+        assert _encontrar_por_data(root, "empty_cartoes") is None
+        for kpi_id in ("kpi_saldo_contas", "kpi_limite_disponivel", "kpi_faturas_abertas", "kpi_movimentacao_mes"):
+            assert _encontrar_por_data(root, kpi_id) is not None
+
+
+def test_mobile_quick_actions_lancar_despesa_e_transferir():
+    despesas_chamadas: list[str] = []
+    transferencias_chamadas: list[str] = []
+    extratos_chamados: list[str] = []
+    faturas_chamadas: list[str] = []
+
+    root = ccv.build_contas_cartoes_content(
+        contas=_make_contas(3),
+        cartoes=_make_cartoes(3),
+        faturas=_make_faturas(),
+        mes=12,
+        ano=2026,
+        is_dark=True,
+        is_mobile_view=True,
+        viewport_width=358.0,
+        on_lancar_despesa_cartao=lambda c: despesas_chamadas.append(str(c.get("id"))),
+        on_transferir_conta=lambda c: transferencias_chamadas.append(str(c.get("id"))),
+        on_click_conta_extrato=lambda c: extratos_chamados.append(str(c.get("id"))),
+        on_click_cartao=lambda c: faturas_chamadas.append(str(c.get("id"))),
+    )
+
+    btn_desp_2 = _encontrar_por_data(root, "cartao_lancar_despesa_card-2")
+    assert btn_desp_2 is not None and callable(btn_desp_2.on_click)
+    btn_desp_2.on_click(None)
+    assert despesas_chamadas == ["card-2"]
+
+    btn_transf_1 = _encontrar_por_data(root, "conta_transferir_conta-1")
+    assert btn_transf_1 is not None and callable(btn_transf_1.on_click)
+    btn_transf_1.on_click(None)
+    assert transferencias_chamadas == ["conta-1"]
+
+    btn_ext_1 = _encontrar_por_data(root, "conta_extrato_conta-1")
+    assert btn_ext_1 is not None and callable(btn_ext_1.on_click)
+    btn_ext_1.on_click(None)
+    assert extratos_chamados == ["conta-1"]
+
+    btn_fat_2 = _encontrar_por_data(root, "cartao_fatura_card-2")
+    assert btn_fat_2 is not None and callable(btn_fat_2.on_click)
+    btn_fat_2.on_click(None)
+    assert faturas_chamadas == ["card-2"]
+
+
+def test_mobile_filtro_cartoes_vinculados_chip_removivel_e_restauracao():
+    contas = _make_contas(3)
+    cartoes = _make_cartoes(4)
+    # card-1 e card-2 -> conta-1; card-3 -> conta-2; card-4 -> conta-4
+    filtro_atual: list[str | None] = [None]
+
+    def _render():
+        return ccv.build_contas_cartoes_content(
+            contas=contas,
+            cartoes=cartoes,
+            faturas=_make_faturas(),
+            conta_filtro_id=filtro_atual[0],
+            mes=12,
+            ano=2026,
+            is_dark=True,
+            is_mobile_view=True,
+            viewport_width=358.0,
+            on_filtrar_por_conta=lambda cid: filtro_atual.__setitem__(0, cid),
+        )
+
+    # Inicialmente 4 cartões e sem chip de filtro ativo
+    root_all = _render()
+    lista_all = _encontrar_por_data(root_all, "mobile_cartoes_lista")
+    assert len(lista_all.controls) == 4
+    assert _encontrar_por_data(root_all, "chip_filtro_conta_ativo") is None
+
+    # Clica na pílula "2 cartões vinculados" da conta-1 (Santander)
+    pilula_vinc = _encontrar_por_data(root_all, "conta_vinculados_conta-1")
+    assert pilula_vinc is not None and callable(pilula_vinc.on_click)
+    assert "2 cartões vinculados" in " | ".join(_extrair_textos(pilula_vinc))
+    pilula_vinc.on_click(None)
+    assert filtro_atual[0] == "conta-1"
+
+    # Re-renderiza filtrado: apenas card-1 e card-2 + chip removível "Banco: Santander ×"
+    root_filt = _render()
+    _auditar_arvore_flet_anti_gray_box(root_filt, "mobile_filtrado_conta_1")
+    lista_filt = _encontrar_por_data(root_filt, "mobile_cartoes_lista")
+    ids_visiveis = sorted(c.data["cartao_id"] for c in lista_filt.controls)
+    assert ids_visiveis == ["card-1", "card-2"]
+
+    chip = _encontrar_por_data(root_filt, "chip_filtro_conta_ativo")
+    assert chip is not None and callable(chip.on_click)
+    assert "Santander" in " | ".join(_extrair_textos(chip))
+    assert "×" in " | ".join(_extrair_textos(chip))
+
+    # Clica no chip para limpar o filtro e restaura todos os 4 cartões
+    chip.on_click(None)
+    assert filtro_atual[0] is None
+    root_restored = _render()
+    assert len(_encontrar_por_data(root_restored, "mobile_cartoes_lista").controls) == 4
+    assert _encontrar_por_data(root_restored, "chip_filtro_conta_ativo") is None
+
+
+def test_mobile_urgencia_vencimento_helper_e_destaque_visual_na_pilula():
+    from datetime import date
+    from views.widgets.contas_cartoes_mobile import calcular_urgencia_vencimento
+
+    hoje_ref = date(2026, 12, 10)
+
+    # 1) Vencida (dias < 0) com saldo pendente -> vencida (coral)
+    u_venc = calcular_urgencia_vencimento(
+        {"id": "c1", "dia_vencimento": 7, "fatura_atual": 500.0},
+        {"valor_total": 500.0, "valor_pago": 0.0, "status": "fechada"},
+        mes=12, ano=2026, hoje=hoje_ref,
+    )
+    assert u_venc["status_urgencia"] == "vencida"
+    assert u_venc["dias_restantes"] == -3
+    assert u_venc["is_urgente"] is True
+
+    # 2) Próximo (0 <= dias <= 5) -> proximo (âmbar)
+    u_prox = calcular_urgencia_vencimento(
+        {"id": "c2", "dia_vencimento": 13, "fatura_atual": 300.0},
+        {"valor_total": 300.0, "valor_pago": 0.0, "status": "aberta"},
+        mes=12, ano=2026, hoje=hoje_ref,
+    )
+    assert u_prox["status_urgencia"] == "proximo"
+    assert u_prox["dias_restantes"] == 3
+    assert u_prox["is_urgente"] is True
+
+    # 3) Normal (dias > 5)
+    u_norm = calcular_urgencia_vencimento(
+        {"id": "c3", "dia_vencimento": 22, "fatura_atual": 800.0},
+        {"valor_total": 800.0, "valor_pago": 0.0, "status": "aberta"},
+        mes=12, ano=2026, hoje=hoje_ref,
+    )
+    assert u_norm["status_urgencia"] == "normal"
+    assert u_norm["dias_restantes"] == 12
+    assert u_norm["is_urgente"] is False
+
+    # 4) Fatura paga mesmo vencida -> normal (sem falso alerta)
+    u_paga = calcular_urgencia_vencimento(
+        {"id": "c4", "dia_vencimento": 5, "fatura_atual": 400.0},
+        {"valor_total": 400.0, "valor_pago": 400.0, "status": "paga"},
+        mes=12, ano=2026, hoje=hoje_ref,
+    )
+    assert u_paga["status_urgencia"] == "normal"
+    assert u_paga["is_urgente"] is False
+
+    # 5) Renderização na UI: pílulas recebem destaque âmbar (#F59E0B) e coral (#EF4444)
+    cartoes = _make_cartoes(3)
+    cartoes[0]["dia_vencimento"] = 13  # +3 dias -> proximo (âmbar)
+    cartoes[1]["dia_vencimento"] = 7   # -3 dias -> vencida (coral)
+    cartoes[2]["dia_vencimento"] = 25  # +15 dias -> normal
+    faturas = [
+        {"cartao_id": "card-1", "mes": 12, "ano": 2026, "valor_total": 1200.0, "valor_pago": 0.0, "status": "aberta"},
+        {"cartao_id": "card-2", "mes": 12, "ano": 2026, "valor_total": 900.0, "valor_pago": 0.0, "status": "fechada"},
+        {"cartao_id": "card-3", "mes": 12, "ano": 2026, "valor_total": 450.0, "valor_pago": 0.0, "status": "aberta"},
+    ]
+    root = ccv.build_contas_cartoes_content(
+        contas=_make_contas(2),
+        cartoes=cartoes,
+        faturas=faturas,
+        mes=12,
+        ano=2026,
+        hoje=hoje_ref,
+        is_dark=True,
+        is_mobile_view=True,
+        viewport_width=358.0,
+    )
+    _auditar_arvore_flet_anti_gray_box(root, "mobile_urgencia_vencimento")
+
+    pill_prox = _encontrar_por_data(root, "cartao_pill_card-1")
+    pill_venc = _encontrar_por_data(root, "cartao_pill_card-2")
+    pill_norm = _encontrar_por_data(root, "cartao_pill_card-3")
+    assert pill_prox is not None and str(pill_prox.bgcolor).startswith("#F59E0B")
+    assert pill_venc is not None and str(pill_venc.bgcolor).startswith("#EF4444")
+    assert pill_norm is not None and not str(pill_norm.bgcolor).startswith(("#F59E0B", "#EF4444"))
+
+
+@pytest.mark.parametrize("is_dark", [True, False])
+def test_mobile_privacidade_mascara_todos_valores_financeiros(is_dark):
+    root = ccv.build_contas_cartoes_content(
+        contas=_make_contas(3),
+        cartoes=_make_cartoes(3),
+        faturas=_make_faturas(),
+        mes=12,
+        ano=2026,
+        is_dark=is_dark,
+        is_mobile_view=True,
+        ocultar_valores=True,
+        viewport_width=358.0,
+    )
+    _auditar_arvore_flet_anti_gray_box(root, f"mobile_privacidade[dark={is_dark}]")
+
+    textos = " | ".join(_extrair_textos(root))
+    assert "R$ ••••" in textos
+    # Nenhum valor monetário real pode vazar quando privacidade está ativa
+    for valor_real in ("1.845,50", "920,00", "1.200,00", "5.000,00", "3.800,00", "2.500,00"):
+        assert valor_real not in textos, f"Valor real {valor_real} vazou no modo privacidade Mobile!"
+
+
+def test_mobile_light_mode_contraste_e_paleta_stitch():
+    root_light = ccv.build_contas_cartoes_content(
+        contas=_make_contas(3),
+        cartoes=_make_cartoes(3),
+        faturas=_make_faturas(),
+        aba_cartoes="todos",
+        mes=12,
+        ano=2026,
+        is_dark=False,
+        is_mobile_view=True,
+        viewport_width=358.0,
+    )
+    _auditar_arvore_flet_anti_gray_box(root_light, "mobile_light_contraste")
+
+    # KPIs Light Mode: fundo #FFFFFF, borda #E5E7EB
+    for kpi_id in ("kpi_saldo_contas", "kpi_limite_disponivel", "kpi_faturas_abertas", "kpi_movimentacao_mes"):
+        kpi = _encontrar_por_data(root_light, kpi_id)
+        assert kpi is not None
+        assert str(kpi.bgcolor).upper() == "#FFFFFF"
+        assert str(kpi.border.top.color).upper() == "#E5E7EB"
+
+    # Botões/badges sólidos primários: #059669 com texto/ícone #FFFFFF
+    for data_id in ("btn_novo_cartao", "tab_cartoes_todos", "badge_melhor_cartao_prazo"):
+        ctrl = _encontrar_por_data(root_light, data_id)
+        assert ctrl is not None
+        assert str(ctrl.bgcolor).upper() == "#059669"
+        for sub in _percorrer_controles(ctrl):
+            if isinstance(sub, ft.Text):
+                assert str(sub.color).upper() == "#FFFFFF"
+            elif isinstance(sub, ft.Icon):
+                assert str(sub.color).upper() == "#FFFFFF"
+
+
+@pytest.mark.parametrize("is_dark", [True, False])
+def test_mobile_e2e_shell_e_view_unificada_sem_duplicacao_e_com_wiring_modal(monkeypatch, is_dark):
+    import services.supabase_client as db
+    from views.widgets import lancamento_sheet
+
+    monkeypatch.setattr(
+        db,
+        "obter_lista_contas_resumo",
+        lambda *_a, **_kw: {"contas": _make_contas(3), "resumo": {"saldo_total_atual": 3075.75}},
+    )
+    monkeypatch.setattr(db, "listar_cartoes", lambda *_a, **_kw: _make_cartoes(4))
+    monkeypatch.setattr(db, "listar_faturas", lambda *_a, **_kw: _make_faturas())
+    monkeypatch.setattr(db, "obter_resumo_cartoes", lambda *_a, **_kw: {"total_faturas_abertas": 2100.0})
+    monkeypatch.setattr(db, "listar_membros", lambda *_a, **_kw: [])
+    if hasattr(db, "contar_notificacoes_nao_lidas"):
+        monkeypatch.setattr(db, "contar_notificacoes_nao_lidas", lambda *_a, **_kw: 0)
+
+    chamadas_lancamento: list[dict] = []
+
+    def _fake_abrir_lancamento(page, **kwargs):
+        chamadas_lancamento.append(kwargs)
+
+    monkeypatch.setattr(lancamento_sheet, "abrir_lancamento", _fake_abrir_lancamento)
+
+    page = _DummyPage(width=390.0, is_dark=is_dark)
+    assert shell_view.is_mobile_contas_cartoes(page) is True
+    assert shell_view.is_mobile_contas_cartoes(_DummyPage(width=900.0, is_dark=is_dark)) is True
+    assert shell_view.is_mobile_contas_cartoes(_DummyPage(width=1024.0, is_dark=is_dark)) is False
+    assert shell_view.is_mobile_contas_cartoes(_DummyPage(width=1280.0, is_dark=is_dark)) is False
+
+    view = ccv.criar_view_contas_cartoes(page)
+    assert isinstance(view, ft.View)
+    if not is_dark:
+        assert str(view.bgcolor).upper() == "#F4F6F9"
+    else:
+        assert str(view.bgcolor).upper() == "#0B0F17"
+
+    # Auditoria Anti-Gray-Box na árvore COMPLETA da ft.View (Top Bar + Corpo + Bottom Nav + FAB)
+    for root_ctrl in view.controls:
+        _auditar_arvore_flet_anti_gray_box(root_ctrl, f"e2e_mobile_view[dark={is_dark}]")
+    if view.bottom_appbar is not None:
+        _auditar_arvore_flet_anti_gray_box(view.bottom_appbar, f"e2e_mobile_bottom_nav[dark={is_dark}]")
+
+    # Top Bar Mobile única (sem cabeçalho duplicado) com logo oficial ft.Image
+    topbars = [c for root_c in view.controls for c in _percorrer_controles(root_c) if getattr(c, "data", None) == "topbar_mobile"]
+    assert len(topbars) == 1
+    logo_box = _encontrar_por_data(topbars[0], "mobile_topbar_logo")
+    assert logo_box is not None
+    imgs = [c for c in _percorrer_controles(logo_box) if isinstance(c, ft.Image)]
+    assert len(imgs) == 1 and "icon-192.png" in str(imgs[0].src)
+    assert _encontrar_por_data(topbars[0], "mobile_topbar_title") is not None
+    assert _encontrar_por_data(topbars[0], "mobile_topbar_subtitle") is not None
+    assert _encontrar_por_data(topbars[0], "mobile_btn_privacidade") is not None
+    assert _encontrar_por_data(topbars[0], "mobile_btn_tema") is not None
+    assert _encontrar_por_data(topbars[0], "topbar_btn_sininho") is not None
+    assert _encontrar_por_data(topbars[0], "topbar_seletor_mes_mobile_cc") is not None
+
+    # Bottom Nav Mobile de Contas & Cartões: Início, DemBoxes, +, Contas, Mais
+    assert view.bottom_appbar is not None
+    assert view.floating_action_button is not None
+    for tab_id in ("bottom_tab_início", "bottom_tab_demboxes", "bottom_tab_contas", "bottom_tab_mais"):
+        assert _encontrar_por_data(view.bottom_appbar, tab_id) is not None
+
+    # Corpo Mobile montado + wiring real de Transferir e + Lançar despesa
+    body_root = next(
+        (_encontrar_por_data(rc, "contas_cartoes_mobile_root") for rc in view.controls),
+        None,
+    )
+    assert body_root is not None
+
+    btn_transf = _encontrar_por_data(body_root, "conta_transferir_conta-1")
+    assert btn_transf is not None and callable(btn_transf.on_click)
+    btn_transf.on_click(None)
+    assert len(chamadas_lancamento) == 1
+    assert chamadas_lancamento[0]["tipo_inicial"] == "Transferencia"
+    assert chamadas_lancamento[0]["conta_inicial"] == "conta-1"
+    assert chamadas_lancamento[0]["conta_origem_id"] == "conta-1"
+
+    btn_desp = _encontrar_por_data(body_root, "cartao_lancar_despesa_card-2")
+    assert btn_desp is not None and callable(btn_desp.on_click)
+    btn_desp.on_click(None)
+    assert len(chamadas_lancamento) == 2
+    assert chamadas_lancamento[1]["tipo_inicial"] == "Despesa"
+    assert chamadas_lancamento[1]["cartao_inicial"] == "card-2"
+
+
+def test_desktop_1280_sem_regressao_nao_usa_corpo_mobile(monkeypatch):
+    import services.supabase_client as db
+
+    monkeypatch.setattr(
+        db,
+        "obter_lista_contas_resumo",
+        lambda *_a, **_kw: {"contas": _make_contas(4), "resumo": {"saldo_total_atual": 3500.0}},
+    )
+    monkeypatch.setattr(db, "listar_cartoes", lambda *_a, **_kw: _make_cartoes(7))
+    monkeypatch.setattr(db, "listar_faturas", lambda *_a, **_kw: _make_faturas())
+    monkeypatch.setattr(db, "obter_resumo_cartoes", lambda *_a, **_kw: {"total_faturas_abertas": 2100.0})
+    monkeypatch.setattr(db, "listar_membros", lambda *_a, **_kw: [])
+    if hasattr(db, "contar_notificacoes_nao_lidas"):
+        monkeypatch.setattr(db, "contar_notificacoes_nao_lidas", lambda *_a, **_kw: 0)
+
+    page_desk = _DummyPage(width=1280.0, is_dark=True)
+    view_desk = ccv.criar_view_contas_cartoes(page_desk)
+    assert isinstance(view_desk, ft.View)
+    assert view_desk.bottom_appbar is None
+    for rc in view_desk.controls:
+        assert _encontrar_por_data(rc, "contas_cartoes_mobile_root") is None
+        _auditar_arvore_flet_anti_gray_box(rc, "e2e_desktop_1280_view")
+
 

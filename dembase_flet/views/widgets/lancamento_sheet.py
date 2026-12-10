@@ -104,6 +104,7 @@ def abrir_lancamento(
     prefill: Optional[dict] = None,
     referencia_transcricao: Optional[str] = None,
     on_saved_id: Optional[Callable[[Optional[str]], None]] = None,
+    conta_origem_id: Optional[str] = None,
 ):
     """
     Abre o modal/bottom sheet de criação ou edição de lançamento financeiro.
@@ -259,7 +260,7 @@ def abrir_lancamento(
     else:
         from core.membro_state import obter_membro_padrao_para_lancamento
         pf = prefill if isinstance(prefill, dict) else {}
-        conta_ref = pf.get("conta_id") or conta_inicial
+        conta_ref = pf.get("conta_id") or pf.get("conta_origem_id") or conta_inicial or conta_origem_id
         cartao_ref = pf.get("cartao_id") or cartao_inicial
         state.membro_id = (
             str(pf["membro_id"])
@@ -287,8 +288,8 @@ def abrir_lancamento(
             state.conta_id = None
         elif pf.get("cartao_id") or cartao_inicial:
             state.cartao_id = str(pf.get("cartao_id") or cartao_inicial)
-        elif pf.get("conta_id") or conta_inicial:
-            state.conta_id = str(pf.get("conta_id") or conta_inicial)
+        elif conta_ref:
+            state.conta_id = str(conta_ref)
 
         if pf.get("destino_id") and state.eh_transferencia:
             state.destino_id = str(pf["destino_id"])
