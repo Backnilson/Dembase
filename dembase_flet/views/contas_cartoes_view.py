@@ -264,6 +264,42 @@ def _invalidar_caches_unificados(page: ft.Page | None) -> None:
         pass
 
 
+def calcular_viewport_width(
+    page: ft.Page | None,
+    is_mobile_view: bool = False,
+) -> float:
+    """
+    Calcula a largura útil de conteúdo (viewport_width) para o SmoothHorizontalCarousel,
+    descontando a sidebar desktop (224px expandida / 72px recolhida) e padding lateral
+    da área de conteúdo (48px desktop / 32px mobile), com fallback seguro (960px / 340px).
+    """
+    fallback = 340.0 if is_mobile_view else 960.0
+    if page is None:
+        return fallback
+
+    raw_w = getattr(page, "width", None)
+    if raw_w is None:
+        win = getattr(page, "window", None)
+        raw_w = getattr(win, "width", None) if win is not None else None
+    try:
+        largura_total = float(raw_w)
+    except (TypeError, ValueError):
+        return fallback
+    if not math.isfinite(largura_total) or largura_total <= 0:
+        return fallback
+
+    if is_mobile_view:
+        return max(280.0, round(largura_total - 32.0, 1))
+
+    try:
+        recolhida = bool(storage.obter_sidebar_recolhida(page))
+    except Exception:
+        recolhida = False
+    largura_sidebar = 72.0 if recolhida else 224.0
+    largura_util = largura_total - largura_sidebar - 48.0
+    return max(360.0, min(1540.0, round(largura_util, 1)))
+
+
 # =============================================================================
 # CONSTRUTOR PURO DO CONTEÚDO DA TELA (USADO PELA VIEW E TESTÁVEL OFFLINE)
 # =============================================================================
@@ -282,6 +318,7 @@ def build_contas_cartoes_content(
     is_mobile_view: bool = False,
     ocultar_valores: bool = False,
     is_loading: bool = False,
+    viewport_width: float | None = None,
     on_nova_conta: Callable | None = None,
     on_novo_cartao: Callable | None = None,
     on_click_conta_extrato: Callable[[dict], None] | None = None,
@@ -307,6 +344,14 @@ def build_contas_cartoes_content(
     tk = T.get_desktop_tokens(is_dark)
     sombra = tk.get("card_shadow")
     btn_pri_bg, btn_pri_fg = _primary_solid_colors(tk)
+
+    vw_carousel = (
+        float(viewport_width)
+        if (viewport_width is not None and math.isfinite(float(viewport_width)) and float(viewport_width) > 0)
+        else (340.0 if is_mobile_view else 960.0)
+    )
+    bundle_contas_ref: Any = None
+    bundle_cartoes_ref: Any = None
 
     hoje_dt = date.today()
     m_ativo = int(mes or hoje_dt.month)
@@ -873,7 +918,9 @@ def build_contas_cartoes_content(
             row_spacing=14.0,
             col_spacing=14.0,
             is_dark=is_dark,
+            viewport_width=vw_carousel,
         )
+        bundle_contas_ref = bundle_contas
         corpo_contas: ft.Control = bundle_contas.track
         nav_contas: ft.Control = bundle_contas.nav_controls
     elif not contas_validas:
@@ -934,7 +981,9 @@ def build_contas_cartoes_content(
             row_spacing=14.0,
             col_spacing=14.0,
             is_dark=is_dark,
+            viewport_width=vw_carousel,
         )
+        bundle_contas_ref = bundle_contas
         corpo_contas = bundle_contas.track
         nav_contas = bundle_contas.nav_controls
 
@@ -1041,7 +1090,9 @@ def build_contas_cartoes_content(
             row_spacing=14.0,
             col_spacing=14.0,
             is_dark=is_dark,
+            viewport_width=vw_carousel,
         )
+        bundle_cartoes_ref = bundle_cartoes
         corpo_cartoes: ft.Control = bundle_cartoes.track
         nav_cartoes: ft.Control = bundle_cartoes.nav_controls
     elif not cartoes_ordenados:
@@ -1148,7 +1199,9 @@ def build_contas_cartoes_content(
             row_spacing=14.0,
             col_spacing=14.0,
             is_dark=is_dark,
+            viewport_width=vw_carousel,
         )
+        bundle_cartoes_ref = bundle_cartoes
         corpo_cartoes = bundle_cartoes.track
         nav_cartoes = bundle_cartoes.nav_controls
 
@@ -1349,7 +1402,7 @@ def build_contas_cartoes_content(
         controls=controles_secao_cartoes,
     )
 
-    return ft.Column(
+    root_col = ft.Column(
         data="contas_cartoes_root",
         spacing=24,
         controls=[
@@ -1360,6 +1413,9 @@ def build_contas_cartoes_content(
             ft.Container(height=24),
         ],
     )
+    root_col._bundle_contas = bundle_contas_ref
+    root_col._bundle_cartoes = bundle_cartoes_ref
+    return root_col
 
 
 # =============================================================================
@@ -1936,6 +1992,20 @@ def criar_view_contas_cartoes(
         )
 
     # ── Renderização reativa ─────────────────────────────────────────────────
+    def _sincronizar_viewport_carrosseis() -> None:
+        novo_vw = calcular_viewport_width(page, mobile)
+        root_atual = getattr(host_conteudo, "content", None)
+        if root_atual is None:
+            return
+        for attr in ("_bundle_contas", "_bundle_cartoes"):
+            bundle = getattr(root_atual, attr, None)
+            fn = getattr(bundle, "set_viewport_width", None)
+            if callable(fn):
+                try:
+                    fn(novo_vw)
+                except Exception:
+                    pass
+
     def renderizar():
         host_conteudo.content = build_contas_cartoes_content(
             contas=estado_dados["contas"],
@@ -1951,6 +2021,7 @@ def criar_view_contas_cartoes(
             is_mobile_view=mobile,
             ocultar_valores=ocultar_valores[0],
             is_loading=bool(estado_dados["loading"]),
+            viewport_width=calcular_viewport_width(page, mobile),
             on_nova_conta=lambda: abrir_modal_conta(None, modo_ajuste=False),
             on_novo_cartao=lambda: _abrir_modal_cartao_unificado(None),
             on_click_conta_extrato=lambda c: ir_conta(page, str(c.get("id") or "")) if c.get("id") else None,
@@ -2125,5 +2196,25 @@ def criar_view_contas_cartoes(
         on_privacy_change=_on_privacy_change,
         on_lancamento_saved=lambda: carregar_dados(inicial=False, forcar=True),
     )
+
+    # Sincroniza viewport_width dos SmoothHorizontalCarousel ao redimensionar a janela
+    _tok_view = nav_guard.capturar(page)
+    _prev_on_resize = getattr(page, "on_resize", None)
+
+    def _on_resize_contas_cartoes(e=None):
+        if callable(_prev_on_resize):
+            try:
+                _prev_on_resize(e)
+            except Exception:
+                pass
+        if nav_guard.vigente(page, _tok_view):
+            _sincronizar_viewport_carrosseis()
+
+    try:
+        page.on_resize = _on_resize_contas_cartoes
+    except Exception:
+        pass
+
     view._dembase_refresh = lambda: carregar_dados(inicial=False, forcar=True)
+    view._sincronizar_viewport_carrosseis = _sincronizar_viewport_carrosseis
     return view

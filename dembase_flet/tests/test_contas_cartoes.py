@@ -54,7 +54,12 @@ from core import security
 from views import contas_cartoes_view as ccv
 from views import shell_view
 from views.widgets.cartao_modal import build_cartao_modal
-from views.widgets.horizontal_carousel import create_paginated_carousel
+from views.widgets.horizontal_carousel import (
+    SmoothHorizontalCarousel,
+    compute_drag_offset,
+    compute_snap_page,
+    create_paginated_carousel,
+)
 from views.widgets.physical_card import build_physical_card
 
 
@@ -530,33 +535,37 @@ def test_paginacao_contas_3_vs_4_sem_on_scroll_e_com_drag_horizontal():
     for ctrl in _percorrer_controles(b3.track):
         assert getattr(ctrl, "on_scroll", None) is None, "Proibido usar on_scroll no carrossel paginado!"
 
-    # 4 contas -> 2 páginas, setas < > + bolinhas • •, navegação página 1 <-> página 2 e drag horizontal
+    # 4 contas -> 2 páginas, setas < > + bolinhas • •, SmoothHorizontalCarousel com drag 1:1 e snap
     itens_4 = [ft.Container(height=156.0, content=ft.Text(f"Conta {i + 1}")) for i in range(4)]
-    b4 = create_paginated_carousel(itens_4, items_per_page=3, columns_per_row=3, row_height=156.0, is_dark=True)
+    b4 = create_paginated_carousel(
+        itens_4, items_per_page=3, columns_per_row=3, row_height=156.0, viewport_width=900.0, is_dark=True
+    )
     assert b4.has_overflow is True
     assert b4.total_pages == 2
     assert b4.nav_controls.visible is True
     assert b4.current_page == 0
-    assert "Conta 1" in " | ".join(_extrair_textos(b4.track))
-    assert "Conta 4" not in " | ".join(_extrair_textos(b4.track))
+    assert isinstance(b4.carousel, SmoothHorizontalCarousel)
 
-    # Verifica ausência total de on_scroll e presença de on_horizontal_drag_end
+    # Verifica ausência total de on_scroll e on_tap (preserva clique nos cards) e presença dos 3 handlers de drag
     gds = [c for c in _percorrer_controles(b4.track) if isinstance(c, ft.GestureDetector)]
     assert len(gds) >= 1
-    assert any(callable(getattr(g, "on_horizontal_drag_end", None)) for g in gds)
+    gd = gds[0]
+    assert callable(getattr(gd, "on_horizontal_drag_start", None))
+    assert callable(getattr(gd, "on_horizontal_drag_update", None))
+    assert callable(getattr(gd, "on_horizontal_drag_end", None))
+    assert getattr(gd, "on_tap", None) is None
     for ctrl in _percorrer_controles(b4.track):
         assert getattr(ctrl, "on_scroll", None) is None, "Proibido usar on_scroll no carrossel paginado!"
 
-    # Navegação para página 2 e volta para página 1
+    # Navegação para página 2 e volta para página 1 via setas (< >)
     b4.next_page()
     assert b4.current_page == 1
-    assert "Conta 4" in " | ".join(_extrair_textos(b4.track))
-    assert "Conta 1" not in " | ".join(_extrair_textos(b4.track))
+    assert b4.carousel._sliding_track.left == pytest.approx(-900.0)
     _auditar_arvore_flet_anti_gray_box(b4.track, "contas_pagina_2")
 
     b4.prev_page()
     assert b4.current_page == 0
-    assert "Conta 1" in " | ".join(_extrair_textos(b4.track))
+    assert b4.carousel._sliding_track.left == pytest.approx(0.0)
 
 
 def test_paginacao_cartoes_6_em_3x2_7_em_2_paginas_e_2_em_1_linha_limpa():
@@ -567,20 +576,22 @@ def test_paginacao_cartoes_6_em_3x2_7_em_2_paginas_e_2_em_1_linha_limpa():
     assert b6.total_pages == 1
     assert b6.track.height == pytest.approx(172.0 * 2 + 14.0)
 
-    # 7 cartões -> 2 páginas, navegação < > funcional e página 2 com 1 linha limpa
+    # 7 cartões -> 2 páginas com SmoothHorizontalCarousel, navegação < > funcional
     cards_7 = [build_physical_card(c, width=None, height=172.0, is_dark=True) for c in _make_cartoes(7)]
-    b7 = create_paginated_carousel(cards_7, items_per_page=6, columns_per_row=3, row_height=172.0, row_spacing=14.0, is_dark=True)
+    b7 = create_paginated_carousel(
+        cards_7, items_per_page=6, columns_per_row=3, row_height=172.0, row_spacing=14.0, viewport_width=960.0, is_dark=True
+    )
     assert b7.has_overflow is True
     assert b7.total_pages == 2
     assert b7.nav_controls.visible is True
-    assert "DemBase Esmeralda" not in " | ".join(_extrair_textos(b7.track))
+    assert isinstance(b7.carousel, SmoothHorizontalCarousel)
     for ctrl in _percorrer_controles(b7.track):
         assert getattr(ctrl, "on_scroll", None) is None
 
     b7.next_page()
     assert b7.current_page == 1
-    assert "DemBase Esmeralda" in " | ".join(_extrair_textos(b7.track))
-    assert b7.track.height == pytest.approx(172.0)  # página 2 tem 1 cartão -> 1 linha limpa!
+    assert b7.carousel._sliding_track.left == pytest.approx(-960.0)
+    assert len(b7.get_page_items(1)) == 1
     _auditar_arvore_flet_anti_gray_box(b7.track, "cartoes_pagina_2")
 
     # 2 cartões -> apenas 1 linha limpa (altura == row_height, sem buraco embaixo)
@@ -821,12 +832,18 @@ def test_zero_corte_rodape_contas_e_altura_confortavel_kpis(is_dark):
         assert "Ver extrato ›" in txts
         assert ("cartão vinculado" in txts) or ("cartões vinculados" in txts) or ("Sem cartões" in txts)
 
-    # 2) create_paginated_carousel com row_height=None mantém altura natural sem corte
-    itens = [ft.Container(content=ft.Text(f"Conta {i}")) for i in range(4)]
-    bundle = create_paginated_carousel(itens, items_per_page=3, columns_per_row=3, row_height=None, is_dark=is_dark)
-    assert bundle.track.height is None
-    assert bundle.has_overflow is True
-    _auditar_arvore_flet_anti_gray_box(bundle.track, f"contas_row_height_none[dark={is_dark}]")
+    # 2) create_paginated_carousel com row_height=None: 1 página sem altura fixa; 2+ páginas com min_viewport_height folgado
+    itens_3 = [ft.Container(content=ft.Text(f"Conta {i}")) for i in range(3)]
+    bundle_3 = create_paginated_carousel(itens_3, items_per_page=3, columns_per_row=3, row_height=None, is_dark=is_dark)
+    assert bundle_3.track.height is None
+    assert bundle_3.has_overflow is False
+    _auditar_arvore_flet_anti_gray_box(bundle_3.track, f"contas_row_height_none_1p[dark={is_dark}]")
+
+    itens_4 = [ft.Container(content=ft.Text(f"Conta {i}")) for i in range(4)]
+    bundle_4 = create_paginated_carousel(itens_4, items_per_page=3, columns_per_row=3, row_height=None, is_dark=is_dark)
+    assert bundle_4.has_overflow is True
+    assert bundle_4.track.height is None or bundle_4.track.height >= 220.0
+    _auditar_arvore_flet_anti_gray_box(bundle_4.track, f"contas_row_height_none_2p[dark={is_dark}]")
 
     # 3) 4 KPIs do topo com altura confortável (>= 112 ou dinâmica)
     kpi_titulos = ("Saldo em Contas", "Limite Disponível", "Faturas Abertas", "Movimentação do Mês")
@@ -917,4 +934,128 @@ def test_modal_conta_cor_preview_auto_sugestao_e_persistencia(is_dark):
     ):
         dlg_ed = ccv.build_conta_modal(None, conta_edicao=conta_sample, is_dark=is_dark)
         _auditar_arvore_flet_anti_gray_box(dlg_ed, f"conta_modal_edit_{conta_sample['id']}[dark={is_dark}]")
+
+
+# =============================================================================
+# 7. UX POLIMENTO "DRAG & PEEK" — SMOOTH HORIZONTAL CAROUSEL
+# =============================================================================
+
+def test_drag_peek_logica_pura_offset_elastico_e_snap():
+    # 1) compute_drag_offset dentro dos limites -> 1:1
+    assert compute_drag_offset(0.0, -120.0, -960.0, 0.0) == pytest.approx(-120.0)
+    # 2) Resistência elástica e teto de overscroll além da 1ª e última página
+    over_left = compute_drag_offset(0.0, 200.0, -960.0, 0.0, resistance=0.28)
+    assert 0.0 < over_left < 200.0
+    huge_over_left = compute_drag_offset(0.0, 5000.0, -960.0, 0.0, resistance=0.28)
+    assert huge_over_left <= 120.0
+    huge_over_right = compute_drag_offset(-960.0, -5000.0, -960.0, 0.0, resistance=0.28)
+    assert huge_over_right >= -960.0 - 120.0
+
+    # 3) compute_snap_page: drag curto (< 15%) e velocidade baixa -> espiar e voltar
+    assert compute_snap_page(0, 3, -80.0, 1000.0, primary_velocity=0.0) == 0
+    assert compute_snap_page(1, 3, 100.0, 1000.0, primary_velocity=50.0) == 1
+
+    # 4) Drag >= 15% ou velocidade rápida -> avança/volta clamped em [0, total_pages - 1]
+    assert compute_snap_page(0, 3, -180.0, 1000.0, primary_velocity=0.0) == 1
+    assert compute_snap_page(1, 3, 200.0, 1000.0, primary_velocity=0.0) == 0
+    assert compute_snap_page(0, 3, -20.0, 1000.0, primary_velocity=-500.0) == 1
+    assert compute_snap_page(1, 3, 20.0, 1000.0, primary_velocity=500.0) == 0
+    # Clamp nas bordas
+    assert compute_snap_page(0, 2, 400.0, 1000.0, primary_velocity=800.0) == 0
+    assert compute_snap_page(1, 2, -400.0, 1000.0, primary_velocity=-800.0) == 1
+
+
+def test_drag_peek_simulacao_real_eventos_animacao_e_resize():
+    itens = [ft.Container(height=172.0, content=ft.Text(f"Item {i + 1}")) for i in range(4)]
+    bundle = create_paginated_carousel(
+        itens, items_per_page=3, columns_per_row=3, row_height=172.0, viewport_width=1000.0, is_dark=True
+    )
+    car = bundle.carousel
+    assert isinstance(car, SmoothHorizontalCarousel)
+    assert car.current_page == 0
+    assert car._sliding_track.left == pytest.approx(0.0)
+
+    # 1) Espiar curto (< 15%) -> desliga animação no start, acompanha 1:1 no update, volta a 0 animado no end
+    bundle.on_drag_start(type("E", (), {})())
+    assert car._sliding_track.animate_position is None
+    bundle.on_drag_update(type("E", (), {"delta_x": -80.0})())
+    assert car._sliding_track.left == pytest.approx(-80.0)
+    bundle.on_drag_end(type("E", (), {"primary_velocity": 0.0})())
+    assert car.current_page == 0
+    assert car._sliding_track.left == pytest.approx(0.0)
+    assert isinstance(car._sliding_track.animate_position, ft.Animation)
+    assert car._sliding_track.animate_position.duration == 260
+    assert car._sliding_track.animate_position.curve == ft.AnimationCurve.EASE_OUT_CUBIC
+
+    # 2) Arraste > 15% para a esquerda -> avança para página 1 com snap animado
+    bundle.on_drag_start(type("E", (), {})())
+    bundle.on_drag_update(type("E", (), {"delta_x": -220.0})())
+    assert car._sliding_track.left == pytest.approx(-220.0)
+    bundle.on_drag_end(type("E", (), {"primary_velocity": -100.0})())
+    assert car.current_page == 1
+    assert car._sliding_track.left == pytest.approx(-1000.0)
+
+    # 3) Redimensionamento via set_viewport_width mantém alinhamento exato da página atual
+    bundle.set_viewport_width(1200.0)
+    assert bundle.viewport_width == pytest.approx(1200.0)
+    assert car._sliding_track.left == pytest.approx(-1200.0)
+
+    # 4) Bolinha/go_to_page(0) volta animado para 0
+    bundle.go_to_page(0)
+    assert car.current_page == 0
+    assert car._sliding_track.left == pytest.approx(0.0)
+    assert car._sliding_track.animate_position.duration == 260
+
+
+def test_drag_peek_ativacao_condicional_contas_e_cartoes_e_clique_preservado():
+    cliques_cartao: list[str] = []
+    cliques_conta: list[str] = []
+
+    # Caso 1: 3 contas e 3 cartões -> sem overflow em ambos
+    root_3 = ccv.build_contas_cartoes_content(
+        contas=_make_contas(3),
+        cartoes=_make_cartoes(3),
+        faturas=_make_faturas(),
+        mes=12,
+        ano=2026,
+        is_dark=True,
+        viewport_width=1024.0,
+    )
+    assert root_3._bundle_contas.has_overflow is False
+    assert root_3._bundle_cartoes.has_overflow is False
+
+    # Caso 2: 4 contas e 7 cartões -> SmoothHorizontalCarousel ativo em ambos + clique preservado + zero on_scroll
+    root_ov = ccv.build_contas_cartoes_content(
+        contas=_make_contas(4),
+        cartoes=_make_cartoes(7),
+        faturas=_make_faturas(),
+        mes=12,
+        ano=2026,
+        is_dark=False,
+        viewport_width=1024.0,
+        on_click_cartao=lambda c: cliques_cartao.append(str(c.get("id"))),
+        on_click_conta_extrato=lambda c: cliques_conta.append(str(c.get("id"))),
+    )
+    assert root_ov._bundle_contas.has_overflow is True
+    assert root_ov._bundle_cartoes.has_overflow is True
+    assert isinstance(root_ov._bundle_contas.carousel, SmoothHorizontalCarousel)
+    assert isinstance(root_ov._bundle_cartoes.carousel, SmoothHorizontalCarousel)
+    assert root_ov._bundle_contas.viewport_width == pytest.approx(1024.0)
+    assert root_ov._bundle_cartoes.viewport_width == pytest.approx(1024.0)
+
+    for ctrl in _percorrer_controles(root_ov):
+        assert getattr(ctrl, "on_scroll", None) is None
+        if isinstance(ctrl, ft.GestureDetector):
+            assert getattr(ctrl, "on_tap", None) is None
+
+    # Dispara clique em um cartão físico dentro do carrossel
+    card_ctrl = next(
+        (c for c in _percorrer_controles(root_ov) if isinstance(c, ft.Container) and isinstance(getattr(c, "data", None), dict) and c.data.get("cartao_id") == "card-1"),
+        None,
+    )
+    assert card_ctrl is not None and callable(card_ctrl.on_click)
+    card_ctrl.on_click(None)
+    assert cliques_cartao == ["card-1"]
+
+    _auditar_arvore_flet_anti_gray_box(root_ov, "drag_peek_overflow_light")
 

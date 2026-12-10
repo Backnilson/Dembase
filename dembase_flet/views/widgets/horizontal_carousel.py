@@ -1,15 +1,22 @@
 """
 =============================================================================
 DemBase v3 — views/widgets/horizontal_carousel.py  (Flet 1.0.1)
-Carrossel Paginado Limpo (ZERO `on_scroll` / ZERO conflito de scroll duplo):
-  - Contas (`items_per_page=3, columns_per_row=3`): 1 linha `Row(wrap=False)`
-    com 3 colunas proporcionais `expand=1` (100% da largura, zero cortes!).
-  - Cartões (`items_per_page=6, columns_per_row=3`): grade 3x2 proporcional;
-    páginas com <= 3 cartões renderizam apenas 1 linha limpa (zero buraco!).
-  - Quando `total_pages <= 1`: `has_overflow=False`, sem setas nem bolinhas.
-  - Quando `total_pages > 1` (4+ contas ou 7+ cartões): exibe indicadores `• •`
-    clicáveis + setas `< >` no `nav_controls` e arraste horizontal
-    (`ft.GestureDetector(on_horizontal_drag_end=...)`) — ZERO `on_scroll`!
+Carrossel Paginado com "Drag & Peek" suave (`SmoothHorizontalCarousel`):
+  - ZERO `on_scroll` (zero conflito de scroll duplo com a roda do mouse).
+  - Quando `total_pages <= 1`: renderização limpa sem `GestureDetector`,
+    sem setas/bolinhas e com altura natural quando `row_height=None`.
+  - Quando `total_pages > 1`:
+      * Todas as páginas montadas lado a lado numa trilha horizontal contínua
+        dentro de um viewport com `clip_behavior=ft.ClipBehavior.HARD_EDGE`.
+      * `ft.GestureDetector(mouse_cursor=ft.MouseCursor.GRAB, drag_interval=16,
+        on_horizontal_drag_start=..., on_horizontal_drag_update=...,
+        on_horizontal_drag_end=...)` — SEM `on_tap` (preserva clique nos cards)
+        e SEM `on_scroll`.
+      * Durante o drag: resposta 1:1 com o ponteiro (`animate_position=None`)
+        + resistência elástica suave nas bordas (`compute_drag_offset`).
+      * Ao soltar / clicar `< >` ou `• •`: snap animado com
+        `ft.Animation(260, ft.AnimationCurve.EASE_OUT_CUBIC)`.
+      * `set_viewport_width(new_width)` recalcula alinhamento no resize/sidebar.
   - Blindagem total Anti-Gray-Box e ZERO literais hex de 8 dígitos.
 =============================================================================
 """
@@ -22,6 +29,14 @@ from typing import Callable
 import flet as ft
 
 from core import theme as T
+
+SNAP_ANIMATION_MS = 260
+DEFAULT_VIEWPORT_WIDTH = 960.0
+DEFAULT_MIN_VIEWPORT_HEIGHT = 228.0
+DEFAULT_DRAG_RESISTANCE = 0.28
+DEFAULT_MAX_OVERSCROLL_PX = 120.0
+DEFAULT_DISTANCE_THRESHOLD_RATIO = 0.15
+DEFAULT_VELOCITY_THRESHOLD = 350.0
 
 
 def _finite_dim(value: float | int | None, fallback: float) -> float:
@@ -46,17 +61,558 @@ def _finite_non_neg(value: float | int | None, fallback: float = 0.0) -> float:
     return float(fallback)
 
 
+def _snap_animation() -> ft.Animation:
+    return ft.Animation(SNAP_ANIMATION_MS, ft.AnimationCurve.EASE_OUT_CUBIC)
+
+
+# =============================================================================
+# HELPERS PUROS TESTÁVEIS (DRAG, RESISTÊNCIA ELÁSTICA E SNAP)
+# =============================================================================
+def compute_drag_offset(
+    base_offset_px: float,
+    drag_delta_px: float,
+    min_offset_px: float,
+    max_offset_px: float,
+    resistance: float = DEFAULT_DRAG_RESISTANCE,
+) -> float:
+    """
+    Calcula o deslocamento horizontal da trilha durante o arraste, aplicando
+    resistência elástica suave (com teto de overscroll) além de
+    `[min_offset_px, max_offset_px]`.
+    """
+    base = float(base_offset_px) if math.isfinite(float(base_offset_px or 0.0)) else 0.0
+    delta = float(drag_delta_px) if math.isfinite(float(drag_delta_px or 0.0)) else 0.0
+    lo = float(min(min_offset_px, max_offset_px))
+    hi = float(max(min_offset_px, max_offset_px))
+    r = max(0.0, min(1.0, float(resistance)))
+
+    raw = base + delta
+    if raw > hi:
+        overshoot = raw - hi
+        return hi + min(overshoot * r, DEFAULT_MAX_OVERSCROLL_PX)
+    if raw < lo:
+        overshoot = lo - raw
+        return lo - min(overshoot * r, DEFAULT_MAX_OVERSCROLL_PX)
+    return raw
+
+
+def compute_snap_page(
+    current_page: int,
+    total_pages: int,
+    drag_delta_px: float,
+    viewport_width: float,
+    primary_velocity: float = 0.0,
+    distance_threshold_ratio: float = DEFAULT_DISTANCE_THRESHOLD_RATIO,
+    velocity_threshold: float = DEFAULT_VELOCITY_THRESHOLD,
+) -> int:
+    """
+    Decide a página destino ao soltar o arraste horizontal ("Drag & Peek"):
+      - Drag curto (< 15% da largura e velocidade baixa) -> retorna `current_page`.
+      - Drag >= 15% ou velocidade lateral rápida -> avança/volta 1 página,
+        clamped em `[0, total_pages - 1]`.
+    """
+    total = max(1, int(total_pages or 1))
+    if total <= 1:
+        return 0
+
+    cur = max(0, min(total - 1, int(current_page or 0)))
+    vw = _finite_dim(viewport_width, DEFAULT_VIEWPORT_WIDTH)
+    delta = float(drag_delta_px) if math.isfinite(float(drag_delta_px or 0.0)) else 0.0
+    vel = float(primary_velocity) if math.isfinite(float(primary_velocity or 0.0)) else 0.0
+
+    ratio = max(0.0, min(1.0, float(distance_threshold_ratio)))
+    dist_thresh = vw * ratio
+    vel_thresh = max(0.0, float(velocity_threshold))
+
+    if vel <= -vel_thresh:
+        target = cur + 1
+    elif vel >= vel_thresh:
+        target = cur - 1
+    elif delta <= -dist_thresh:
+        target = cur + 1
+    elif delta >= dist_thresh:
+        target = cur - 1
+    else:
+        target = cur
+
+    return max(0, min(total - 1, target))
+
+
+def _extract_drag_delta_x(e: object) -> float:
+    """Extrai o delta horizontal de ft.DragUpdateEvent (Flet 1.0.1 + mocks)."""
+    primary = getattr(e, "primary_delta", None)
+    if isinstance(primary, (int, float)) and math.isfinite(primary):
+        return float(primary)
+    local_delta = getattr(e, "local_delta", None)
+    if local_delta is not None:
+        lx = getattr(local_delta, "x", None)
+        if isinstance(lx, (int, float)) and math.isfinite(lx):
+            return float(lx)
+    dx = getattr(e, "delta_x", None)
+    if isinstance(dx, (int, float)) and math.isfinite(dx):
+        return float(dx)
+    return 0.0
+
+
+def _extract_drag_velocity_x(e: object) -> float:
+    """Extrai a velocidade horizontal de ft.DragEndEvent (Flet 1.0.1 + mocks)."""
+    pv = getattr(e, "primary_velocity", None)
+    if isinstance(pv, (int, float)) and math.isfinite(pv):
+        return float(pv)
+    vel = getattr(e, "velocity", None)
+    if vel is not None:
+        vx = getattr(vel, "x", None)
+        if isinstance(vx, (int, float)) and math.isfinite(vx):
+            return float(vx)
+    return 0.0
+
+
+# =============================================================================
+# SMOOTH HORIZONTAL CAROUSEL (DRAG & PEEK + SNAP ANIMADO)
+# =============================================================================
+class SmoothHorizontalCarousel:
+    """
+    Controlador de carrossel horizontal paginado com "Drag & Peek" 1:1,
+    resistência elástica nas bordas, snap animado (260ms, EASE_OUT_CUBIC)
+    e suporte a `set_viewport_width(new_width)`.
+    """
+
+    def __init__(
+        self,
+        items: list[ft.Control],
+        *,
+        items_per_page: int = 3,
+        columns_per_row: int = 3,
+        row_height: float | None = None,
+        row_spacing: float = 14.0,
+        col_spacing: float = 14.0,
+        is_dark: bool | None = None,
+        initial_page: int = 0,
+        on_page_change: Callable[[int], None] | None = None,
+        viewport_width: float = DEFAULT_VIEWPORT_WIDTH,
+        min_viewport_height: float = DEFAULT_MIN_VIEWPORT_HEIGHT,
+        resistance: float = DEFAULT_DRAG_RESISTANCE,
+        distance_threshold_ratio: float = DEFAULT_DISTANCE_THRESHOLD_RATIO,
+        velocity_threshold: float = DEFAULT_VELOCITY_THRESHOLD,
+    ) -> None:
+        self.clean_items: list[ft.Control] = [c for c in (items or []) if c is not None]
+        self.items_per_page: int = max(1, int(items_per_page or 3))
+        self.columns_per_row: int = max(1, int(columns_per_row or 3))
+        self.row_height: float | None = _finite_dim(row_height, 172.0) if row_height is not None else None
+        self.row_spacing: float = _finite_non_neg(row_spacing, 14.0)
+        self.col_spacing: float = _finite_non_neg(col_spacing, 14.0)
+        self.tokens: dict = T.get_desktop_tokens(T.IS_DARK if is_dark is None else is_dark)
+        self.on_page_change = on_page_change
+        self.viewport_width: float = _finite_dim(viewport_width, DEFAULT_VIEWPORT_WIDTH)
+        self.min_viewport_height: float = _finite_dim(min_viewport_height, DEFAULT_MIN_VIEWPORT_HEIGHT)
+        self.resistance: float = max(0.0, min(1.0, float(resistance)))
+        self.distance_threshold_ratio: float = float(distance_threshold_ratio)
+        self.velocity_threshold: float = float(velocity_threshold)
+
+        self.total_pages: int = (
+            max(1, math.ceil(len(self.clean_items) / self.items_per_page))
+            if self.clean_items
+            else 1
+        )
+        self.has_overflow: bool = self.total_pages > 1
+        init_p = max(0, min(self.total_pages - 1, int(initial_page or 0)))
+
+        self._state: dict = {
+            "page": init_p,
+            "dragging": False,
+            "drag_delta_px": 0.0,
+            "offset_px": -float(init_p) * self.viewport_width,
+        }
+
+        self._page_containers: list[ft.Container] = []
+        self._page_rows_counts: list[int] = []
+        self._sliding_track: ft.Container | None = None
+        self._stack_viewport: ft.Stack | None = None
+        self._gesture_detector: ft.GestureDetector | None = None
+        self._dots_row = ft.Row(
+            spacing=5,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[],
+        )
+        self._btn_prev: ft.Container | None = None
+        self._btn_next: ft.Container | None = None
+
+        self.track: ft.Control
+        self.nav_controls: ft.Row
+        self._build()
+
+    @property
+    def current_page(self) -> int:
+        return int(self._state["page"])
+
+    @property
+    def offset_px(self) -> float:
+        return float(self._state["offset_px"])
+
+    def get_page_items(self, page_idx: int | None = None) -> list[ft.Control]:
+        idx = (
+            self.current_page
+            if page_idx is None
+            else max(0, min(self.total_pages - 1, int(page_idx)))
+        )
+        start = idx * self.items_per_page
+        return self.clean_items[start : start + self.items_per_page]
+
+    def _build_page_grid(self, page_idx: int) -> tuple[ft.Control, float | None, int]:
+        page_items = self.get_page_items(page_idx)
+        if not page_items:
+            return ft.Container(height=self.row_height), self.row_height, 0
+
+        rows_controls: list[ft.Control] = []
+        for start in range(0, len(page_items), self.columns_per_row):
+            chunk = page_items[start : start + self.columns_per_row]
+            row_slots: list[ft.Control] = [
+                ft.Container(expand=1, height=self.row_height, content=item)
+                for item in chunk
+            ]
+            while len(row_slots) < self.columns_per_row:
+                row_slots.append(ft.Container(expand=1, height=self.row_height))
+
+            rows_controls.append(
+                ft.Row(
+                    wrap=False,
+                    spacing=self.col_spacing,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
+                    controls=row_slots,
+                )
+            )
+
+        num_rows = len(rows_controls)
+        total_h = (
+            (num_rows * self.row_height) + (max(0, num_rows - 1) * self.row_spacing)
+            if self.row_height is not None
+            else None
+        )
+        content = (
+            rows_controls[0]
+            if num_rows == 1
+            else ft.Column(spacing=self.row_spacing, tight=True, controls=rows_controls)
+        )
+        return content, total_h, num_rows
+
+    def _compute_viewport_height(self) -> float | None:
+        if not self.has_overflow:
+            if self.row_height is None:
+                return None
+            rows = self._page_rows_counts[0] if self._page_rows_counts else 1
+            return (rows * self.row_height) + (max(0, rows - 1) * self.row_spacing)
+
+        # Quando há overflow, Stack com Positioned exige altura finita segura
+        max_rows = max(self._page_rows_counts) if self._page_rows_counts else 1
+        if self.row_height is not None:
+            return (max_rows * self.row_height) + (max(0, max_rows - 1) * self.row_spacing)
+        return (max_rows * self.min_viewport_height) + (max(0, max_rows - 1) * self.row_spacing)
+
+    def _build_arrow_button(self, icon_name, tooltip: str, handler) -> ft.Container:
+        return ft.Container(
+            width=30,
+            height=30,
+            border_radius=8,
+            bgcolor=self.tokens["surface_container"],
+            border=T.borda(1, self.tokens["outline"]),
+            alignment=T.centro(),
+            tooltip=tooltip,
+            ink=True,
+            on_click=handler,
+            content=ft.Icon(
+                icon_name,
+                size=18,
+                color=self.tokens["on_surface_variant"],
+            ),
+        )
+
+    def _refresh_nav_visuals(self, call_update: bool = False) -> None:
+        if not self.has_overflow:
+            return
+        cur = self.current_page
+        at_start = cur <= 0
+        at_end = cur >= (self.total_pages - 1)
+
+        if self._btn_prev is not None:
+            self._btn_prev.opacity = 0.42 if at_start else 1.0
+            self._btn_prev.disabled = at_start
+        if self._btn_next is not None:
+            self._btn_next.opacity = 0.42 if at_end else 1.0
+            self._btn_next.disabled = at_end
+
+        self._dots_row.controls = [
+            ft.Container(
+                width=16 if i == cur else 6,
+                height=6,
+                border_radius=999,
+                bgcolor=self.tokens["primary"] if i == cur else self.tokens["outline_variant"],
+                tooltip=f"Página {i + 1} de {self.total_pages}",
+                ink=True,
+                on_click=lambda _, target=i: self.go_to_page(target),
+                animate=ft.Animation(180, ft.AnimationCurve.EASE_OUT),
+            )
+            for i in range(self.total_pages)
+        ]
+
+        if call_update:
+            for ctrl in (self._dots_row, self._btn_prev, self._btn_next):
+                if ctrl is not None:
+                    try:
+                        ctrl.update()
+                    except Exception:
+                        pass
+
+    def _sync_track_data(self) -> None:
+        cur = self.current_page
+        rows_on_page = (
+            self._page_rows_counts[cur]
+            if 0 <= cur < len(self._page_rows_counts)
+            else 0
+        )
+        self.track.data = {
+            "has_overflow": self.has_overflow,
+            "total_pages": self.total_pages,
+            "current_page": cur,
+            "rows_on_page": rows_on_page,
+            "item_count": len(self.clean_items),
+            "items_per_page": self.items_per_page,
+            "viewport_width": self.viewport_width,
+            "offset_px": self._state["offset_px"],
+            "height": self.track.height,
+        }
+
+    def _build(self) -> None:
+        if not self.has_overflow:
+            content, total_h, num_rows = self._build_page_grid(0)
+            self._page_rows_counts = [num_rows]
+            self.nav_controls = ft.Row(
+                spacing=6,
+                tight=True,
+                visible=False,
+                controls=[],
+            )
+            self.track = ft.Container(
+                height=total_h,
+                content=content,
+            )
+            self._sync_track_data()
+            return
+
+        # Monta TODAS as páginas lado a lado numa trilha horizontal contínua
+        page_grids: list[ft.Control] = []
+        self._page_rows_counts = []
+        for idx in range(self.total_pages):
+            grid_ctrl, _h, n_rows = self._build_page_grid(idx)
+            page_grids.append(grid_ctrl)
+            self._page_rows_counts.append(n_rows)
+
+        viewport_h = self._compute_viewport_height()
+        assert viewport_h is not None
+
+        self._page_containers = [
+            ft.Container(
+                width=self.viewport_width,
+                height=viewport_h,
+                alignment=ft.Alignment(-1.0, -1.0),
+                content=grid_ctrl,
+            )
+            for grid_ctrl in page_grids
+        ]
+
+        continuous_row = ft.Row(
+            wrap=False,
+            spacing=0,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+            controls=self._page_containers,
+        )
+
+        init_offset = -float(self.current_page) * self.viewport_width
+        self._state["offset_px"] = init_offset
+
+        self._sliding_track = ft.Container(
+            left=init_offset,
+            top=0.0,
+            width=self.viewport_width * self.total_pages,
+            height=viewport_h,
+            animate_position=_snap_animation(),
+            content=continuous_row,
+        )
+
+        self._stack_viewport = ft.Stack(
+            height=viewport_h,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            controls=[self._sliding_track],
+        )
+
+        # GestureDetector com Drag & Peek — SEM on_tap e SEM on_scroll!
+        self._gesture_detector = ft.GestureDetector(
+            mouse_cursor=ft.MouseCursor.GRAB,
+            drag_interval=16,
+            on_horizontal_drag_start=self.on_drag_start,
+            on_horizontal_drag_update=self.on_drag_update,
+            on_horizontal_drag_end=self.on_drag_end,
+            content=self._stack_viewport,
+        )
+
+        self._btn_prev = self._build_arrow_button(
+            ft.Icons.CHEVRON_LEFT_ROUNDED,
+            "Página anterior",
+            self.prev_page,
+        )
+        self._btn_next = self._build_arrow_button(
+            ft.Icons.CHEVRON_RIGHT_ROUNDED,
+            "Próxima página",
+            self.next_page,
+        )
+        self._refresh_nav_visuals(call_update=False)
+
+        self.nav_controls = ft.Row(
+            spacing=8,
+            tight=True,
+            visible=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[self._dots_row, self._btn_prev, self._btn_next],
+        )
+
+        self.track = ft.Container(
+            height=viewport_h,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+            content=self._gesture_detector,
+        )
+        self._sync_track_data()
+
+    # ── Handlers de Drag & Peek ──────────────────────────────────────────────
+    def on_drag_start(self, _e=None) -> None:
+        if not self.has_overflow or self._sliding_track is None:
+            return
+        self._state["dragging"] = True
+        self._state["drag_delta_px"] = 0.0
+        # Desativa animação durante o arraste para resposta 1:1 com o ponteiro
+        self._sliding_track.animate_position = None
+        if self._gesture_detector is not None:
+            self._gesture_detector.mouse_cursor = ft.MouseCursor.GRABBING
+        try:
+            self._sliding_track.update()
+        except Exception:
+            pass
+
+    def on_drag_update(self, e=None) -> float:
+        if not self.has_overflow or self._sliding_track is None:
+            return self.offset_px
+        dx = _extract_drag_delta_x(e)
+        if not math.isfinite(dx) or dx == 0.0:
+            return self.offset_px
+
+        self._state["drag_delta_px"] = float(self._state["drag_delta_px"]) + dx
+        base_offset = -float(self.current_page) * self.viewport_width
+        min_offset = -float(self.total_pages - 1) * self.viewport_width
+        max_offset = 0.0
+
+        new_offset = compute_drag_offset(
+            base_offset_px=base_offset,
+            drag_delta_px=self._state["drag_delta_px"],
+            min_offset_px=min_offset,
+            max_offset_px=max_offset,
+            resistance=self.resistance,
+        )
+        self._state["offset_px"] = new_offset
+        self._sliding_track.left = new_offset
+        self._sync_track_data()
+        try:
+            self._sliding_track.update()
+        except Exception:
+            pass
+        return new_offset
+
+    def on_drag_end(self, e=None) -> int:
+        if not self.has_overflow or self._sliding_track is None:
+            return self.current_page
+
+        vel_x = _extract_drag_velocity_x(e)
+        delta_px = float(self._state.get("drag_delta_px", 0.0))
+        target_page = compute_snap_page(
+            current_page=self.current_page,
+            total_pages=self.total_pages,
+            drag_delta_px=delta_px,
+            viewport_width=self.viewport_width,
+            primary_velocity=vel_x,
+            distance_threshold_ratio=self.distance_threshold_ratio,
+            velocity_threshold=self.velocity_threshold,
+        )
+
+        self._state["dragging"] = False
+        self._state["drag_delta_px"] = 0.0
+        if self._gesture_detector is not None:
+            self._gesture_detector.mouse_cursor = ft.MouseCursor.GRAB
+
+        return self.go_to_page(target_page, force_animate=True)
+
+    # ── Navegação animada e redimensionamento ────────────────────────────────
+    def go_to_page(self, page_idx: int, *, force_animate: bool = False) -> int:
+        clamped = max(0, min(self.total_pages - 1, int(page_idx)))
+        changed = clamped != self.current_page
+        self._state["page"] = clamped
+
+        if self.has_overflow and self._sliding_track is not None:
+            target_offset = -float(clamped) * self.viewport_width
+            self._state["offset_px"] = target_offset
+            self._sliding_track.animate_position = _snap_animation()
+            self._sliding_track.left = target_offset
+            self._refresh_nav_visuals(call_update=True)
+            self._sync_track_data()
+            if changed or force_animate:
+                try:
+                    self._sliding_track.update()
+                except Exception:
+                    pass
+                try:
+                    self.track.update()
+                except Exception:
+                    pass
+
+        if changed and self.on_page_change is not None:
+            try:
+                self.on_page_change(clamped)
+            except Exception:
+                pass
+        return clamped
+
+    def prev_page(self, _=None) -> int:
+        return self.go_to_page(self.current_page - 1)
+
+    def next_page(self, _=None) -> int:
+        return self.go_to_page(self.current_page + 1)
+
+    def set_viewport_width(self, new_width: float) -> float:
+        """Recalcula a largura de todas as páginas e realinha o offset ativo."""
+        w = _finite_dim(new_width, self.viewport_width)
+        self.viewport_width = w
+
+        if self.has_overflow and self._sliding_track is not None:
+            for page_box in self._page_containers:
+                page_box.width = w
+            self._sliding_track.width = w * self.total_pages
+            aligned_offset = -float(self.current_page) * w
+            self._state["offset_px"] = aligned_offset
+            self._sliding_track.animate_position = None
+            self._sliding_track.left = aligned_offset
+            self._sync_track_data()
+            try:
+                self._sliding_track.update()
+            except Exception:
+                pass
+            self._sliding_track.animate_position = _snap_animation()
+        else:
+            self._sync_track_data()
+        return w
+
+
 @dataclass
 class PaginatedCarouselBundle:
     """
-    Pacote retornado por `create_paginated_carousel`:
-      - `track`: viewport da página ativa (altura finita, `GestureDetector(on_horizontal_drag_end=...)`
-        quando `total_pages > 1`, ZERO `on_scroll`).
-      - `nav_controls`: bolinhas `• •` + setas `< >` (oculto quando `total_pages <= 1`).
-      - `has_overflow`: True quando `total_pages > 1`.
-      - `total_pages` / `page_count`: número total de páginas.
-      - `current_page`: índice dinâmico (0-based) da página ativa.
-      - `go_to_page(idx)`, `prev_page()`, `next_page()`: navegação funcional.
+    Pacote retornado por `create_paginated_carousel` com compatibilidade total
+    e acesso direto ao `SmoothHorizontalCarousel` ("Drag & Peek").
     """
     track: ft.Control
     nav_controls: ft.Row
@@ -70,10 +626,19 @@ class PaginatedCarouselBundle:
     prev_page: Callable[..., int]
     next_page: Callable[..., int]
     get_page_items: Callable[[int | None], list[ft.Control]]
+    carousel: SmoothHorizontalCarousel
+    set_viewport_width: Callable[[float], float]
+    on_drag_start: Callable
+    on_drag_update: Callable
+    on_drag_end: Callable
 
     @property
     def current_page(self) -> int:
-        return int(self._state.get("page", 0))
+        return self.carousel.current_page
+
+    @property
+    def viewport_width(self) -> float:
+        return self.carousel.viewport_width
 
 
 # Alias de compatibilidade
@@ -91,265 +656,46 @@ def create_paginated_carousel(
     is_dark: bool | None = None,
     initial_page: int = 0,
     on_page_change: Callable[[int], None] | None = None,
+    viewport_width: float = DEFAULT_VIEWPORT_WIDTH,
+    min_viewport_height: float = DEFAULT_MIN_VIEWPORT_HEIGHT,
 ) -> PaginatedCarouselBundle:
     """
-    Cria um carrossel paginado proporcional (Flet 1.0.1) sem conflito de scroll:
-      - Cada linha usa `ft.Row(wrap=False, spacing=col_spacing)` com slots
-        `ft.Container(expand=1, height=row_height)`.
-      - Slots faltantes na última linha são preenchidos com `ft.Container(expand=1)`
-        vazio para manter proporção exata de `1 / columns_per_row`.
-      - Páginas com `<= columns_per_row` itens renderizam SOMENTE 1 linha
-        (sem buraco vazio embaixo).
-      - Navegação por setas `< >`, indicadores clicáveis `• •` e arraste horizontal
-        (`on_horizontal_drag_end`) quando `total_pages > 1`. ZERO `on_scroll`.
+    Cria um carrossel paginado proporcional (Flet 1.0.1) com "Drag & Peek"
+    suave quando `total_pages > 1`, e renderização limpa sem overflow quando
+    `total_pages <= 1`. ZERO `on_scroll`.
     """
-    clean_items = [ctrl for ctrl in (items or []) if ctrl is not None]
-    per_page = max(1, int(items_per_page or 3))
-    cols = max(1, int(columns_per_row or 3))
-    r_height = _finite_dim(row_height, 172.0) if row_height is not None else None
-    r_gap = _finite_non_neg(row_spacing, 14.0)
-    c_gap = _finite_non_neg(col_spacing, 14.0)
-
-    tokens = T.get_desktop_tokens(T.IS_DARK if is_dark is None else is_dark)
-
-    total_pages = max(1, math.ceil(len(clean_items) / per_page)) if clean_items else 1
-    has_overflow = total_pages > 1
-    init_page = max(0, min(total_pages - 1, int(initial_page or 0)))
-
-    state = {"page": init_page}
-
-    def _slice_page(page_idx: int | None = None) -> list[ft.Control]:
-        idx = state["page"] if page_idx is None else max(0, min(total_pages - 1, int(page_idx)))
-        start = idx * per_page
-        return clean_items[start : start + per_page]
-
-    def _build_page_view(page_idx: int) -> tuple[ft.Control, float | None, int]:
-        page_items = _slice_page(page_idx)
-        if not page_items:
-            return ft.Container(height=r_height), r_height, 0
-
-        rows_controls: list[ft.Control] = []
-        for start in range(0, len(page_items), cols):
-            chunk = page_items[start : start + cols]
-            row_slots: list[ft.Control] = [
-                ft.Container(expand=1, height=r_height, content=item)
-                for item in chunk
-            ]
-            # Completa slots faltantes para manter proporção exata de 1/cols
-            while len(row_slots) < cols:
-                row_slots.append(ft.Container(expand=1, height=r_height))
-
-            rows_controls.append(
-                ft.Row(
-                    wrap=False,
-                    spacing=c_gap,
-                    vertical_alignment=ft.CrossAxisAlignment.START,
-                    controls=row_slots,
-                )
-            )
-
-        num_rows = len(rows_controls)
-        total_h = (
-            (num_rows * r_height) + (max(0, num_rows - 1) * r_gap)
-            if r_height is not None
-            else None
-        )
-        content = (
-            rows_controls[0]
-            if num_rows == 1
-            else ft.Column(spacing=r_gap, tight=True, controls=rows_controls)
-        )
-        return content, total_h, num_rows
-
-    init_content, init_h, init_rows = _build_page_view(init_page)
-    viewport = ft.Container(
-        height=init_h,
-        content=init_content,
-        animate=ft.Animation(180, ft.AnimationCurve.EASE_OUT),
-    )
-
-    dots_row = ft.Row(
-        spacing=5,
-        tight=True,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        controls=[],
-    )
-
-    btn_prev_ref: list[ft.Container] = []
-    btn_next_ref: list[ft.Container] = []
-
-    def _refresh_nav_visuals(call_update: bool = False) -> None:
-        if not has_overflow:
-            return
-        cur = state["page"]
-        at_start = cur <= 0
-        at_end = cur >= (total_pages - 1)
-
-        if btn_prev_ref:
-            btn_prev_ref[0].opacity = 0.42 if at_start else 1.0
-            btn_prev_ref[0].disabled = at_start
-        if btn_next_ref:
-            btn_next_ref[0].opacity = 0.42 if at_end else 1.0
-            btn_next_ref[0].disabled = at_end
-
-        dots_row.controls = [
-            ft.Container(
-                width=16 if i == cur else 6,
-                height=6,
-                border_radius=999,
-                bgcolor=tokens["primary"] if i == cur else tokens["outline_variant"],
-                tooltip=f"Página {i + 1} de {total_pages}",
-                ink=True,
-                on_click=lambda _, target=i: go_to_page(target),
-                animate=ft.Animation(150, ft.AnimationCurve.EASE_OUT),
-            )
-            for i in range(total_pages)
-        ]
-
-        if call_update:
-            for ctrl in (dots_row, *(btn_prev_ref[:1]), *(btn_next_ref[:1])):
-                try:
-                    ctrl.update()
-                except Exception:
-                    pass
-
-    def go_to_page(page_idx: int) -> int:
-        clamped = max(0, min(total_pages - 1, int(page_idx)))
-        if clamped == state["page"] and viewport.content is not None:
-            return clamped
-        state["page"] = clamped
-        new_content, new_h, new_rows = _build_page_view(clamped)
-        viewport.content = new_content
-        viewport.height = new_h
-        track_container.height = new_h
-        track_container.data = {
-            "has_overflow": has_overflow,
-            "total_pages": total_pages,
-            "current_page": clamped,
-            "rows_on_page": new_rows,
-            "item_count": len(clean_items),
-            "items_per_page": per_page,
-            "height": new_h,
-        }
-        _refresh_nav_visuals(call_update=True)
-        for ctrl in (viewport, track_container):
-            try:
-                ctrl.update()
-            except Exception:
-                pass
-        if on_page_change is not None:
-            try:
-                on_page_change(clamped)
-            except Exception:
-                pass
-        return clamped
-
-    def prev_page(_=None) -> int:
-        return go_to_page(state["page"] - 1)
-
-    def next_page(_=None) -> int:
-        return go_to_page(state["page"] + 1)
-
-    def _on_horizontal_drag_end(e: ft.DragEndEvent) -> None:
-        if not has_overflow:
-            return
-        pv = getattr(e, "primary_velocity", None)
-        if pv is None:
-            vel = getattr(e, "velocity", None)
-            pv = getattr(vel, "x", 0.0) if vel is not None else 0.0
-        try:
-            vx = float(pv or 0.0)
-        except (TypeError, ValueError):
-            vx = 0.0
-        if not math.isfinite(vx):
-            return
-        if vx < -120.0:
-            next_page()
-        elif vx > 120.0:
-            prev_page()
-
-    def _build_arrow_button(icon_name, tooltip: str, handler) -> ft.Container:
-        return ft.Container(
-            width=30,
-            height=30,
-            border_radius=8,
-            bgcolor=tokens["surface_container"],
-            border=T.borda(1, tokens["outline"]),
-            alignment=T.centro(),
-            tooltip=tooltip,
-            ink=True,
-            on_click=handler,
-            content=ft.Icon(
-                icon_name,
-                size=18,
-                color=tokens["on_surface_variant"],
-            ),
-        )
-
-    if has_overflow:
-        btn_prev = _build_arrow_button(
-            ft.Icons.CHEVRON_LEFT_ROUNDED,
-            "Página anterior",
-            prev_page,
-        )
-        btn_next = _build_arrow_button(
-            ft.Icons.CHEVRON_RIGHT_ROUNDED,
-            "Próxima página",
-            next_page,
-        )
-        btn_prev_ref.append(btn_prev)
-        btn_next_ref.append(btn_next)
-        _refresh_nav_visuals(call_update=False)
-
-        nav_controls = ft.Row(
-            spacing=8,
-            tight=True,
-            visible=True,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[dots_row, btn_prev, btn_next],
-        )
-
-        # Arraste horizontal entre páginas — ZERO `on_scroll`!
-        inner_track: ft.Control = ft.GestureDetector(
-            on_horizontal_drag_end=_on_horizontal_drag_end,
-            content=viewport,
-        )
-    else:
-        nav_controls = ft.Row(
-            spacing=6,
-            tight=True,
-            visible=False,
-            controls=[],
-        )
-        inner_track = viewport
-
-    track_container = ft.Container(
-        height=init_h,
-        content=inner_track,
-        data={
-            "has_overflow": has_overflow,
-            "total_pages": total_pages,
-            "current_page": init_page,
-            "rows_on_page": init_rows,
-            "item_count": len(clean_items),
-            "items_per_page": per_page,
-            "height": init_h,
-        },
+    carousel = SmoothHorizontalCarousel(
+        items,
+        items_per_page=items_per_page,
+        columns_per_row=columns_per_row,
+        row_height=row_height,
+        row_spacing=row_spacing,
+        col_spacing=col_spacing,
+        is_dark=is_dark,
+        initial_page=initial_page,
+        on_page_change=on_page_change,
+        viewport_width=viewport_width,
+        min_viewport_height=min_viewport_height,
     )
 
     return PaginatedCarouselBundle(
-        track=track_container,
-        nav_controls=nav_controls,
-        has_overflow=has_overflow,
-        total_pages=total_pages,
-        page_count=total_pages,
-        item_count=len(clean_items),
-        items_per_page=per_page,
-        _state=state,
-        go_to_page=go_to_page,
-        prev_page=prev_page,
-        next_page=next_page,
-        get_page_items=_slice_page,
+        track=carousel.track,
+        nav_controls=carousel.nav_controls,
+        has_overflow=carousel.has_overflow,
+        total_pages=carousel.total_pages,
+        page_count=carousel.total_pages,
+        item_count=len(carousel.clean_items),
+        items_per_page=carousel.items_per_page,
+        _state=carousel._state,
+        go_to_page=carousel.go_to_page,
+        prev_page=carousel.prev_page,
+        next_page=carousel.next_page,
+        get_page_items=carousel.get_page_items,
+        carousel=carousel,
+        set_viewport_width=carousel.set_viewport_width,
+        on_drag_start=carousel.on_drag_start,
+        on_drag_update=carousel.on_drag_update,
+        on_drag_end=carousel.on_drag_end,
     )
 
 
@@ -384,15 +730,16 @@ def group_items_into_columns(
 def create_horizontal_carousel(
     items: list[ft.Control],
     *,
-    height: float = 172.0,
+    height: float | None = 172.0,
     item_width: float = 320.0,
     spacing: float = 14.0,
     visible_capacity: int = 3,
     is_dark: bool | None = None,
+    viewport_width: float = DEFAULT_VIEWPORT_WIDTH,
     **_kwargs,
 ) -> PaginatedCarouselBundle:
     """
-    Alias retrocompatível delegando ao carrossel paginado limpo (ZERO `on_scroll`).
+    Alias retrocompatível delegando ao `SmoothHorizontalCarousel` (ZERO `on_scroll`).
     """
     return create_paginated_carousel(
         items,
@@ -401,4 +748,5 @@ def create_horizontal_carousel(
         row_height=height,
         col_spacing=spacing,
         is_dark=is_dark,
+        viewport_width=viewport_width,
     )
