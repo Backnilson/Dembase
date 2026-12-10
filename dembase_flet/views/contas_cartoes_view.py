@@ -2293,6 +2293,10 @@ def criar_view_contas_cartoes(
     renderizar()
     carregar_dados(inicial=True, forcar=False)
 
+    def _on_pull_refresh_contas_cartoes():
+        _invalidar_caches_unificados(page)
+        carregar_dados(inicial=False, forcar=True)
+
     view = criar_shell(
         page,
         rota_ativa=ROTA_CONTAS_CARTOES,
@@ -2304,6 +2308,7 @@ def criar_view_contas_cartoes(
         on_perfil_change=_on_perfil_change,
         on_privacy_change=_on_privacy_change,
         on_lancamento_saved=_ao_salvar_lancamento_unificado,
+        on_refresh=_on_pull_refresh_contas_cartoes,
     )
 
     # Sincroniza viewport_width dos carrosseis e alternancia Mobile (<1024) <-> Desktop (>=1024)

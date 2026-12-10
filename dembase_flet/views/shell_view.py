@@ -250,6 +250,7 @@ def criar_shell(
     can_pop: bool | None = None,
     on_perfil_change=None,
     on_privacy_change=None,
+    on_refresh=None,
 ) -> ft.View:
 
     global _sidebar_expandida
@@ -1441,6 +1442,20 @@ def criar_shell(
 
         notch_shape = ft.CircularRectangleNotchShape()
 
+        eh_rota_inicio = rota_limpa_shell in (ROTA_DASHBOARD, "/")
+        ativo_cartoes_nav = (
+            rota_ativa in (ROTA_CARTOES, ROTA_CONTAS, ROTA_CONTAS_CARTOES)
+            or rota_limpa_shell in (ROTA_CARTOES, ROTA_CONTAS, ROTA_CONTAS_CARTOES)
+            or rota_limpa_shell.startswith("/cartoes/")
+            or rota_limpa_shell.startswith("/contas/")
+        )
+        ativo_calendario_nav = (
+            rota_ativa == ROTA_CALENDARIO
+            or rota_limpa_shell == ROTA_CALENDARIO
+            or rota_limpa_shell.startswith(ROTA_CALENDARIO + "/")
+        )
+        ativo_mais_nav = (not eh_rota_inicio) and (not ativo_cartoes_nav) and (not ativo_calendario_nav)
+
         def _tab_bottom(
             rota: str | None,
             icone_ativo,
@@ -1452,22 +1467,22 @@ def criar_shell(
         ) -> ft.Container:
             if ativo_forcado is not None:
                 ativo = ativo_forcado
+            elif rota == ROTA_DASHBOARD:
+                ativo = eh_rota_inicio
             elif rota in (ROTA_CARTOES, ROTA_CONTAS, ROTA_CONTAS_CARTOES):
-                ativo = (
-                    rota_ativa in (ROTA_CARTOES, ROTA_CONTAS, ROTA_CONTAS_CARTOES)
-                    or str(rota_efetiva or "").startswith("/cartoes")
-                    or str(rota_efetiva or "").startswith("/contas")
-                )
+                ativo = ativo_cartoes_nav
+            elif rota == ROTA_CALENDARIO:
+                ativo = ativo_calendario_nav
             elif rota is not None:
                 ativo = (rota_ativa == rota) or (
-                    rota != ROTA_DASHBOARD and str(rota_efetiva or "").startswith(rota + "/")
+                    rota != ROTA_DASHBOARD and rota_limpa_shell.startswith(rota + "/")
                 )
             else:
                 ativo = False
             cor = tokens_m["PRIMARY"] if ativo else tokens_m["TEXT_MUTED"]
             cor_lbl = (
                 tokens_m["ON_PRIMARY_CONTAINER"]
-                if (ativo and eh_rota_cc and not tokens_m["IS_DARK"])
+                if (ativo and not tokens_m["IS_DARK"])
                 else cor
             )
             click_handler = (
@@ -1503,35 +1518,32 @@ def criar_shell(
                 ctrl_tab._dembase_bypass_guard = True
             return ctrl_tab
 
-        if eh_rota_cc:
-            bottom_nav_controls = [
-                _tab_bottom(ROTA_DASHBOARD, ft.Icons.HOME_ROUNDED, ft.Icons.HOME_OUTLINED, "Início"),
-                _tab_bottom(ROTA_CAIXINHAS, ft.Icons.SAVINGS_ROUNDED, ft.Icons.SAVINGS_OUTLINED, "DemBoxes"),
-                ft.Container(width=56),  # Espaço centralizado para o FAB elevado
-                _tab_bottom(
-                    ROTA_CONTAS_CARTOES,
-                    ft.Icons.CREDIT_CARD_ROUNDED,
-                    ft.Icons.CREDIT_CARD_OUTLINED,
-                    "Contas",
-                    ativo_forcado=True,
-                ),
-                _tab_bottom(
-                    None,
-                    ft.Icons.MENU_ROUNDED,
-                    ft.Icons.MENU_ROUNDED,
-                    "Mais",
-                    on_click_custom=_abrir_drawer_mobile,
-                    ativo_forcado=False,
-                ),
-            ]
-        else:
-            bottom_nav_controls = [
-                _tab_bottom(ROTA_DASHBOARD, ft.Icons.HOME_ROUNDED, ft.Icons.HOME_OUTLINED, "Início"),
-                _tab_bottom(ROTA_CARTOES, ft.Icons.CREDIT_CARD_ROUNDED, ft.Icons.CREDIT_CARD_OUTLINED, "Cartões"),
-                ft.Container(width=56),  # Espaço centralizado para o FAB elevado
-                _tab_bottom(ROTA_CALENDARIO, ft.Icons.CALENDAR_TODAY_ROUNDED, ft.Icons.CALENDAR_TODAY_OUTLINED, "Calendário"),
-                _tab_bottom(ROTA_RELATORIOS, ft.Icons.BAR_CHART_ROUNDED, ft.Icons.BAR_CHART_OUTLINED, "Relatórios"),
-            ]
+        # Fonte Única de Verdade da Bottom Nav Mobile:
+        # [Início] [Cartões] [+] [Calendário] [Relatórios (na Home) | Mais (demais telas)]
+        slot_extrema_direita = (
+            _tab_bottom(
+                ROTA_RELATORIOS,
+                ft.Icons.BAR_CHART_ROUNDED,
+                ft.Icons.BAR_CHART_OUTLINED,
+                "Relatórios",
+            )
+            if eh_rota_inicio
+            else _tab_bottom(
+                None,
+                ft.Icons.MENU,
+                ft.Icons.MENU,
+                "Mais",
+                on_click_custom=_abrir_drawer_mobile,
+                ativo_forcado=ativo_mais_nav,
+            )
+        )
+        bottom_nav_controls = [
+            _tab_bottom(ROTA_DASHBOARD, ft.Icons.HOME_ROUNDED, ft.Icons.HOME_OUTLINED, "Início"),
+            _tab_bottom(ROTA_CARTOES, ft.Icons.CREDIT_CARD_ROUNDED, ft.Icons.CREDIT_CARD_OUTLINED, "Cartões"),
+            ft.Container(width=56),  # Espaço centralizado para o FAB elevado
+            _tab_bottom(ROTA_CALENDARIO, ft.Icons.CALENDAR_TODAY_ROUNDED, ft.Icons.CALENDAR_TODAY_OUTLINED, "Calendário"),
+            slot_extrema_direita,
+        ]
 
         bottom_appbar = ft.BottomAppBar(
             bgcolor=tokens_m["SURFACE"],
@@ -1547,8 +1559,18 @@ def criar_shell(
 
         area_conteudo.bgcolor = tokens_m["BG"]
         area_conteudo.padding = pad(left=16, right=16, top=12, bottom=0)
+        ptr_mobile = None
         if isinstance(area_conteudo.content, ft.Column):
             area_conteudo.content.controls.append(ft.Container(height=96))
+            if callable(on_refresh):
+                from views.widgets.mobile_pull_to_refresh import MobilePullToRefresh
+
+                ptr_mobile = MobilePullToRefresh(
+                    page=page,
+                    on_refresh=on_refresh,
+                    is_dark=bool(tokens_m["IS_DARK"]),
+                )
+                ptr_mobile.attach_to_scroll_column(area_conteudo.content)
 
         controles_mobile: list[ft.Control] = [top_bar_mobile]
         if barra_demo_mobile is not None:
@@ -1573,6 +1595,7 @@ def criar_shell(
             ],
         )
         view_mobile._dembase_mobile_drawer = drawer
+        view_mobile._dembase_pull_to_refresh = ptr_mobile
         return view_mobile
 
 

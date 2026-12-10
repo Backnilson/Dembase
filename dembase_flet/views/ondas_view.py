@@ -1726,6 +1726,20 @@ def criar_view_ondas(page: ft.Page, match: Any = None) -> ft.View:
 
     _disparar_carregamento()
 
+    def _on_pull_refresh_ondas():
+        _invalidar_caches_pos_reserva()
+        for tipo_cache in ("lancamentos", "contas", "cartoes", "faturas", "dashboard", "calendario", "caixinhas"):
+            try:
+                db.invalidar_cache(tipo_cache)
+            except Exception:
+                pass
+        try:
+            from services.dashboard_service import invalidate_dashboard_cache
+            invalidate_dashboard_cache(page)
+        except Exception:
+            pass
+        _disparar_carregamento()
+
     return criar_shell(
         page,
         rota_ativa=ROTA_ONDAS,
@@ -1734,5 +1748,6 @@ def criar_view_ondas(page: ft.Page, match: Any = None) -> ft.View:
         on_periodo_change=_on_periodo_change,
         on_lancamento_saved=_disparar_carregamento,
         on_perfil_change=lambda _: _disparar_carregamento(),
+        on_refresh=_on_pull_refresh_ondas,
         titulo="Plano de Ondas",
     )

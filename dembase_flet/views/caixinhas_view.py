@@ -4592,6 +4592,24 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
 
 def criar_view_caixinhas(page: ft.Page, match=None) -> ft.View:
     conteudo = montar_aba_caixinhas(page, match)
+
+    def _on_pull_refresh_caixinhas():
+        import services.supabase_client as _db_cx
+
+        for tipo_cache in ("caixinhas", "resumo_caixinhas", "caixinhas_opcoes", "faturas", "cartoes", "dashboard"):
+            try:
+                _db_cx.invalidar_cache(tipo_cache)
+            except Exception:
+                pass
+        try:
+            from services.dashboard_service import invalidate_dashboard_cache
+            invalidate_dashboard_cache(page)
+        except Exception:
+            pass
+        recarregar = getattr(conteudo, "_recarregar_caixinhas", None)
+        if callable(recarregar):
+            recarregar()
+
     return criar_shell(
         page,
         rota_ativa=ROTA_CAIXINHAS,
@@ -4600,4 +4618,5 @@ def criar_view_caixinhas(page: ft.Page, match=None) -> ft.View:
         titulo="DemBoxes",
         mostrar_voltar=False,
         on_periodo_change=lambda *_: getattr(conteudo, "_recarregar_caixinhas", lambda: None)(),
+        on_refresh=_on_pull_refresh_caixinhas,
     )

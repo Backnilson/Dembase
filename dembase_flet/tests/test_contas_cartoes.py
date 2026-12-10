@@ -1760,11 +1760,13 @@ def test_mobile_e2e_shell_e_view_unificada_sem_duplicacao_e_com_wiring_modal(mon
     assert _encontrar_por_data(topbars[0], "topbar_btn_sininho") is not None
     assert _encontrar_por_data(topbars[0], "topbar_seletor_mes_mobile_cc") is not None
 
-    # Bottom Nav Mobile de Contas & Cartões: Início, DemBoxes, +, Contas, Mais
+    # Bottom Nav Mobile Unificada em Contas & Cartões: Início, Cartões, +, Calendário, Mais
     assert view.bottom_appbar is not None
     assert view.floating_action_button is not None
-    for tab_id in ("bottom_tab_início", "bottom_tab_demboxes", "bottom_tab_contas", "bottom_tab_mais"):
+    for tab_id in ("bottom_tab_início", "bottom_tab_cartões", "bottom_tab_calendário", "bottom_tab_mais"):
         assert _encontrar_por_data(view.bottom_appbar, tab_id) is not None
+    assert _encontrar_por_data(view.bottom_appbar, "bottom_tab_relatórios") is None
+    assert getattr(view, "_dembase_pull_to_refresh", None) is not None
 
     # Corpo Mobile montado + wiring real de Transferir e + Lançar despesa
     body_root = next(

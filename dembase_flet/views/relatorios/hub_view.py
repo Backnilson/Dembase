@@ -1170,6 +1170,21 @@ def criar_view_hub_relatorios(
 
     carregar(inicial=True)
 
+    def _on_pull_refresh_relatorios():
+        import services.supabase_client as _db_rel
+
+        for tipo_cache in ("dashboard", "lancamentos", "contas", "cartoes", "faturas", "categorias"):
+            try:
+                _db_rel.invalidar_cache(tipo_cache)
+            except Exception:
+                pass
+        try:
+            from services.dashboard_service import invalidate_dashboard_cache
+            invalidate_dashboard_cache(page)
+        except Exception:
+            pass
+        carregar(inicial=False)
+
     view = criar_shell(
         page,
         rota_ativa=ROTA_RELATORIOS,
@@ -1177,6 +1192,7 @@ def criar_view_hub_relatorios(
         on_mes_ano_change=on_mes_ano,
         on_periodo_change=on_periodo,
         on_lancamento_saved=lambda: carregar(inicial=False),
+        on_refresh=_on_pull_refresh_relatorios,
     )
     view_ref[0] = view
     view.filtro_inicial_ativo = dict(filtro_inicial_sessao) if filtro_inicial_sessao else None

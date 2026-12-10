@@ -4456,6 +4456,14 @@ def criar_view_dashboard(
         else:
             _renderizar_home_desktop()
 
+    def _on_pull_refresh_dashboard():
+        for tipo_cache in ("dashboard", "lancamentos", "contas", "cartoes", "faturas", "potes_resumo", "caixinhas"):
+            try:
+                db.invalidar_cache(tipo_cache)
+            except Exception:
+                pass
+        _recarregar_apos_mutacao()
+
     v = criar_shell(
 
         page,
@@ -4473,6 +4481,8 @@ def criar_view_dashboard(
         on_perfil_change=on_perfil_change,
 
         on_privacy_change=_ao_mudar_privacidade_shell,
+
+        on_refresh=_on_pull_refresh_dashboard,
 
     )
 

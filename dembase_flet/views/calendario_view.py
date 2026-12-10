@@ -2869,6 +2869,19 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
 
     carregar_dados(inicial=True)
 
+    def _on_pull_refresh_calendario():
+        for tipo_cache in ("calendario", "lancamentos", "faturas", "cartoes", "contas", "caixinhas", "dashboard"):
+            try:
+                db.invalidar_cache(tipo_cache)
+            except Exception:
+                pass
+        try:
+            from services.dashboard_service import invalidate_dashboard_cache
+            invalidate_dashboard_cache(page)
+        except Exception:
+            pass
+        carregar_dados(inicial=False)
+
     v = criar_shell(
         page,
         rota_ativa=ROTA_CALENDARIO,
@@ -2876,6 +2889,7 @@ def criar_view_calendario(page: ft.Page) -> ft.View:
         on_mes_ano_change=on_mes_ano_change,
         on_periodo_change=on_periodo_change,
         on_lancamento_saved=carregar_dados,
+        on_refresh=_on_pull_refresh_calendario,
     )
     v._dembase_refresh = carregar_dados
     return v
