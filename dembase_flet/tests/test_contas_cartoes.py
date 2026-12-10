@@ -757,9 +757,19 @@ def test_auditoria_recursiva_anti_gray_box_contas_cartoes(is_dark, cenario):
     )
     _auditar_arvore_flet_anti_gray_box(raiz, f"contas_cartoes[{cenario}|dark={is_dark}]")
 
-    # Garante ausência absoluta de on_scroll em toda a árvore da tela unificada
-    for ctrl in _percorrer_controles(raiz):
-        assert getattr(ctrl, "on_scroll", None) is None, "Detectado on_scroll residual em Contas & Cartões!"
+    # Desktop: ausência absoluta de on_scroll; Mobile: scroll nativo 60fps SEM GestureDetector
+    if mobile:
+        for ctrl in _percorrer_controles(raiz):
+            assert not isinstance(ctrl, ft.GestureDetector), "GestureDetector proibido no Mobile!"
+            assert getattr(ctrl, "on_horizontal_drag_update", None) is None
+            assert getattr(ctrl, "on_horizontal_drag_end", None) is None
+            if getattr(ctrl, "on_scroll", None) is not None:
+                assert isinstance(ctrl, ft.Row)
+                assert ctrl.scroll == ft.ScrollMode.HIDDEN
+                assert (ctrl.scroll_interval or 0) >= 100
+    else:
+        for ctrl in _percorrer_controles(raiz):
+            assert getattr(ctrl, "on_scroll", None) is None, "Detectado on_scroll residual no Desktop!"
 
     if cenario == "privacidade":
         assert "R$ ••••" in " | ".join(_extrair_textos(raiz))
@@ -1140,7 +1150,7 @@ def test_mobile_1_conta_largura_total_sem_peek_e_sem_indicador(is_dark):
 
 
 @pytest.mark.parametrize("is_dark", [True, False])
-def test_mobile_3_contas_drag_peek_indicador_e_navegacao(is_dark):
+def test_mobile_3_contas_scroll_nativo_60fps_indicador_e_navegacao(is_dark):
     from views.widgets.contas_cartoes_mobile import (
         MobileBankCarousel,
         build_contas_cartoes_mobile_content,
@@ -1161,56 +1171,234 @@ def test_mobile_3_contas_drag_peek_indicador_e_navegacao(is_dark):
     assert isinstance(car, MobileBankCarousel)
     assert car.total_cards == 3
     assert car.has_peek is True
-    # ~88% de largura útil -> peek entre 24px e 32px à direita
+    # ~88% de largura útil -> peek entre 20px e 36px à direita
     assert 358.0 * 0.85 <= car.card_width <= 358.0 * 0.90
     peek_px = 358.0 - car.card_width - car.gap
     assert 20.0 <= peek_px <= 36.0
     assert car.track.height == pytest.approx(218.0)
     assert car.track.clip_behavior == ft.ClipBehavior.HARD_EDGE
+    assert car.step_px == pytest.approx(car.card_width + car.gap)
 
-    # GestureDetector presente com drag start/update/end e ZERO on_tap / on_scroll
-    gds = [c for c in _percorrer_controles(car.track) if isinstance(c, ft.GestureDetector)]
-    assert len(gds) == 1
-    gd = gds[0]
-    assert callable(getattr(gd, "on_horizontal_drag_start", None))
-    assert callable(getattr(gd, "on_horizontal_drag_update", None))
-    assert callable(getattr(gd, "on_horizontal_drag_end", None))
-    assert getattr(gd, "on_tap", None) is None
-    for ctrl in _percorrer_controles(car.track):
-        assert getattr(ctrl, "on_scroll", None) is None
+    # Scroll horizontal nativo Flutter 60fps: ft.Row(scroll=HIDDEN, scroll_interval>=100), ZERO GestureDetector
+    assert isinstance(car.scroll_row, ft.Row)
+    assert car.scroll_row.scroll == ft.ScrollMode.HIDDEN
+    assert (car.scroll_row.scroll_interval or 0) >= 100
+    assert callable(car.scroll_row.on_scroll)
+    for ctrl in _percorrer_controles(root):
+        assert not isinstance(ctrl, ft.GestureDetector), "GestureDetector proibido na árvore Mobile!"
+        assert getattr(ctrl, "on_horizontal_drag_update", None) is None
+        assert getattr(ctrl, "on_horizontal_drag_end", None) is None
 
-    # Indicador 1/3 · deslize para o lado + setas < >
+    # Cada slot de conta possui largura e altura finitas explícitas (sem expand dentro de scroll)
+    for slot in car._card_slots:
+        assert slot.width == pytest.approx(car.card_width)
+        assert slot.height == pytest.approx(218.0)
+        assert not getattr(slot, "expand", False)
+
+    # Indicador 1/3 · deslize para o lado + setas < > + bolinhas acionando scroll_to
     counter = _encontrar_por_data(root, "mobile_bank_carousel_counter")
     assert counter is not None
     assert "1/3" in str(counter.value)
     assert "deslize para o lado" in str(counter.value)
 
-    # Drag 1:1 + snap para conta 2 (index=1)
-    car.on_drag_start(type("E", (), {})())
-    assert car._sliding_track.animate_position is None
-    car.on_drag_update(type("E", (), {"delta_x": -120.0})())
-    assert car.offset_px == pytest.approx(-120.0)
-    car.on_drag_end(type("E", (), {"primary_velocity": -300.0})())
-    assert car.current_index == 1
-    assert "2/3" in str(counter.value)
-    assert isinstance(car._sliding_track.animate_position, ft.Animation)
+    scroll_calls: list[dict] = []
+    indicator_updates = [0]
+    car.scroll_row.scroll_to = lambda **kw: scroll_calls.append(kw)
+    car.indicator.update = lambda: indicator_updates.__setitem__(0, indicator_updates[0] + 1)
 
-    # Navegação pelas setas < > e resize
+    # Navegação via seta > (next)
     btn_next = _encontrar_por_data(root, "mobile_bank_next")
     btn_prev = _encontrar_por_data(root, "mobile_bank_prev")
     assert btn_next is not None and callable(btn_next.on_click)
     assert btn_prev is not None and callable(btn_prev.on_click)
+
     btn_next.on_click(None)
+    assert car.current_index == 1
+    assert "2/3" in str(counter.value)
+    assert len(scroll_calls) == 1
+    assert scroll_calls[0]["offset"] == pytest.approx(car.step_px)
+    assert scroll_calls[0]["duration"] == 260
+    assert scroll_calls[0]["curve"] == ft.AnimationCurve.EASE_OUT_CUBIC
+    assert indicator_updates[0] == 1
+
+    # Navegação via bolinha (terceira conta -> index 2)
+    dots = car._dots_row.controls
+    assert len(dots) == 3 and callable(dots[2].on_click)
+    dots[2].on_click(None)
     assert car.current_index == 2
     assert "3/3" in str(counter.value)
+    assert scroll_calls[-1]["offset"] == pytest.approx(2.0 * car.step_px)
+
+    # Navegação via seta < (prev)
     btn_prev.on_click(None)
     assert car.current_index == 1
     assert "2/3" in str(counter.value)
+    assert scroll_calls[-1]["offset"] == pytest.approx(car.step_px)
 
+    # Redimensionamento atualiza largura dos slots e mantém alinhamento
     car.set_viewport_width(400.0)
     assert car.viewport_width == pytest.approx(400.0)
     assert car.card_width == pytest.approx(round(400.0 * 0.88, 1))
-    _auditar_arvore_flet_anti_gray_box(root, f"mobile_3_contas_after_drag[dark={is_dark}]")
+    assert all(slot.width == pytest.approx(car.card_width) for slot in car._card_slots)
+    _auditar_arvore_flet_anti_gray_box(root, f"mobile_3_contas_after_nav[dark={is_dark}]")
+
+
+def test_mobile_calcular_indice_scroll_horizontal_e_on_scroll_noop(monkeypatch):
+    import asyncio
+    import inspect
+    from views.widgets.contas_cartoes_mobile import (
+        MobileBankCarousel,
+        calcular_indice_scroll_horizontal,
+    )
+
+    # 1) Função pura: bordas, metade do passo, passo completo, overflow e inválidos
+    cw, sp, total = 315.0, 12.0, 3
+    step = cw + sp  # 327.0
+    assert calcular_indice_scroll_horizontal(0.0, cw, sp, total) == 0
+    assert calcular_indice_scroll_horizontal(-50.0, cw, sp, total) == 0
+    assert calcular_indice_scroll_horizontal(step * 0.49, cw, sp, total) == 0
+    assert calcular_indice_scroll_horizontal(step * 0.51, cw, sp, total) == 1
+    assert calcular_indice_scroll_horizontal(step, cw, sp, total) == 1
+    assert calcular_indice_scroll_horizontal(step * 2.0, cw, sp, total) == 2
+    assert calcular_indice_scroll_horizontal(step * 10.0, cw, sp, total) == 2  # clamp superior
+    assert calcular_indice_scroll_horizontal(200.0, cw, sp, 1) == 0  # total <= 1
+    assert calcular_indice_scroll_horizontal(200.0, cw, sp, 0) == 0
+    assert calcular_indice_scroll_horizontal(200.0, 0.0, 0.0, 3) == 0  # step <= 0
+    assert calcular_indice_scroll_horizontal(float("nan"), cw, sp, 3) == 0
+    assert calcular_indice_scroll_horizontal(float("inf"), cw, sp, 3) == 0
+
+    # 2) on_scroll: no-op absoluto (zero .update()) quando índice não muda;
+    #    quando muda, atualiza EXCLUSIVAMENTE indicator (jamais page.update() / track / scroll_row)
+    cards = [ft.Container(content=ft.Text(f"Banco {i + 1}")) for i in range(3)]
+    car = MobileBankCarousel(cards, viewport_width=358.0, is_dark=True)
+
+    counts = {"indicator": 0, "track": 0, "scroll_row": 0, "page": 0}
+    scheduled_tasks: list[tuple] = []
+
+    class _FakePageRunTask:
+        def update(self):
+            counts["page"] += 1
+
+        def run_task(self, fn, *args):
+            scheduled_tasks.append((fn, args))
+
+    fake_page = _FakePageRunTask()
+    monkeypatch.setattr(ft.Row, "page", property(lambda _self: fake_page))
+
+    car.indicator.update = lambda: counts.__setitem__("indicator", counts["indicator"] + 1)
+    car.track.update = lambda: counts.__setitem__("track", counts["track"] + 1)
+    car.scroll_row.update = lambda: counts.__setitem__("scroll_row", counts["scroll_row"] + 1)
+
+    # Eventos dentro do mesmo card (índice 0) -> ZERO .update()
+    for px in (0.0, 20.0, 80.0, 140.0):
+        idx = car.on_scroll(type("SE", (), {"pixels": px})())
+        assert idx == 0
+    assert counts == {"indicator": 0, "track": 0, "scroll_row": 0, "page": 0}
+
+    # Evento cruzando metade do passo -> muda para índice 1 e chama APENAS indicator.update()
+    idx_new = car.on_scroll(type("SE", (), {"pixels": car.step_px})())
+    assert idx_new == 1
+    assert car.current_index == 1
+    assert counts == {"indicator": 1, "track": 0, "scroll_row": 0, "page": 0}
+
+    # Novo evento ainda no índice 1 -> no-op novamente
+    assert car.on_scroll(type("SE", (), {"pixels": car.step_px + 30.0})()) == 1
+    assert counts == {"indicator": 1, "track": 0, "scroll_row": 0, "page": 0}
+
+    # 3) Compatibilidade async com scroll_to corrotina nativa do Flet 1.0.1 via page.run_task
+    assert inspect.iscoroutinefunction(ft.Row.scroll_to)
+    car_async = MobileBankCarousel(cards, viewport_width=358.0, is_dark=True)
+    car_async.go_to(2)
+    assert len(scheduled_tasks) == 1
+    assert scheduled_tasks[0][0] == car_async._scroll_to_offset_async
+    assert scheduled_tasks[0][1] == (pytest.approx(2.0 * car_async.step_px),)
+    assert counts["page"] == 0
+
+    # Executa a corrotina agendada contra um mock async de scroll_to
+    async_calls: list[dict] = []
+
+    async def _mock_async_scroll_to(**kw):
+        async_calls.append(kw)
+
+    car_async.scroll_row.scroll_to = _mock_async_scroll_to
+    asyncio.run(scheduled_tasks[0][0](*scheduled_tasks[0][1]))
+    assert len(async_calls) == 1
+    assert async_calls[0]["offset"] == pytest.approx(2.0 * car_async.step_px)
+    assert async_calls[0]["duration"] == 260
+
+
+def test_desktop_carousel_anti_flood_throttle_min_delta_e_anti_freeze_cancel():
+    now_t = [100.0]
+    itens = [ft.Container(height=172.0, content=ft.Text(f"Item {i + 1}")) for i in range(6)]
+    car = SmoothHorizontalCarousel(
+        itens,
+        items_per_page=3,
+        columns_per_row=3,
+        row_height=172.0,
+        viewport_width=1000.0,
+        is_dark=True,
+        clock=lambda: now_t[0],
+    )
+
+    # 1) Parâmetros anti-flood & wiring de on_horizontal_drag_cancel
+    assert car.min_update_interval_ms >= 45.0
+    assert car.min_delta_px >= 3.0
+    gd = car._gesture_detector
+    assert gd is not None
+    assert (gd.drag_interval or 0) >= 45
+    assert callable(getattr(gd, "on_horizontal_drag_cancel", None))
+    assert getattr(gd, "on_tap", None) is None
+
+    track_updates = [0]
+    outer_updates = [0]
+    car._sliding_track.update = lambda: track_updates.__setitem__(0, track_updates[0] + 1)
+    car.track.update = lambda: outer_updates.__setitem__(0, outer_updates[0] + 1)
+
+    car.on_drag_start(type("E", (), {})())
+    assert car.is_dragging is True
+    assert track_updates[0] == 1
+    assert outer_updates[0] == 0
+
+    # 2) Micro-variação (< 3px) descartada para UI (0 updates), mas acumulada em offset_px
+    car.on_drag_update(type("E", (), {"delta_x": -1.5})())
+    assert car.offset_px == pytest.approx(-1.5)
+    assert track_updates[0] == 1
+    assert car._sliding_track.left == pytest.approx(0.0)
+
+    # 3) Acumulando >= 3px -> emite 1 frame em t=100.000
+    car.on_drag_update(type("E", (), {"delta_x": -3.0})())
+    assert car.offset_px == pytest.approx(-4.5)
+    assert track_updates[0] == 2
+    assert car._sliding_track.left == pytest.approx(-4.5)
+
+    # 4) Flood dentro da janela de throttle (< 50ms) -> suprimido na UI mesmo com delta grande
+    now_t[0] = 100.015
+    car.on_drag_update(type("E", (), {"delta_x": -20.0})())
+    now_t[0] = 100.035
+    car.on_drag_update(type("E", (), {"delta_x": -25.0})())
+    assert car.offset_px == pytest.approx(-49.5)
+    assert track_updates[0] == 2  # nenhum flood emitido!
+    assert outer_updates[0] == 0   # nunca atualiza container externo/página
+
+    # 5) Após >= 50ms -> novo frame emitido exclusivamente na trilha interna
+    now_t[0] = 100.055
+    car.on_drag_update(type("E", (), {"delta_x": -10.5})())
+    assert car.offset_px == pytest.approx(-60.0)
+    assert track_updates[0] == 3
+    assert car._sliding_track.left == pytest.approx(-60.0)
+    assert outer_updates[0] == 0
+
+    # 6) Anti-Freeze: on_drag_cancel (ex: mouse saiu da janela) reseta dragging e restaura página atual
+    page_after_cancel = car.on_drag_cancel(type("E", (), {})())
+    assert page_after_cancel == 0
+    assert car.is_dragging is False
+    assert car.current_page == 0
+    assert car.offset_px == pytest.approx(0.0)
+    assert car._sliding_track.left == pytest.approx(0.0)
+    assert isinstance(car._sliding_track.animate_position, ft.Animation)
+    assert gd.mouse_cursor == ft.MouseCursor.GRAB
+    assert track_updates[0] == 4
+    assert outer_updates[0] == 0
 
 
 @pytest.mark.parametrize("is_dark", [True, False])

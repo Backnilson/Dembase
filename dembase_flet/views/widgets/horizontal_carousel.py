@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+import time
 from typing import Callable
 
 import flet as ft
@@ -37,6 +38,8 @@ DEFAULT_DRAG_RESISTANCE = 0.28
 DEFAULT_MAX_OVERSCROLL_PX = 120.0
 DEFAULT_DISTANCE_THRESHOLD_RATIO = 0.15
 DEFAULT_VELOCITY_THRESHOLD = 350.0
+DEFAULT_MIN_UPDATE_INTERVAL_MS = 50.0
+DEFAULT_MIN_DELTA_PX = 3.0
 
 
 def _finite_dim(value: float | int | None, fallback: float) -> float:
@@ -194,6 +197,9 @@ class SmoothHorizontalCarousel:
         resistance: float = DEFAULT_DRAG_RESISTANCE,
         distance_threshold_ratio: float = DEFAULT_DISTANCE_THRESHOLD_RATIO,
         velocity_threshold: float = DEFAULT_VELOCITY_THRESHOLD,
+        min_update_interval_ms: float = DEFAULT_MIN_UPDATE_INTERVAL_MS,
+        min_delta_px: float = DEFAULT_MIN_DELTA_PX,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         self.clean_items: list[ft.Control] = [c for c in (items or []) if c is not None]
         self.items_per_page: int = max(1, int(items_per_page or 3))
@@ -208,6 +214,13 @@ class SmoothHorizontalCarousel:
         self.resistance: float = max(0.0, min(1.0, float(resistance)))
         self.distance_threshold_ratio: float = float(distance_threshold_ratio)
         self.velocity_threshold: float = float(velocity_threshold)
+        self.min_update_interval_ms: float = max(
+            45.0, _finite_non_neg(min_update_interval_ms, DEFAULT_MIN_UPDATE_INTERVAL_MS)
+        )
+        self.min_delta_px: float = max(
+            3.0, _finite_non_neg(min_delta_px, DEFAULT_MIN_DELTA_PX)
+        )
+        self._clock: Callable[[], float] = clock if callable(clock) else time.monotonic
 
         self.total_pages: int = (
             max(1, math.ceil(len(self.clean_items) / self.items_per_page))
@@ -217,11 +230,14 @@ class SmoothHorizontalCarousel:
         self.has_overflow: bool = self.total_pages > 1
         init_p = max(0, min(self.total_pages - 1, int(initial_page or 0)))
 
+        init_offset = -float(init_p) * self.viewport_width
         self._state: dict = {
             "page": init_p,
             "dragging": False,
             "drag_delta_px": 0.0,
-            "offset_px": -float(init_p) * self.viewport_width,
+            "offset_px": init_offset,
+            "last_rendered_offset_px": init_offset,
+            "last_update_ts": 0.0,
         }
 
         self._page_containers: list[ft.Container] = []
@@ -249,6 +265,10 @@ class SmoothHorizontalCarousel:
     @property
     def offset_px(self) -> float:
         return float(self._state["offset_px"])
+
+    @property
+    def is_dragging(self) -> bool:
+        return bool(self._state.get("dragging", False))
 
     def get_page_items(self, page_idx: int | None = None) -> list[ft.Control]:
         idx = (
@@ -445,13 +465,14 @@ class SmoothHorizontalCarousel:
             controls=[self._sliding_track],
         )
 
-        # GestureDetector com Drag & Peek — SEM on_tap e SEM on_scroll!
+        # GestureDetector com Drag & Peek protegido (throttle >= 45ms + cancel anti-freeze) — SEM on_tap e SEM on_scroll!
         self._gesture_detector = ft.GestureDetector(
             mouse_cursor=ft.MouseCursor.GRAB,
-            drag_interval=16,
+            drag_interval=int(round(self.min_update_interval_ms)),
             on_horizontal_drag_start=self.on_drag_start,
             on_horizontal_drag_update=self.on_drag_update,
             on_horizontal_drag_end=self.on_drag_end,
+            on_horizontal_drag_cancel=self.on_drag_cancel,
             content=self._stack_viewport,
         )
 
@@ -482,12 +503,14 @@ class SmoothHorizontalCarousel:
         )
         self._sync_track_data()
 
-    # ── Handlers de Drag & Peek ──────────────────────────────────────────────
+    # ── Handlers de Drag & Peek (Anti-Flood >= 45ms / >= 3px + Anti-Freeze Cancel) ──
     def on_drag_start(self, _e=None) -> None:
         if not self.has_overflow or self._sliding_track is None:
             return
         self._state["dragging"] = True
         self._state["drag_delta_px"] = 0.0
+        self._state["last_rendered_offset_px"] = float(self._state["offset_px"])
+        self._state["last_update_ts"] = 0.0
         # Desativa animação durante o arraste para resposta 1:1 com o ponteiro
         self._sliding_track.animate_position = None
         if self._gesture_detector is not None:
@@ -517,6 +540,19 @@ class SmoothHorizontalCarousel:
             resistance=self.resistance,
         )
         self._state["offset_px"] = new_offset
+
+        # Proteção Anti-Flood: ignora micro-variações (< 3px) e respeita throttle mínimo (>= 45ms)
+        last_rendered = float(self._state.get("last_rendered_offset_px", base_offset))
+        if abs(new_offset - last_rendered) < self.min_delta_px:
+            return new_offset
+
+        now = float(self._clock())
+        last_ts = float(self._state.get("last_update_ts", 0.0))
+        if last_ts > 0.0 and (now - last_ts) < (self.min_update_interval_ms / 1000.0):
+            return new_offset
+
+        self._state["last_update_ts"] = now
+        self._state["last_rendered_offset_px"] = new_offset
         self._sliding_track.left = new_offset
         self._sync_track_data()
         try:
@@ -543,20 +579,51 @@ class SmoothHorizontalCarousel:
 
         self._state["dragging"] = False
         self._state["drag_delta_px"] = 0.0
+        self._state["last_update_ts"] = 0.0
         if self._gesture_detector is not None:
             self._gesture_detector.mouse_cursor = ft.MouseCursor.GRAB
 
         return self.go_to_page(target_page, force_animate=True)
+
+    def on_drag_cancel(self, _e=None) -> int:
+        """
+        Proteção Anti-Freeze: restaura estado de arraste e realinha suavemente a
+        página atual caso o mouse saia da janela ou o foco seja perdido.
+        """
+        self._state["dragging"] = False
+        self._state["drag_delta_px"] = 0.0
+        self._state["last_update_ts"] = 0.0
+        if self._gesture_detector is not None:
+            self._gesture_detector.mouse_cursor = ft.MouseCursor.GRAB
+
+        if not self.has_overflow or self._sliding_track is None:
+            return self.current_page
+
+        target_offset = -float(self.current_page) * self.viewport_width
+        self._state["offset_px"] = target_offset
+        self._state["last_rendered_offset_px"] = target_offset
+        self._sliding_track.animate_position = _snap_animation()
+        self._sliding_track.left = target_offset
+        self._sync_track_data()
+        try:
+            self._sliding_track.update()
+        except Exception:
+            pass
+        return self.current_page
 
     # ── Navegação animada e redimensionamento ────────────────────────────────
     def go_to_page(self, page_idx: int, *, force_animate: bool = False) -> int:
         clamped = max(0, min(self.total_pages - 1, int(page_idx)))
         changed = clamped != self.current_page
         self._state["page"] = clamped
+        self._state["dragging"] = False
+        self._state["drag_delta_px"] = 0.0
+        self._state["last_update_ts"] = 0.0
 
         if self.has_overflow and self._sliding_track is not None:
             target_offset = -float(clamped) * self.viewport_width
             self._state["offset_px"] = target_offset
+            self._state["last_rendered_offset_px"] = target_offset
             self._sliding_track.animate_position = _snap_animation()
             self._sliding_track.left = target_offset
             self._refresh_nav_visuals(call_update=True)
@@ -564,10 +631,6 @@ class SmoothHorizontalCarousel:
             if changed or force_animate:
                 try:
                     self._sliding_track.update()
-                except Exception:
-                    pass
-                try:
-                    self.track.update()
                 except Exception:
                     pass
 
@@ -595,6 +658,7 @@ class SmoothHorizontalCarousel:
             self._sliding_track.width = w * self.total_pages
             aligned_offset = -float(self.current_page) * w
             self._state["offset_px"] = aligned_offset
+            self._state["last_rendered_offset_px"] = aligned_offset
             self._sliding_track.animate_position = None
             self._sliding_track.left = aligned_offset
             self._sync_track_data()
@@ -631,6 +695,7 @@ class PaginatedCarouselBundle:
     on_drag_start: Callable
     on_drag_update: Callable
     on_drag_end: Callable
+    on_drag_cancel: Callable
 
     @property
     def current_page(self) -> int:
@@ -639,6 +704,14 @@ class PaginatedCarouselBundle:
     @property
     def viewport_width(self) -> float:
         return self.carousel.viewport_width
+
+    @property
+    def min_update_interval_ms(self) -> float:
+        return self.carousel.min_update_interval_ms
+
+    @property
+    def min_delta_px(self) -> float:
+        return self.carousel.min_delta_px
 
 
 # Alias de compatibilidade
@@ -696,6 +769,7 @@ def create_paginated_carousel(
         on_drag_start=carousel.on_drag_start,
         on_drag_update=carousel.on_drag_update,
         on_drag_end=carousel.on_drag_end,
+        on_drag_cancel=carousel.on_drag_cancel,
     )
 
 

@@ -7,11 +7,12 @@ Dark & Light Mode):
     Faturas Abertas, Movimentação) com suporte a privacidade (`R$ ••••`).
   - Seção 1 — Contas Bancárias:
       * Cabeçalho em 1 linha com contador numérico e botão `+ Conta`.
-      * Carrossel Horizontal Drag & Peek alinhado à esquerda (`MobileBankCarousel`):
+      * Carrossel Horizontal Nativo 60fps alinhado à esquerda (`MobileBankCarousel`):
         - 1 conta: 100% da largura útil, sem peek e sem indicador.
-        - 2+ contas: card em foco (~88% da largura útil) + peek (~24–32px) do
-          próximo card à direita, arraste 1:1 via `ft.GestureDetector` com snap
-          suave e indicador centralizado `<  ▬ • •  1/N · deslize para o lado  >`.
+        - 2+ contas: `ft.Row(scroll=ft.ScrollMode.HIDDEN, scroll_interval=150)`
+          com card em foco (~88% da largura útil) + peek natural do próximo card
+          à direita, `on_scroll` ultra-leve (só atualiza o indicador quando o
+          índice muda) e setas/bolinhas usando `scroll_to` assíncrono seguro.
       * Card bancário com o mesmo degradê vertical suave do Desktop
         (`get_account_card_style`), menu `•••` e rodapé completo sem corte
         (`X cartões vinculados`, `Transferir`, `Ver extrato ›`).
@@ -32,8 +33,10 @@ Dark & Light Mode):
 """
 from __future__ import annotations
 
+import asyncio
 import calendar
 from datetime import date, datetime
+import inspect
 import math
 from typing import Any, Callable
 
@@ -60,13 +63,6 @@ from core.theme import (
 )
 from views.cartoes_view import calcular_melhor_cartao
 from views.contas_view import LABELS_TIPOS_CONTA
-from views.widgets.horizontal_carousel import (
-    SNAP_ANIMATION_MS,
-    _extract_drag_delta_x,
-    _extract_drag_velocity_x,
-    compute_drag_offset,
-    compute_snap_page,
-)
 from views.widgets.physical_card import (
     _build_bandeira_widget,
     _build_card_shadow,
@@ -408,22 +404,53 @@ def calcular_urgencia_vencimento(
     }
 
 
-def _snap_animation() -> ft.Animation:
-    return ft.Animation(SNAP_ANIMATION_MS, ft.AnimationCurve.EASE_OUT_CUBIC)
+def calcular_indice_scroll_horizontal(
+    pixels: float,
+    card_width: float,
+    spacing: float,
+    total: int,
+) -> int:
+    """
+    Calcula de forma pura o índice do card ativo a partir do deslocamento
+    horizontal `pixels` (`step = card_width + spacing`), com clamp estrito
+    em `[0, total - 1]`. Trata com segurança `total <= 1`, `step <= 0` e
+    valores não-finitos.
+    """
+    try:
+        n = int(total or 0)
+    except (TypeError, ValueError):
+        return 0
+    if n <= 1:
+        return 0
+
+    cw = _safe_float(card_width, 0.0)
+    sp = _safe_float(spacing, 0.0)
+    step = cw + sp
+    if not math.isfinite(step) or step <= 0.0:
+        return 0
+
+    px = _safe_float(pixels, 0.0)
+    if px <= 0.0:
+        return 0
+
+    idx = int(round(px / step))
+    return max(0, min(n - 1, idx))
 
 
 # =============================================================================
-# CARROSSEL HORIZONTAL MOBILE DRAG & PEEK (CONTAS BANCÁRIAS)
+# CARROSSEL HORIZONTAL MOBILE NATIVO 60FPS (CONTAS BANCÁRIAS)
 # =============================================================================
 class MobileBankCarousel:
     """
-    Carrossel horizontal Mobile "Drag & Peek" com trava absoluta à esquerda:
-      - 1 card: 100% da largura útil (`has_peek=False`), sem `GestureDetector`
-        e sem barra indicadora.
-      - 2+ cards: card focado em `card_width_ratio` (~88% da largura útil) +
-        peek (~24–32px) do próximo card à direita, `height` finito calibrado,
-        `ClipBehavior.HARD_EDGE`, arraste 1:1 via `ft.GestureDetector` (SEM
-        `on_tap` e SEM `on_scroll`) e indicador `<  ▬ • •  1/N · deslize para o lado  >`.
+    Carrossel horizontal Mobile com scroll nativo Flutter 60fps e trava à esquerda:
+      - 1 card: `width=viewport_width` (100% da largura útil, `has_peek=False`),
+        sem barra indicadora.
+      - 2+ cards: `ft.Row(scroll=ft.ScrollMode.HIDDEN, spacing=12, scroll_interval=150,
+        on_scroll=...)` dentro de container com `height` explícito e finito
+        (`ClipBehavior.HARD_EDGE`), cards com `width=card_width` (~88% da largura
+        útil, peek natural à direita), `on_scroll` ultra-leve que só chama
+        `indicator.update()` quando o índice muda, e navegação `< >` / bolinhas
+        via `scroll_to(offset=..., duration=260, curve=EASE_OUT_CUBIC)`.
     """
 
     def __init__(
@@ -458,15 +485,11 @@ class MobileBankCarousel:
         init_idx = max(0, min(max(0, self.total_cards - 1), int(initial_index or 0)))
         self._state: dict[str, Any] = {
             "index": init_idx,
-            "dragging": False,
-            "drag_delta_px": 0.0,
-            "offset_px": 0.0,
+            "offset_px": float(init_idx) * (self.card_width + self.gap) if self.has_peek else 0.0,
         }
 
         self._card_slots: list[ft.Container] = []
-        self._sliding_track: ft.Container | None = None
-        self._stack_viewport: ft.Stack | None = None
-        self._gesture_detector: ft.GestureDetector | None = None
+        self.scroll_row: ft.Row | None = None
         self._dots_row = ft.Row(
             spacing=5,
             tight=True,
@@ -497,25 +520,8 @@ class MobileBankCarousel:
         return float(self._state["offset_px"])
 
     @property
-    def _step_px(self) -> float:
+    def step_px(self) -> float:
         return self.card_width + self.gap
-
-    @property
-    def _track_total_width(self) -> float:
-        if self.total_cards <= 0:
-            return self.viewport_width
-        return (self.total_cards * self.card_width) + (max(0, self.total_cards - 1) * self.gap)
-
-    def _bounds(self) -> tuple[float, float]:
-        max_scroll = max(0.0, self._track_total_width - self.viewport_width)
-        return -max_scroll, 0.0
-
-    def _offset_for_index(self, idx: int) -> float:
-        if not self.has_peek:
-            return 0.0
-        min_off, max_off = self._bounds()
-        raw = -float(idx) * self._step_px
-        return max(min_off, min(max_off, raw))
 
     def _build_arrow_btn(self, icon_name: Any, data_id: str, tooltip: str, handler: Callable) -> ft.Container:
         return ft.Container(
@@ -565,15 +571,14 @@ class MobileBankCarousel:
         self._counter_text.value = f"{cur + 1}/{self.total_cards} · deslize para o lado"
 
         if call_update:
-            for ctrl in (self._dots_row, self._counter_text, self._btn_prev, self._btn_next):
-                if ctrl is not None:
-                    try:
-                        ctrl.update()
-                    except Exception:
-                        pass
+            try:
+                self.indicator.update()
+            except Exception:
+                pass
 
     def _build(self) -> None:
         if self.total_cards == 0:
+            self.scroll_row = None
             self.track = ft.Container(data="mobile_bank_carousel", height=0)
             self.indicator = ft.Row(
                 data="mobile_bank_carousel_indicator",
@@ -586,12 +591,20 @@ class MobileBankCarousel:
             return
 
         if not self.has_peek:
-            # 1 única conta: 100% da largura útil, sem peek, sem GestureDetector e sem indicador
+            # 1 única conta: 100% da largura útil, sem peek e sem indicador
+            self.scroll_row = None
+            self._card_slots = [
+                ft.Container(
+                    width=self.card_width,
+                    height=self.card_height,
+                    content=self.clean_cards[0],
+                )
+            ]
             self.track = ft.Container(
                 data="mobile_bank_carousel",
                 height=self.card_height,
                 clip_behavior=ft.ClipBehavior.HARD_EDGE,
-                content=self.clean_cards[0],
+                content=self._card_slots[0],
             )
             self.indicator = ft.Row(
                 data="mobile_bank_carousel_indicator",
@@ -603,7 +616,7 @@ class MobileBankCarousel:
             self.control = self.track
             return
 
-        # 2+ contas: trilha horizontal contínua com Drag & Peek + trava à esquerda
+        # 2+ contas: scroll horizontal nativo Flutter 60fps com peek natural à direita
         self._card_slots = [
             ft.Container(
                 width=self.card_width,
@@ -613,46 +626,21 @@ class MobileBankCarousel:
             for card_ctrl in self.clean_cards
         ]
 
-        continuous_row = ft.Row(
+        self.scroll_row = ft.Row(
             wrap=False,
+            scroll=ft.ScrollMode.HIDDEN,
             spacing=self.gap,
+            scroll_interval=150,
+            on_scroll=self.on_scroll,
             vertical_alignment=ft.CrossAxisAlignment.START,
             controls=self._card_slots,
-        )
-
-        init_offset = self._offset_for_index(self.current_index)
-        self._state["offset_px"] = init_offset
-
-        self._sliding_track = ft.Container(
-            left=init_offset,
-            top=0.0,
-            width=self._track_total_width,
-            height=self.card_height,
-            animate_position=_snap_animation(),
-            content=continuous_row,
-        )
-
-        self._stack_viewport = ft.Stack(
-            height=self.card_height,
-            clip_behavior=ft.ClipBehavior.HARD_EDGE,
-            controls=[self._sliding_track],
-        )
-
-        # GestureDetector horizontal — SEM on_tap e SEM on_scroll (não conflita com scroll vertical)
-        self._gesture_detector = ft.GestureDetector(
-            mouse_cursor=ft.MouseCursor.GRAB,
-            drag_interval=16,
-            on_horizontal_drag_start=self.on_drag_start,
-            on_horizontal_drag_update=self.on_drag_update,
-            on_horizontal_drag_end=self.on_drag_end,
-            content=self._stack_viewport,
         )
 
         self.track = ft.Container(
             data="mobile_bank_carousel",
             height=self.card_height,
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
-            content=self._gesture_detector,
+            content=self.scroll_row,
         )
 
         self._btn_prev = self._build_arrow_btn(
@@ -667,7 +655,6 @@ class MobileBankCarousel:
             "Próxima conta",
             self.next,
         )
-        self._refresh_indicator(call_update=False)
 
         self.indicator = ft.Container(
             data="mobile_bank_carousel_indicator",
@@ -685,6 +672,7 @@ class MobileBankCarousel:
                 ],
             ),
         )
+        self._refresh_indicator(call_update=False)
 
         self.control = ft.Column(
             spacing=8,
@@ -692,89 +680,110 @@ class MobileBankCarousel:
             controls=[self.track, self.indicator],
         )
 
-    # ── Handlers de Drag & Peek ──────────────────────────────────────────────
-    def on_drag_start(self, _e: Any = None) -> None:
-        if not self.has_peek or self._sliding_track is None:
-            return
-        self._state["dragging"] = True
-        self._state["drag_delta_px"] = 0.0
-        self._sliding_track.animate_position = None
-        if self._gesture_detector is not None:
-            self._gesture_detector.mouse_cursor = ft.MouseCursor.GRABBING
-        try:
-            self._sliding_track.update()
-        except Exception:
-            pass
-
-    def on_drag_update(self, e: Any = None) -> float:
-        if not self.has_peek or self._sliding_track is None:
-            return self.offset_px
-        dx = _extract_drag_delta_x(e)
-        if not math.isfinite(dx) or dx == 0.0:
-            return self.offset_px
-
-        self._state["drag_delta_px"] = float(self._state["drag_delta_px"]) + dx
-        base_offset = self._offset_for_index(self.current_index)
-        min_offset, max_offset = self._bounds()
-
-        new_offset = compute_drag_offset(
-            base_offset_px=base_offset,
-            drag_delta_px=self._state["drag_delta_px"],
-            min_offset_px=min_offset,
-            max_offset_px=max_offset,
-        )
-        self._state["offset_px"] = new_offset
-        self._sliding_track.left = new_offset
-        try:
-            self._sliding_track.update()
-        except Exception:
-            pass
-        return new_offset
-
-    def on_drag_end(self, e: Any = None) -> int:
-        if not self.has_peek or self._sliding_track is None:
+    # ── Scroll nativo ultra-leve (só atualiza indicador ao trocar de índice) ─
+    def on_scroll(self, e: Any = None) -> int:
+        if not self.has_peek:
+            return self.current_index
+        raw_pixels = getattr(e, "pixels", None)
+        if raw_pixels is None:
             return self.current_index
 
-        vel_x = _extract_drag_velocity_x(e)
-        delta_px = float(self._state.get("drag_delta_px", 0.0))
-        target_idx = compute_snap_page(
-            current_page=self.current_index,
-            total_pages=self.total_cards,
-            drag_delta_px=delta_px,
-            viewport_width=self._step_px,
-            primary_velocity=vel_x,
+        px = _safe_float(raw_pixels, 0.0)
+        self._state["offset_px"] = px
+        novo_idx = calcular_indice_scroll_horizontal(
+            px,
+            self.card_width,
+            self.gap,
+            self.total_cards,
         )
+        if novo_idx == self.current_index:
+            return self.current_index
 
-        self._state["dragging"] = False
-        self._state["drag_delta_px"] = 0.0
-        if self._gesture_detector is not None:
-            self._gesture_detector.mouse_cursor = ft.MouseCursor.GRAB
+        self._state["index"] = novo_idx
+        self._refresh_indicator(call_update=True)
+        if callable(self.on_index_change):
+            try:
+                self.on_index_change(novo_idx)
+            except Exception:
+                pass
+        return novo_idx
 
-        return self.go_to(target_idx, force_animate=True)
+    # ── Scroll programático seguro (Flet 1.0.1 async scroll_to) ──────────────
+    async def _scroll_to_offset_async(self, target_offset: float) -> None:
+        if self.scroll_row is None:
+            return
+        try:
+            res = self.scroll_row.scroll_to(
+                offset=float(target_offset),
+                duration=260,
+                curve=ft.AnimationCurve.EASE_OUT_CUBIC,
+            )
+            if inspect.isawaitable(res):
+                await res
+        except Exception:
+            pass
 
-    # ── Navegação e redimensionamento ────────────────────────────────────────
-    def go_to(self, idx: int, *, force_animate: bool = False) -> int:
+    def _scroll_to_offset(self, target_offset: float) -> None:
+        if self.scroll_row is None:
+            return
+        scroll_fn = getattr(self.scroll_row, "scroll_to", None)
+        if not callable(scroll_fn):
+            return
+
+        if inspect.iscoroutinefunction(scroll_fn):
+            try:
+                page = getattr(self.scroll_row, "page", None)
+            except Exception:
+                page = None
+            if page is not None and callable(getattr(page, "run_task", None)):
+                try:
+                    page.run_task(self._scroll_to_offset_async, float(target_offset))
+                    return
+                except Exception:
+                    pass
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop is not None and loop.is_running():
+                try:
+                    loop.create_task(self._scroll_to_offset_async(float(target_offset)))
+                except Exception:
+                    pass
+            return
+
+        # Fallback síncrono (ex.: mocks de scroll_to em testes unitários)
+        try:
+            res = scroll_fn(
+                offset=float(target_offset),
+                duration=260,
+                curve=ft.AnimationCurve.EASE_OUT_CUBIC,
+            )
+            if inspect.isawaitable(res):
+                try:
+                    loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    loop = None
+                if loop is not None and loop.is_running():
+                    loop.create_task(res)
+                elif hasattr(res, "close"):
+                    res.close()
+        except Exception:
+            pass
+
+    # ── Navegação por setas/bolinhas e redimensionamento ─────────────────────
+    def go_to(self, idx: int) -> int:
         if self.total_cards <= 0:
             return 0
         clamped = max(0, min(self.total_cards - 1, int(idx)))
         changed = clamped != self.current_index
         self._state["index"] = clamped
 
-        if self.has_peek and self._sliding_track is not None:
-            target_offset = self._offset_for_index(clamped)
+        if self.has_peek:
+            target_offset = float(clamped) * self.step_px
             self._state["offset_px"] = target_offset
-            self._sliding_track.animate_position = _snap_animation()
-            self._sliding_track.left = target_offset
+            self._scroll_to_offset(target_offset)
             self._refresh_indicator(call_update=True)
-            if changed or force_animate:
-                try:
-                    self._sliding_track.update()
-                except Exception:
-                    pass
-                try:
-                    self.track.update()
-                except Exception:
-                    pass
 
         if changed and callable(self.on_index_change):
             try:
@@ -794,19 +803,22 @@ class MobileBankCarousel:
         self.viewport_width = w
         self.card_width = round(w * self.card_width_ratio, 1) if self.has_peek else w
 
-        if self.has_peek and self._sliding_track is not None:
-            for slot in self._card_slots:
-                slot.width = self.card_width
-            self._sliding_track.width = self._track_total_width
-            aligned = self._offset_for_index(self.current_index)
-            self._state["offset_px"] = aligned
-            self._sliding_track.animate_position = None
-            self._sliding_track.left = aligned
+        for slot in self._card_slots:
+            slot.width = self.card_width
+
+        if self.has_peek and self.scroll_row is not None:
+            target_offset = float(self.current_index) * self.step_px
+            self._state["offset_px"] = target_offset
             try:
-                self._sliding_track.update()
+                self.scroll_row.update()
             except Exception:
                 pass
-            self._sliding_track.animate_position = _snap_animation()
+            self._scroll_to_offset(target_offset)
+        elif self._card_slots:
+            try:
+                self._card_slots[0].update()
+            except Exception:
+                pass
         return w
 
 
