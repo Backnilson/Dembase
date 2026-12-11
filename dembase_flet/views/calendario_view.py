@@ -53,9 +53,16 @@ from views.widgets.calendario_raio_x import (
     resumir_gastos_dembox_visual,
     construir_pilula_dembox_calendario,
 )
-from views.shell_view import criar_shell, ROTA_CALENDARIO, obter_estado_periodo_atual, sincronizar_shell_periodo
+from views.shell_view import (
+    criar_shell,
+    ROTA_CALENDARIO,
+    is_mobile_contas_cartoes,
+    obter_estado_periodo_atual,
+    sincronizar_shell_periodo,
+)
 import services.supabase_client as db
 from core.storage import (
+    obter_modo_privacidade,
     obter_modo_saldo_calendario,
     salvar_modo_saldo_calendario_sync,
 )
@@ -216,7 +223,280 @@ def construir_grafico_rosca(
     )
 
 
+def _criar_view_calendario_mobile(page: ft.Page) -> ft.View:
+    """
+    Constrói a tela dedicada do Calendário Financeiro Mobile (`width < 1024px`,
+    Dark & Light Mode) delegando a UI ao `views.widgets.calendario_mobile` e a
+    lógica pura ao `core.calendario_mobile_logic`, preservando 100% do Desktop.
+    """
+    from core.calendario_mobile_logic import (
+        modo_saldo_para_storage,
+        normalize_modo_saldo,
+        resolve_default_selected_date,
+    )
+    from views.widgets.calendario_mobile import construir_calendario_mobile
+
+    hoje_d = hoje()
+    estado_global = obter_estado_periodo_atual(page)
+
+    mes_sel = [int(estado_global.get("mes") or hoje_d.month)]
+    ano_sel = [int(estado_global.get("ano") or hoje_d.year)]
+    ult_d_init = calendar.monthrange(ano_sel[0], mes_sel[0])[1]
+    d_ini_glob = estado_global.get("data_inicio")
+    d_fim_glob = estado_global.get("data_fim")
+    filtro_data_inicio = [
+        d_ini_glob.isoformat()
+        if isinstance(d_ini_glob, date)
+        else (str(d_ini_glob)[:10] if d_ini_glob else date(ano_sel[0], mes_sel[0], 1).isoformat())
+    ]
+    filtro_data_fim = [
+        d_fim_glob.isoformat()
+        if isinstance(d_fim_glob, date)
+        else (str(d_fim_glob)[:10] if d_fim_glob else date(ano_sel[0], mes_sel[0], ult_d_init).isoformat())
+    ]
+    pacote_atual: dict = {}
+    pending_selected_date: list[date | None] = [
+        resolve_default_selected_date(ano_sel[0], mes_sel[0], hoje_d)
+    ]
+
+    modo_saldo_init = normalize_modo_saldo(obter_modo_saldo_calendario(page))
+    privacidade_init = bool(obter_modo_privacidade(page))
+    eh_dark_init = T.obter_tema_sessao(page) == "dark"
+
+    def _invalidar_caches_calendario() -> None:
+        for tipo_cache in ("calendario", "lancamentos", "faturas", "cartoes", "contas", "caixinhas", "dashboard"):
+            try:
+                db.invalidar_cache(tipo_cache)
+            except Exception:
+                pass
+        try:
+            from services.dashboard_service import invalidate_dashboard_cache
+            invalidate_dashboard_cache(page)
+        except Exception:
+            pass
+
+    def _ao_mudar_modo_saldo(novo_modo: str) -> None:
+        modo_st = modo_saldo_para_storage(novo_modo)
+        salvar_modo_saldo_calendario_sync(page, modo_st)
+        if pacote_atual:
+            try:
+                s_contas = pacote_atual.get("saldo_contas_consolidado")
+                if s_contas is None:
+                    s_contas = db.obter_saldo_consolidado_contas()
+                db.recalcular_modo_calendario(
+                    pacote_atual,
+                    modo_st,
+                    saldo_contas=s_contas,
+                )
+                ctrl.pacote_calendario = dict(pacote_atual)
+            except Exception as ex_ms:
+                print(f"[CalendarioMobile] Aviso ao recalcular modo saldo: {ex_ms}")
+
+    def _ao_adicionar_lancamento(dt_alvo: date) -> None:
+        dt_iso = dt_alvo.isoformat() if isinstance(dt_alvo, date) else str(dt_alvo)[:10]
+        abrir_lancamento(
+            page,
+            prefill={"data": dt_iso},
+            on_saved=_ao_salvar_lancamento_mobile,
+        )
+
+    def _ao_editar_lancamento(item_raw: dict) -> None:
+        if isinstance(item_raw, dict) and item_raw.get("id"):
+            abrir_lancamento(
+                page,
+                lancamento=item_raw,
+                on_saved=_ao_salvar_lancamento_mobile,
+            )
+
+    ctrl = construir_calendario_mobile(
+        page=page,
+        ano=ano_sel[0],
+        mes=mes_sel[0],
+        selected_date=pending_selected_date[0],
+        modo_saldo=modo_saldo_init,
+        modo_calendario="fluxo",
+        privacidade=privacidade_init,
+        is_dark=eh_dark_init,
+        reference_date=hoje_d,
+        on_add_lancamento=_ao_adicionar_lancamento,
+        on_edit_lancamento=_ao_editar_lancamento,
+        on_modo_saldo_change=_ao_mudar_modo_saldo,
+    )
+
+    def _buscar_pacote_mobile_sync(m_s: int, a_s: int, d_ini: str, d_fim: str, modo_norm: str) -> dict:
+        pac = db.obter_calendario_financeiro_mes(
+            m_s,
+            a_s,
+            data_inicio=d_ini,
+            data_fim=d_fim,
+        )
+        db.recalcular_modo_calendario(
+            pac,
+            modo_saldo_para_storage(modo_norm),
+            saldo_contas=pac.get("saldo_contas_consolidado"),
+        )
+        return pac
+
+    def _aplicar_pacote(pac: dict, *, atualizar_ui: bool = True) -> None:
+        nonlocal pacote_atual
+        pacote_atual = pac if isinstance(pac, dict) else {}
+        sel_alvo = pending_selected_date[0]
+        pending_selected_date[0] = None
+        ctrl.set_data(
+            pacote_atual,
+            ano=ano_sel[0],
+            mes=mes_sel[0],
+            selected_date=sel_alvo,
+            privacidade=bool(obter_modo_privacidade(page)),
+            is_dark=(T.obter_tema_sessao(page) == "dark"),
+            carregando=False,
+            atualizar_ui=atualizar_ui,
+        )
+
+    def carregar_dados(inicial: bool = False) -> None:
+        loop_check = getattr(page, "loop", None)
+        eh_loop_ativo = (
+            isinstance(loop_check, asyncio.AbstractEventLoop)
+            and loop_check.is_running()
+            and hasattr(page, "run_task")
+        )
+        modo_atual_norm = ctrl.state.modo_saldo
+
+        if eh_loop_ativo:
+            if not pacote_atual:
+                ctrl.set_loading(True, atualizar_ui=not inicial)
+            _tok_nav = nav_guard.capturar(page)
+
+            async def _carregar_mobile_async() -> None:
+                try:
+                    pac = await asyncio.to_thread(
+                        _buscar_pacote_mobile_sync,
+                        mes_sel[0],
+                        ano_sel[0],
+                        filtro_data_inicio[0],
+                        filtro_data_fim[0],
+                        modo_atual_norm,
+                    )
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return
+                    _aplicar_pacote(pac, atualizar_ui=True)
+                except Exception as ex:
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return
+                    ctrl.set_loading(False, atualizar_ui=True)
+                    mostrar_feedback(page, f"Erro ao carregar dados: {ex}", "erro")
+
+            page.run_task(_carregar_mobile_async)
+            return
+
+        try:
+            pac = _buscar_pacote_mobile_sync(
+                mes_sel[0],
+                ano_sel[0],
+                filtro_data_inicio[0],
+                filtro_data_fim[0],
+                modo_atual_norm,
+            )
+            _aplicar_pacote(pac, atualizar_ui=not inicial)
+        except Exception as ex:
+            ctrl.set_loading(False, atualizar_ui=not inicial)
+            mostrar_feedback(page, f"Erro ao carregar dados: {ex}", "erro")
+
+    def _ao_salvar_lancamento_mobile() -> None:
+        _invalidar_caches_calendario()
+        carregar_dados(inicial=False)
+
+    def _on_mes_ano_mobile(m: int, a: int) -> None:
+        est = obter_estado_periodo_atual(page)
+        mes_sel[0] = int(m)
+        ano_sel[0] = int(a)
+        filtro_data_inicio[0] = est["data_inicio"].isoformat()
+        filtro_data_fim[0] = est["data_fim"].isoformat()
+        pending_selected_date[0] = resolve_default_selected_date(ano_sel[0], mes_sel[0], hoje_d)
+        carregar_dados(inicial=False)
+
+    def _on_periodo_mobile(d_ini: str, d_fim: str, m: int, a: int) -> None:
+        mes_sel[0] = int(m)
+        ano_sel[0] = int(a)
+        filtro_data_inicio[0] = d_ini
+        filtro_data_fim[0] = d_fim
+        pending_selected_date[0] = resolve_default_selected_date(ano_sel[0], mes_sel[0], hoje_d)
+        carregar_dados(inicial=False)
+
+    def _on_hoje_mobile(dt_hoje: date | None = None) -> None:
+        alvo = dt_hoje if isinstance(dt_hoje, date) else hoje()
+        mes_mudou = (alvo.month != mes_sel[0]) or (alvo.year != ano_sel[0])
+        ult_h = calendar.monthrange(alvo.year, alvo.month)[1]
+        mes_sel[0] = alvo.month
+        ano_sel[0] = alvo.year
+        filtro_data_inicio[0] = date(alvo.year, alvo.month, 1).isoformat()
+        filtro_data_fim[0] = date(alvo.year, alvo.month, ult_h).isoformat()
+        pending_selected_date[0] = alvo
+        if mes_mudou:
+            carregar_dados(inicial=False)
+        else:
+            ctrl.jump_to_today(alvo)
+
+    def _on_perfil_mobile(_novo_membro_id=None) -> None:
+        _invalidar_caches_calendario()
+        carregar_dados(inicial=False)
+
+    def _on_privacy_mobile(novo_oculto: bool | None = None) -> None:
+        oculto_val = bool(obter_modo_privacidade(page)) if novo_oculto is None else bool(novo_oculto)
+        ctrl.set_privacidade(oculto_val)
+
+    def _on_pull_refresh_mobile() -> None:
+        _invalidar_caches_calendario()
+        carregar_dados(inicial=False)
+
+    carregar_dados(inicial=True)
+
+    view = criar_shell(
+        page,
+        rota_ativa=ROTA_CALENDARIO,
+        titulo="Calendário",
+        conteudo=ctrl.root,
+        on_mes_ano_change=_on_mes_ano_mobile,
+        on_periodo_change=_on_periodo_mobile,
+        on_perfil_change=_on_perfil_mobile,
+        on_privacy_change=_on_privacy_mobile,
+        on_lancamento_saved=_ao_salvar_lancamento_mobile,
+        on_refresh=_on_pull_refresh_mobile,
+        on_hoje_click=_on_hoje_mobile,
+    )
+
+    # Alternância limpa Mobile (<1024px) <-> Desktop (>=1024px) em resize
+    _tok_view = nav_guard.capturar(page)
+    _prev_on_resize = getattr(page, "on_resize", None)
+
+    def _on_resize_calendario_mobile(e=None) -> None:
+        if callable(_prev_on_resize):
+            try:
+                _prev_on_resize(e)
+            except Exception:
+                pass
+        if nav_guard.vigente(page, _tok_view) and not is_mobile_contas_cartoes(page):
+            fn_reb = getattr(page, "_reconstruir_rota", None)
+            if callable(fn_reb):
+                try:
+                    fn_reb(forcar_rebuild=True)
+                except Exception:
+                    pass
+
+    try:
+        page.on_resize = _on_resize_calendario_mobile
+    except Exception:
+        pass
+
+    view._dembase_refresh = carregar_dados
+    view._calendario_mobile_controller = ctrl
+    return view
+
+
 def criar_view_calendario(page: ft.Page) -> ft.View:
+    if is_mobile_contas_cartoes(page):
+        return _criar_view_calendario_mobile(page)
+
     mobile = is_mobile(page)
     hoje_d = hoje()
     estado_global = obter_estado_periodo_atual(page)

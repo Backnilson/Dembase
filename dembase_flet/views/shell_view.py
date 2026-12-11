@@ -251,6 +251,7 @@ def criar_shell(
     on_perfil_change=None,
     on_privacy_change=None,
     on_refresh=None,
+    on_hoje_click=None,
 ) -> ft.View:
 
     global _sidebar_expandida
@@ -269,7 +270,9 @@ def criar_shell(
     eh_rota_cc = (not mostrar_voltar) and (
         rota_limpa_shell in (ROTA_CONTAS_CARTOES, ROTA_CONTAS, ROTA_CARTOES)
     )
-    mobile = is_mobile_contas_cartoes(page) if eh_rota_cc else is_mobile(page)
+    eh_rota_cal = (not mostrar_voltar) and (rota_limpa_shell == ROTA_CALENDARIO)
+    eh_topbar_mobile_limpa = eh_rota_cc or eh_rota_cal
+    mobile = is_mobile_contas_cartoes(page) if eh_topbar_mobile_limpa else is_mobile(page)
     extra_large = is_extra_large(page)
     tokens_m = T.obter_tokens_tema(page) if mobile else None
     tk_desk = T.get_desktop_tokens(page) if not mobile else None
@@ -794,7 +797,7 @@ def criar_shell(
         weight=ft.FontWeight.BOLD,
         color=(
             ("#FFFFFF" if not tokens_m["IS_DARK"] else tokens_m["ON_SECONDARY"])
-            if (mobile and eh_rota_cc)
+            if (mobile and eh_topbar_mobile_limpa)
             else (tokens_m["ON_SECONDARY"] if mobile else tk_desk["on_secondary"])
         ),
         text_align=ft.TextAlign.CENTER,
@@ -1168,8 +1171,10 @@ def criar_shell(
         btn_sininho.clip_behavior = ft.ClipBehavior.NONE
         btn_sininho.controls = [btn_sininho_box_mobile, badge_inbox]
 
-        if eh_rota_cc:
-            # Top Bar Mobile dedicada de Contas & Cartões (2 linhas enxutas — Dark & Light Stitch)
+        if eh_topbar_mobile_limpa:
+            # Top Bar Mobile limpa (2 linhas enxutas — Dark & Light Stitch: Contas & Cartões / Calendário)
+            sz_btn_top = 32 if eh_rota_cal else 34
+            rad_btn_top = T.RADIUS_MD if eh_rota_cal else T.RADIUS_SM
             priv_m_init = storage.obter_modo_privacidade(page)
             icon_priv_mobile = ft.Icon(
                 ft.Icons.VISIBILITY_OFF_OUTLINED if priv_m_init else ft.Icons.VISIBILITY_OUTLINED,
@@ -1227,9 +1232,9 @@ def criar_shell(
 
             btn_privacidade_mobile = ft.Container(
                 data="mobile_btn_privacidade",
-                width=34,
-                height=34,
-                border_radius=T.RADIUS_SM,
+                width=sz_btn_top,
+                height=sz_btn_top,
+                border_radius=rad_btn_top,
                 bgcolor=tokens_m["SURFACE"],
                 border=borda(1, tokens_m["BORDER"]),
                 alignment=ft.Alignment(0, 0),
@@ -1246,9 +1251,9 @@ def criar_shell(
 
             btn_tema_mobile = ft.Container(
                 data="mobile_btn_tema",
-                width=34,
-                height=34,
-                border_radius=T.RADIUS_SM,
+                width=sz_btn_top,
+                height=sz_btn_top,
+                border_radius=rad_btn_top,
                 bgcolor=tokens_m["SURFACE"],
                 border=borda(1, tokens_m["BORDER"]),
                 alignment=ft.Alignment(0, 0),
@@ -1262,17 +1267,19 @@ def criar_shell(
                 ),
             )
 
-            btn_sininho_box_mobile.width = 34
-            btn_sininho_box_mobile.height = 34
-            btn_sininho_box_mobile.border_radius = T.RADIUS_SM
-            btn_sininho.width = 34
-            btn_sininho.height = 34
+            if eh_rota_cal and icon_bell_mobile is not None:
+                icon_bell_mobile.size = 18
+            btn_sininho_box_mobile.width = sz_btn_top
+            btn_sininho_box_mobile.height = sz_btn_top
+            btn_sininho_box_mobile.border_radius = rad_btn_top
+            btn_sininho.width = sz_btn_top
+            btn_sininho.height = sz_btn_top
 
             logo_mobile_cc = ft.Container(
                 data="mobile_topbar_logo",
                 width=32,
                 height=32,
-                border_radius=T.RADIUS_SM,
+                border_radius=rad_btn_top,
                 clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                 alignment=ft.Alignment(0, 0),
                 content=ft.Image(
@@ -1280,9 +1287,24 @@ def criar_shell(
                     width=32,
                     height=32,
                     fit=ft.BoxFit.CONTAIN,
-                    border_radius=T.RADIUS_SM,
+                    border_radius=rad_btn_top,
                 ),
             )
+
+            titulo_padrao_topbar = "Calendário" if eh_rota_cal else "Contas & Cartões"
+            controles_titulo_topbar: list[ft.Control] = [
+                ft.Text(
+                    titulo or titulo_padrao_topbar,
+                    data="mobile_topbar_title",
+                    size=16,
+                    weight=ft.FontWeight.W_600,
+                    color=tokens_m["TEXT_PRIMARY"],
+                    max_lines=1,
+                    overflow=ft.TextOverflow.ELLIPSIS,
+                ),
+            ]
+            if txt_subtitulo_mobile_cc is not None:
+                controles_titulo_topbar.append(txt_subtitulo_mobile_cc)
 
             linha1_topbar_cc = ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -1299,18 +1321,7 @@ def criar_shell(
                                 spacing=0,
                                 tight=True,
                                 expand=True,
-                                controls=[
-                                    ft.Text(
-                                        titulo or "Contas & Cartões",
-                                        data="mobile_topbar_title",
-                                        size=16,
-                                        weight=ft.FontWeight.W_600,
-                                        color=tokens_m["TEXT_PRIMARY"],
-                                        max_lines=1,
-                                        overflow=ft.TextOverflow.ELLIPSIS,
-                                    ),
-                                    txt_subtitulo_mobile_cc,
-                                ],
+                                controls=controles_titulo_topbar,
                             ),
                         ],
                     ),
@@ -1379,13 +1390,72 @@ def criar_shell(
                 ),
             )
 
+            if eh_rota_cal:
+                def _ao_clicar_hoje_mobile(_=None):
+                    hoje_atual = date.today()
+                    ult_dia = calendar.monthrange(hoje_atual.year, hoje_atual.month)[1]
+                    estado_p["modo"] = "mes"
+                    estado_p["mes"] = hoje_atual.month
+                    estado_p["ano"] = hoje_atual.year
+                    estado_p["data_inicio"] = date(hoje_atual.year, hoje_atual.month, 1)
+                    estado_p["data_fim"] = date(hoje_atual.year, hoje_atual.month, ult_dia)
+                    _persistir_estado_periodo(page, estado_p)
+                    novo_lbl = _formatar_label_periodo()
+                    txt_mes_ano.value = novo_lbl
+                    txt_mes_ano.width = 76 if len(novo_lbl) > 9 else None
+                    try:
+                        page.update()
+                    except Exception:
+                        pass
+                    if callable(on_hoje_click):
+                        try:
+                            on_hoje_click(hoje_atual)
+                        except TypeError:
+                            on_hoje_click()
+                    elif callable(on_periodo_change):
+                        on_periodo_change(
+                            estado_p["data_inicio"].isoformat(),
+                            estado_p["data_fim"].isoformat(),
+                            estado_p["mes"],
+                            estado_p["ano"],
+                        )
+
+                btn_hoje_mobile = ft.Container(
+                    data="mobile_btn_hoje",
+                    height=32,
+                    padding=pad(h=10, v=0),
+                    bgcolor=tokens_m["SURFACE"],
+                    border=borda(1, tokens_m["BORDER"]),
+                    border_radius=T.RADIUS_FULL,
+                    alignment=ft.Alignment(0, 0),
+                    ink=True,
+                    tooltip="Voltar para o mês atual e selecionar hoje",
+                    on_click=_ao_clicar_hoje_mobile,
+                    content=ft.Text(
+                        "Hoje",
+                        size=11,
+                        weight=ft.FontWeight.W_600,
+                        color=tokens_m["PRIMARY"] if eh_dark_m else tokens_m["ON_PRIMARY_CONTAINER"],
+                        max_lines=1,
+                    ),
+                )
+
+                direita_linha2_topbar: ft.Control = ft.Row(
+                    spacing=6,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[seletor_mes_cc_mobile, btn_hoje_mobile],
+                )
+            else:
+                direita_linha2_topbar = seletor_mes_cc_mobile
+
             linha2_topbar_cc = ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=8,
                 controls=[
                     seletor_perfil_mobile,
-                    seletor_mes_cc_mobile,
+                    direita_linha2_topbar,
                 ],
             )
 
@@ -1561,7 +1631,12 @@ def criar_shell(
         area_conteudo.padding = pad(left=16, right=16, top=12, bottom=0)
         ptr_mobile = None
         if isinstance(area_conteudo.content, ft.Column):
-            area_conteudo.content.controls.append(ft.Container(height=96))
+            area_conteudo.content.controls.append(
+                ft.Container(
+                    height=104 if eh_rota_cal else 96,
+                    data="mobile_bottom_nav_spacer",
+                )
+            )
             if callable(on_refresh):
                 from views.widgets.mobile_pull_to_refresh import MobilePullToRefresh
 
