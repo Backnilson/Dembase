@@ -33,7 +33,8 @@ from core.theme_tokens import cor_pote_adaptativa, estilo_badge_adaptativo
 from core.constants import formatar_moeda, parse_moeda_br, criar_handler_moeda
 from core.periodo import obter_estado_periodo_atual
 from core.responsive import is_mobile
-from views.shell_view import criar_shell, ROTA_CAIXINHAS
+from views.shell_view import criar_shell, ROTA_CAIXINHAS, is_mobile_contas_cartoes
+from core.storage import obter_modo_privacidade
 from views.widgets.clickable_card import kpi_clicavel
 from views.widgets.custom_date_picker import (
     abrir_seletor_data_modal,
@@ -98,7 +99,13 @@ def _eh_modo_divida(caixinha: dict) -> bool:
     return str(caixinha.get("modalidade") or "provisao_mensal").strip().lower() in ("divida", "quitacao")
 
 
-def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
+def montar_aba_caixinhas(
+    page: ft.Page,
+    match=None,
+    *,
+    carregar_inicial: bool = True,
+    on_mutated=None,
+) -> ft.Control:
     mobile = is_mobile(page)
     caixinhas_lista: list[dict] = []
     filtro_aba_atual = ["todos"]  # "todos" | "provisao_mensal" | "divida"
@@ -275,6 +282,9 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
         renderizar_cards()
 
     def carregar_dados(inicial: bool = False, forcar: bool = False):
+        if (not carregar_inicial) and callable(on_mutated):
+            on_mutated()
+            return
         estado_p = obter_estado_periodo_atual(page)
         dt_ini_iso = estado_p["data_inicio"].isoformat() if estado_p.get("data_inicio") else None
         dt_fim_iso = estado_p["data_fim"].isoformat() if estado_p.get("data_fim") else None
@@ -4584,13 +4594,730 @@ def montar_aba_caixinhas(page: ft.Page, match=None) -> ft.Control:
         ],
     )
 
-    carregar_dados(inicial=True)
+    def _definir_caixinhas_cache(lista: list[dict] | None) -> None:
+        nonlocal caixinhas_lista
+        caixinhas_lista = list(lista or [])
+
+    if carregar_inicial:
+        carregar_dados(inicial=True)
     conteudo._recarregar_caixinhas = lambda: carregar_dados(inicial=False, forcar=True)
+    conteudo._acoes_caixinhas = {
+        "abastecer": abrir_modal_provisionar,
+        "guardar": abrir_modal_provisionar,
+        "gastar": abrir_modal_deduzir,
+        "abater": abrir_modal_deduzir,
+        "retirar": abrir_modal_retirar,
+        "mover": abrir_modal_transferir_dembox,
+        "raio_x": abrir_raio_x_dembox,
+        "parcelas": abrir_modal_cronograma,
+        "editar": abrir_modal_caixinha,
+        "novo_box": lambda: abrir_modal_caixinha(),
+        "excluir": confirmar_exclusao,
+        "cobrir": abrir_modal_cobrir_saldo,
+        "ajustar": abrir_modal_ajustar_saldo,
+        "set_caixinhas_cache": _definir_caixinhas_cache,
+    }
 
     return conteudo
 
 
+def _invalidar_caches_demboxes(page: ft.Page) -> None:
+    for tipo_cache in (
+        "caixinhas",
+        "resumo_caixinhas",
+        "caixinhas_opcoes",
+        "faturas",
+        "cartoes",
+        "contas",
+        "lancamentos",
+        "dashboard",
+        "calendario",
+    ):
+        try:
+            db.invalidar_cache(tipo_cache)
+        except Exception:
+            pass
+    try:
+        from services.dashboard_service import invalidate_dashboard_cache
+        invalidate_dashboard_cache(page)
+    except Exception:
+        pass
+
+
+def _criar_view_caixinhas_mobile(page: ft.Page, match=None) -> ft.View:
+    """
+    Constrói a tela dedicada DemBoxes Mobile (`width < 1024px`, Dark & Light),
+    delegando a UI ao `views.widgets.demboxes_mobile` e a lógica pura ao
+    `core.demboxes_mobile_logic`, preservando 100% do Desktop e todas as ações
+    e modais reais do Supabase com invalidação de cache de sessão.
+    """
+    from core import dembox_fatura as DF
+    from views.widgets.demboxes_mobile import construir_demboxes_mobile
+
+    boxes_fatura_cache: list[dict] = []
+    em_andamento_fatura: set[str] = set()
+
+    def _apos_mutacao_mobile() -> None:
+        _invalidar_caches_demboxes(page)
+        carregar_dados_mobile(inicial=False, forcar=True)
+
+    # Reutiliza integralmente os modais legados de Provisão Mensal / Meta / Dívida
+    # sem disparar carregamento ou renderização do layout Desktop.
+    ponte_acoes = montar_aba_caixinhas(
+        page,
+        match,
+        carregar_inicial=False,
+        on_mutated=_apos_mutacao_mobile,
+    )
+    acoes_legado: dict = getattr(ponte_acoes, "_acoes_caixinhas", {})
+
+    # ── Helpers reais de ações de DemBox Fatura (paridade 100% com dembox_fatura_ui) ──
+    def _executar_fatura(chave: str, botao: ft.Control | None, acao, modal=None) -> None:
+        if chave in em_andamento_fatura:
+            return
+        em_andamento_fatura.add(chave)
+        if botao is not None:
+            botao.disabled = True
+            try:
+                botao.update()
+            except Exception:
+                pass
+        try:
+            msg = acao()
+            if modal is not None:
+                fechar_dialogo(page, modal)
+            mostrar_feedback(page, msg, "sucesso")
+            _apos_mutacao_mobile()
+        except Exception as ex:
+            mostrar_feedback(page, str(ex) or "Erro ao executar a operação.", "erro")
+            if botao is not None:
+                botao.disabled = False
+                try:
+                    botao.update()
+                except Exception:
+                    pass
+        finally:
+            em_andamento_fatura.discard(chave)
+
+    def _situacao_box_fatura(box: dict) -> DF.SituacaoBox:
+        sit = box.get("situacao")
+        if isinstance(sit, DF.SituacaoBox):
+            return sit
+        return DF.calcular_situacao(box.get("faturas") or [], box.get("movimentos") or [])
+
+    def _campo_valor_fat(label: str, valor_inicial: float = 0.0) -> ft.TextField:
+        return ft.TextField(
+            label=label,
+            prefix="R$ ",
+            keyboard_type=ft.KeyboardType.NUMBER,
+            autofocus=True,
+            value=f"{valor_inicial:.2f}".replace(".", ",") if valor_inicial > 0 else "",
+            **T.campo_estilo(),
+        )
+
+    def _ler_valor_fat(campo: ft.TextField) -> float | None:
+        try:
+            v = DF.parse_valor_br(campo.value)
+            if v <= 0:
+                raise ValueError
+            return round(v, 2)
+        except ValueError:
+            mostrar_feedback(page, "Informe um valor válido maior que zero.", "alerta")
+            return None
+
+    def _dialogo_fat(titulo_txt: str, icone, cor: str, corpo: list, rotulo_ok: str, ao_confirmar) -> None:
+        modal_ref: list = [None]
+        btn = ft.FilledButton(
+            rotulo_ok,
+            style=ft.ButtonStyle(
+                bgcolor=cor,
+                shape=ft.RoundedRectangleBorder(radius=8),
+                padding=pad(h=16, v=10),
+            ),
+        )
+        btn.on_click = lambda _: ao_confirmar(btn, modal_ref[0])
+        modal = ft.AlertDialog(
+            modal=True,
+            title=ft.Row(
+                [
+                    ft.Icon(icone, color=cor, size=20),
+                    ft.Text(
+                        titulo_txt,
+                        size=15.5,
+                        weight=ft.FontWeight.BOLD,
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                        expand=True,
+                    ),
+                ],
+                spacing=8,
+            ),
+            content=ft.Container(
+                width=340,
+                content=ft.Column(spacing=12, tight=True, scroll=ft.ScrollMode.AUTO, controls=corpo),
+            ),
+            actions=[
+                ft.TextButton("Cancelar", on_click=lambda _: fechar_dialogo(page, modal_ref[0])),
+                btn,
+            ],
+        )
+        modal_ref[0] = modal
+        abrir_dialogo(page, modal)
+
+    def _info_fat(txt: str, cor: str = T.TEXT_MUTED) -> ft.Container:
+        return ft.Container(
+            padding=pad(h=10, v=8),
+            bgcolor=T.SURFACE_ALT,
+            border_radius=8,
+            content=ft.Text(txt, size=11.5, color=cor, weight=ft.FontWeight.W_600),
+        )
+
+    def _listar_contas_fat() -> list[dict]:
+        try:
+            return db.listar_contas() or []
+        except Exception:
+            return []
+
+    def _conta_padrao_fat(box: dict, contas: list[dict]) -> str | None:
+        ids_validos = {str(c["id"]) for c in contas if c.get("id")}
+        for m in reversed(box.get("movimentos") or []):
+            cid = str(m.get("conta_id") or "").strip()
+            if cid and cid in ids_validos:
+                return cid
+        cid_cartao = str((box.get("cartoes") or {}).get("conta_debito_id") or "").strip()
+        if cid_cartao and cid_cartao in ids_validos:
+            return cid_cartao
+        return str(contas[0]["id"]) if contas else None
+
+    def _rotulo_conta_fat(c: dict) -> str:
+        nome = str(c.get("nome") or "Conta")
+        saldo = c.get("saldo_atual")
+        if saldo is not None:
+            try:
+                return f"{nome} ({formatar_moeda(float(saldo))})"
+            except (TypeError, ValueError):
+                pass
+        return nome
+
+    def _abrir_aportar_fatura(box: dict) -> None:
+        sit = _situacao_box_fatura(box)
+        contas = _listar_contas_fat()
+        if not contas:
+            mostrar_feedback(page, "Cadastre uma conta bancária para guardar no DemBox Fatura.", "alerta")
+            return
+        padrao = _conta_padrao_fat(box, contas)
+        conta_sel = [padrao]
+        dd_conta = ft.Dropdown(
+            label="Debitar da conta *",
+            value=padrao,
+            options=[ft.dropdown.Option(key=str(c["id"]), text=_rotulo_conta_fat(c)) for c in contas],
+        )
+        dd_conta.on_change = lambda _: conta_sel.__setitem__(0, dd_conta.value)
+        campo = _campo_valor_fat("Quanto guardar agora? (R$) *", sit.falta)
+
+        def confirmar(btn, modal):
+            v = _ler_valor_fat(campo)
+            if v is None:
+                return
+            if not conta_sel[0]:
+                mostrar_feedback(page, "Selecione a conta bancária de origem.", "alerta")
+                return
+            _executar_fatura(
+                f"aporte:{box['id']}",
+                btn,
+                lambda: (
+                    db.aportar_box_fatura(box["id"], v, conta_id=conta_sel[0]),
+                    f"{formatar_moeda(v)} guardados em '{box.get('nome', 'Fatura')}' (debitado da conta).",
+                )[1],
+                modal,
+            )
+
+        _dialogo_fat(
+            f"Guardar · {box.get('nome', 'Fatura')}",
+            ft.Icons.SAVINGS_ROUNDED,
+            T.PRIMARY,
+            [
+                _info_fat(
+                    f"Guardado: {formatar_moeda(sit.guardado)} · Fatura: {formatar_moeda(sit.fatura)} · "
+                    f"Falta: {formatar_moeda(sit.falta)}"
+                ),
+                dd_conta,
+                campo,
+                _info_fat(
+                    "Debita o Saldo Atual da conta selecionada e reserva na DemBox sem criar nova despesa nos 6 Potes."
+                ),
+            ],
+            "Confirmar Aporte",
+            confirmar,
+        )
+
+    def _abrir_retirar_fatura(box: dict) -> None:
+        sit = _situacao_box_fatura(box)
+        contas = _listar_contas_fat()
+        if not contas:
+            mostrar_feedback(page, "Cadastre uma conta bancária para receber a retirada.", "alerta")
+            return
+        padrao = _conta_padrao_fat(box, contas)
+        conta_sel = [padrao]
+        dd_conta = ft.Dropdown(
+            label="Devolver para a conta *",
+            value=padrao,
+            options=[ft.dropdown.Option(key=str(c["id"]), text=_rotulo_conta_fat(c)) for c in contas],
+        )
+        dd_conta.on_change = lambda _: conta_sel.__setitem__(0, dd_conta.value)
+        campo = _campo_valor_fat("Quanto devolver para a conta? (R$) *", max(0.0, sit.guardado))
+
+        def confirmar(btn, modal):
+            v = _ler_valor_fat(campo)
+            if v is None:
+                return
+            ok, erro = DF.validar_retirada(sit.guardado, v)
+            if not ok:
+                mostrar_feedback(page, erro, "alerta")
+                return
+            if not conta_sel[0]:
+                mostrar_feedback(page, "Selecione a conta bancária de destino.", "alerta")
+                return
+            _executar_fatura(
+                f"retirada:{box['id']}",
+                btn,
+                lambda: (
+                    db.retirar_box_fatura(box["id"], v, conta_id=conta_sel[0]),
+                    f"{formatar_moeda(v)} devolvidos para o saldo da conta.",
+                )[1],
+                modal,
+            )
+
+        _dialogo_fat(
+            f"Retirar · {box.get('nome', 'Fatura')}",
+            ft.Icons.OUTPUT_ROUNDED,
+            T.WARNING,
+            [
+                _info_fat(f"Saldo guardado disponível: {formatar_moeda(sit.guardado)}"),
+                dd_conta,
+                campo,
+                _info_fat("Deduz da DemBox Fatura e devolve ao Saldo Atual da conta selecionada."),
+            ],
+            "Confirmar Retirada",
+            confirmar,
+        )
+
+    def _abrir_mover_fatura(box: dict) -> None:
+        sit = _situacao_box_fatura(box)
+        outros = [b for b in boxes_fatura_cache if str(b.get("id")) != str(box.get("id"))]
+        if not outros:
+            mostrar_feedback(page, "Crie outro box de fatura para transferir o saldo.", "alerta")
+            return
+        destino = [str(outros[0]["id"])]
+        campo = _campo_valor_fat("Valor a mover (R$) *", max(0.0, sit.guardado))
+        dd = ft.Dropdown(
+            label="Mover para o box",
+            value=destino[0],
+            options=[
+                ft.dropdown.Option(
+                    key=str(b["id"]),
+                    text=(b.get("cartoes") or {}).get("nome") or b.get("nome", "Box"),
+                )
+                for b in outros
+            ],
+        )
+        dd.on_change = lambda _: destino.__setitem__(0, dd.value)
+
+        def confirmar(btn, modal):
+            v = _ler_valor_fat(campo)
+            if v is None:
+                return
+            ok, erro = DF.validar_retirada(sit.guardado, v)
+            if not ok:
+                mostrar_feedback(page, erro, "alerta")
+                return
+            _executar_fatura(
+                f"mover:{box['id']}",
+                btn,
+                lambda: (
+                    db.mover_entre_boxes_fatura(box["id"], destino[0], v),
+                    f"{formatar_moeda(v)} movidos entre boxes.",
+                )[1],
+                modal,
+            )
+
+        _dialogo_fat(
+            f"Mover p/ outro Box · {box.get('nome', 'Fatura')}",
+            ft.Icons.SWAP_HORIZ_ROUNDED,
+            T.INFO,
+            [_info_fat(f"Saldo disponível: {formatar_moeda(sit.guardado)}"), dd, campo],
+            "Mover",
+            confirmar,
+        )
+
+    def _abrir_pagar_fatura(box: dict) -> None:
+        sit = _situacao_box_fatura(box)
+        if sit.neutro or not sit.fatura_id:
+            mostrar_feedback(page, "Sem fatura a pagar neste cartão.", "info")
+            return
+        contas = _listar_contas_fat()
+        if not contas:
+            mostrar_feedback(page, "Cadastre uma conta bancária para pagar a fatura.", "alerta")
+            return
+        padrao = str((box.get("cartoes") or {}).get("conta_debito_id") or contas[0]["id"])
+        if padrao not in {str(c["id"]) for c in contas}:
+            padrao = str(contas[0]["id"])
+        conta_sel = [padrao]
+        campo = _campo_valor_fat("Valor a pagar (R$) *", sit.fatura)
+        campo_data_pag = DatePickerField(
+            page=page,
+            label="Data do Pagamento",
+            data_inicial=date.today(),
+            mostrar_atalhos=True,
+            atalhos=("ontem", "hoje"),
+            titulo_modal="Data do Pagamento da Fatura",
+            cor_destaque="#8B5CF6",
+            compacto=True,
+        )
+        dd = ft.Dropdown(
+            label="Pagar com a conta",
+            value=padrao,
+            options=[ft.dropdown.Option(key=str(c["id"]), text=c.get("nome", "Conta")) for c in contas],
+        )
+        dd.on_change = lambda _: conta_sel.__setitem__(0, dd.value)
+
+        def confirmar(btn, modal):
+            v = _ler_valor_fat(campo)
+            if v is None:
+                return
+            sim = DF.calcular_pagamento(sit, v)
+            if not sim["ok"]:
+                mostrar_feedback(page, sim["erro"], "alerta")
+                return
+
+            def acao():
+                r = db.pagar_fatura_box(box["id"], sit.fatura_id, conta_sel[0], v, campo_data_pag.iso_value)
+                dt = campo_data_pag.br_value
+                if r.get("quitada"):
+                    return f"Fatura paga: {formatar_moeda(v)} em {dt}."
+                return f"Pagamento parcial de {formatar_moeda(v)} em {dt}. Restam {formatar_moeda(r.get('restante', 0))}."
+
+            _executar_fatura(f"pagar:{box['id']}", btn, acao, modal)
+
+        venc_txt = sit.vencimento.strftime("%d/%m/%Y") if sit.vencimento else "—"
+        _dialogo_fat(
+            f"Pagar Fatura · {box.get('nome', 'Fatura')}",
+            ft.Icons.PAYMENTS_ROUNDED,
+            "#8B5CF6",
+            [
+                _info_fat(
+                    f"Fatura: {formatar_moeda(sit.fatura)} · vence {venc_txt} · "
+                    f"Guardado: {formatar_moeda(sit.guardado)}"
+                ),
+                dd,
+                campo,
+                campo_data_pag,
+            ],
+            "Confirmar Pagamento",
+            confirmar,
+        )
+
+    def _abrir_editar_fatura(box: dict) -> None:
+        nome_atual = str(box.get("nome") or (box.get("cartoes") or {}).get("nome") or "Fatura")
+        txt_nome_f = ft.TextField(label="Nome do DemBox Fatura *", value=nome_atual, **T.campo_estilo())
+
+        def confirmar(btn, modal):
+            novo_nome = (txt_nome_f.value or "").strip()
+            if not novo_nome:
+                mostrar_feedback(page, "Informe um nome válido.", "alerta")
+                return
+            _executar_fatura(
+                f"editar_fat:{box['id']}",
+                btn,
+                lambda: (
+                    db.atualizar_caixinha(str(box["id"]), {"nome": novo_nome}),
+                    f"DemBox '{novo_nome}' atualizado.",
+                )[1],
+                modal,
+            )
+
+        _dialogo_fat(
+            f"Editar · {nome_atual}",
+            ft.Icons.EDIT_ROUNDED,
+            T.PRIMARY,
+            [txt_nome_f],
+            "Salvar",
+            confirmar,
+        )
+
+    def _abrir_historico_fatura(box: dict) -> None:
+        movs = list(box.get("movimentos") or [])
+        nome_f = (box.get("cartoes") or {}).get("nome") or box.get("nome", "Fatura")
+        linhas: list[ft.Control] = []
+        if not movs:
+            linhas.append(_info_fat("Nenhuma movimentação registrada neste box de fatura ainda."))
+        else:
+            for m in reversed(movs[-30:]):
+                tipo_m = str(m.get("tipo") or "movimento").strip().lower()
+                val_m = float(m.get("valor") or 0.0)
+                dt_m = str(m.get("data") or m.get("criado_em") or "")[:10]
+                desc_m = str(m.get("descricao") or tipo_m.capitalize())
+                eh_ent = tipo_m in ("aporte", "entrada", "transferencia_entrada")
+                cor_m = T.PRIMARY if eh_ent else T.WARNING
+                sinal_m = "+" if eh_ent else "-"
+                linhas.append(
+                    ft.Container(
+                        padding=pad(h=10, v=8),
+                        bgcolor=T.SURFACE_ALT,
+                        border_radius=8,
+                        border=borda(1, T.BORDER),
+                        content=ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            spacing=8,
+                            controls=[
+                                ft.Column(
+                                    spacing=1,
+                                    tight=True,
+                                    expand=True,
+                                    controls=[
+                                        ft.Text(desc_m, size=12, weight=ft.FontWeight.W_600, color=T.TEXT_PRIMARY, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                        ft.Text(dt_m or "—", size=10.5, color=T.TEXT_MUTED),
+                                    ],
+                                ),
+                                ft.Text(f"{sinal_m} {formatar_moeda(val_m)}", size=12, weight=ft.FontWeight.BOLD, color=cor_m),
+                            ],
+                        ),
+                    )
+                )
+
+        dlg_ref: list = [None]
+        dlg = ft.AlertDialog(
+            modal=False,
+            title=ft.Row(
+                [
+                    ft.Icon(ft.Icons.HISTORY_ROUNDED, color=T.INFO, size=20),
+                    ft.Text(f"Histórico · {nome_f}", size=15.5, weight=ft.FontWeight.BOLD, expand=True),
+                ],
+                spacing=8,
+            ),
+            content=ft.Container(
+                width=340,
+                content=ft.Column(spacing=6, tight=True, scroll=ft.ScrollMode.AUTO, controls=linhas),
+            ),
+            actions=[ft.TextButton("Fechar", on_click=lambda _: fechar_dialogo(page, dlg_ref[0]))],
+        )
+        dlg_ref[0] = dlg
+        abrir_dialogo(page, dlg)
+
+    def _on_criar_fatura_cartao(cartao: dict) -> None:
+        if not isinstance(cartao, dict) or not cartao.get("id"):
+            return
+        _executar_fatura(
+            f"criar:{cartao['id']}",
+            None,
+            lambda: (
+                db.criar_box_fatura(str(cartao["id"])),
+                f"DemBox Fatura criado para {cartao.get('nome', 'o cartão')}.",
+            )[1],
+        )
+
+    def _on_fatura_action(acao: str, box: dict) -> None:
+        if acao == "guardar":
+            _abrir_aportar_fatura(box)
+        elif acao == "retirar":
+            _abrir_retirar_fatura(box)
+        elif acao == "mover":
+            _abrir_mover_fatura(box)
+        elif acao == "pagar_fatura":
+            _abrir_pagar_fatura(box)
+        elif acao == "editar":
+            _abrir_editar_fatura(box)
+        elif acao == "historico":
+            _abrir_historico_fatura(box)
+        elif acao == "excluir":
+            fn_exc = acoes_legado.get("excluir")
+            if callable(fn_exc):
+                fn_exc(box)
+
+    def _on_mensal_action(acao: str, box: dict) -> None:
+        fn = acoes_legado.get(acao)
+        if callable(fn):
+            fn(box)
+
+    def _on_meta_action(acao: str, box: dict) -> None:
+        fn = acoes_legado.get(acao)
+        if callable(fn):
+            fn(box)
+
+    def _on_novo_box() -> None:
+        fn = acoes_legado.get("novo_box")
+        if callable(fn):
+            fn()
+
+    ctrl = construir_demboxes_mobile(
+        page=page,
+        privacidade=bool(obter_modo_privacidade(page)),
+        is_dark=(T.obter_tema_sessao(page) == "dark"),
+        on_novo_box=_on_novo_box,
+        on_criar_fatura_cartao=_on_criar_fatura_cartao,
+        on_fatura_action=_on_fatura_action,
+        on_mensal_action=_on_mensal_action,
+        on_meta_action=_on_meta_action,
+    )
+
+    def _buscar_dados_mobile_sync(forcar: bool = False) -> dict:
+        est_p = obter_estado_periodo_atual(page)
+        dt_ini_iso = est_p["data_inicio"].isoformat() if est_p.get("data_inicio") else None
+        dt_fim_iso = est_p["data_fim"].isoformat() if est_p.get("data_fim") else None
+        mes_r = est_p.get("mes")
+        ano_r = est_p.get("ano")
+
+        resumo = db.obter_resumo_caixinhas(
+            forcar_atualizacao=forcar,
+            data_inicio=dt_ini_iso,
+            data_fim=dt_fim_iso,
+        ) or {}
+        try:
+            boxes_fat = db.listar_boxes_fatura(mes_ref=mes_r, ano_ref=ano_r) or []
+        except Exception:
+            boxes_fat = []
+        try:
+            sem_box = db.listar_cartoes_sem_box_fatura() or []
+        except Exception:
+            sem_box = []
+        try:
+            potes = db.listar_potes() or []
+        except Exception:
+            potes = []
+        try:
+            contas = db.listar_contas() or []
+        except Exception:
+            contas = []
+
+        return {
+            "caixinhas": resumo.get("caixinhas") or [],
+            "boxes_fatura": boxes_fat,
+            "cartoes_sem_box": sem_box,
+            "potes": potes,
+            "contas": contas,
+        }
+
+    def _aplicar_pacote_mobile(pacote: dict, *, atualizar_ui: bool = True) -> None:
+        caixs = list(pacote.get("caixinhas") or [])
+        boxes_fat = list(pacote.get("boxes_fatura") or [])
+        boxes_fatura_cache[:] = boxes_fat
+        set_cache = acoes_legado.get("set_caixinhas_cache")
+        if callable(set_cache):
+            set_cache(caixs)
+        ctrl.set_data(
+            caixinhas=caixs,
+            boxes_fatura=boxes_fat,
+            cartoes_sem_box=list(pacote.get("cartoes_sem_box") or []),
+            potes=list(pacote.get("potes") or []),
+            contas=list(pacote.get("contas") or []),
+            privacidade=bool(obter_modo_privacidade(page)),
+            is_dark=(T.obter_tema_sessao(page) == "dark"),
+            carregando=False,
+            atualizar_ui=atualizar_ui,
+        )
+
+    def carregar_dados_mobile(inicial: bool = False, forcar: bool = False) -> None:
+        loop_check = getattr(page, "loop", None)
+        eh_loop_ativo = (
+            isinstance(loop_check, asyncio.AbstractEventLoop)
+            and loop_check.is_running()
+            and hasattr(page, "run_task")
+        )
+
+        if eh_loop_ativo:
+            if not ctrl.caixinhas and not ctrl.boxes_fatura:
+                ctrl.set_loading(True, atualizar_ui=not inicial)
+            _tok_nav = nav_guard.capturar(page)
+
+            async def _carregar_async() -> None:
+                try:
+                    pac = await asyncio.to_thread(_buscar_dados_mobile_sync, forcar)
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return
+                    _aplicar_pacote_mobile(pac, atualizar_ui=True)
+                except Exception as ex:
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return
+                    ctrl.set_loading(False, atualizar_ui=True)
+                    if not inicial:
+                        mostrar_feedback(page, f"Erro ao listar DemBoxes: {ex}", "erro")
+
+            page.run_task(_carregar_async)
+            return
+
+        try:
+            pac = _buscar_dados_mobile_sync(forcar)
+            _aplicar_pacote_mobile(pac, atualizar_ui=not inicial)
+        except Exception as ex:
+            ctrl.set_loading(False, atualizar_ui=not inicial)
+            if not inicial:
+                mostrar_feedback(page, f"Erro ao listar DemBoxes: {ex}", "erro")
+
+    def _on_privacy_mobile(novo_oculto: bool | None = None) -> None:
+        oculto_val = bool(obter_modo_privacidade(page)) if novo_oculto is None else bool(novo_oculto)
+        ctrl.set_privacidade(oculto_val)
+
+    def _on_refresh_mobile() -> None:
+        _invalidar_caches_demboxes(page)
+        carregar_dados_mobile(inicial=False, forcar=True)
+
+    carregar_dados_mobile(inicial=True, forcar=False)
+
+    view = criar_shell(
+        page,
+        rota_ativa=ROTA_CAIXINHAS,
+        conteudo=ctrl.root,
+        rota_view="/caixinhas",
+        titulo="DemBoxes",
+        mostrar_voltar=False,
+        on_periodo_change=lambda *_: carregar_dados_mobile(inicial=False, forcar=True),
+        on_mes_ano_change=lambda *_: carregar_dados_mobile(inicial=False, forcar=True),
+        on_perfil_change=lambda *_: _on_refresh_mobile(),
+        on_privacy_change=_on_privacy_mobile,
+        on_lancamento_saved=_on_refresh_mobile,
+        on_refresh=_on_refresh_mobile,
+        on_novo_box_click=_on_novo_box,
+    )
+
+    # Alternância limpa Mobile (<1024px) <-> Desktop (>=1024px) em resize
+    _tok_view = nav_guard.capturar(page)
+    _prev_on_resize = getattr(page, "on_resize", None)
+
+    def _on_resize_caixinhas_mobile(e=None) -> None:
+        if callable(_prev_on_resize):
+            try:
+                _prev_on_resize(e)
+            except Exception:
+                pass
+        if nav_guard.vigente(page, _tok_view) and not is_mobile_contas_cartoes(page):
+            fn_reb = getattr(page, "_reconstruir_rota", None)
+            if callable(fn_reb):
+                try:
+                    fn_reb(forcar_rebuild=True)
+                except Exception:
+                    pass
+
+    try:
+        page.on_resize = _on_resize_caixinhas_mobile
+    except Exception:
+        pass
+
+    view._dembase_refresh = lambda: carregar_dados_mobile(inicial=False, forcar=True)
+    view._demboxes_mobile_controller = ctrl
+    view._demboxes_mobile_actions = {
+        "novo_box": _on_novo_box,
+        "criar_fatura_cartao": _on_criar_fatura_cartao,
+        "fatura": _on_fatura_action,
+        "mensal": _on_mensal_action,
+        "meta": _on_meta_action,
+    }
+    return view
+
+
 def criar_view_caixinhas(page: ft.Page, match=None) -> ft.View:
+    if is_mobile_contas_cartoes(page):
+        return _criar_view_caixinhas_mobile(page, match)
+
     conteudo = montar_aba_caixinhas(page, match)
 
     def _on_pull_refresh_caixinhas():

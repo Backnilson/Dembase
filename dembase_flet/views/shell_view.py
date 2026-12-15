@@ -252,6 +252,7 @@ def criar_shell(
     on_privacy_change=None,
     on_refresh=None,
     on_hoje_click=None,
+    on_novo_box_click=None,
 ) -> ft.View:
 
     global _sidebar_expandida
@@ -271,7 +272,8 @@ def criar_shell(
         rota_limpa_shell in (ROTA_CONTAS_CARTOES, ROTA_CONTAS, ROTA_CARTOES)
     )
     eh_rota_cal = (not mostrar_voltar) and (rota_limpa_shell == ROTA_CALENDARIO)
-    eh_topbar_mobile_limpa = eh_rota_cc or eh_rota_cal
+    eh_rota_caixinhas = (not mostrar_voltar) and (rota_limpa_shell == ROTA_CAIXINHAS)
+    eh_topbar_mobile_limpa = eh_rota_cc or eh_rota_cal or eh_rota_caixinhas
     mobile = is_mobile_contas_cartoes(page) if eh_topbar_mobile_limpa else is_mobile(page)
     extra_large = is_extra_large(page)
     tokens_m = T.obter_tokens_tema(page) if mobile else None
@@ -1172,9 +1174,9 @@ def criar_shell(
         btn_sininho.controls = [btn_sininho_box_mobile, badge_inbox]
 
         if eh_topbar_mobile_limpa:
-            # Top Bar Mobile limpa (2 linhas enxutas — Dark & Light Stitch: Contas & Cartões / Calendário)
-            sz_btn_top = 32 if eh_rota_cal else 34
-            rad_btn_top = T.RADIUS_MD if eh_rota_cal else T.RADIUS_SM
+            # Top Bar Mobile limpa (2 linhas enxutas — Dark & Light Stitch: Contas & Cartões / Calendário / DemBoxes)
+            sz_btn_top = 32 if (eh_rota_cal or eh_rota_caixinhas) else 34
+            rad_btn_top = T.RADIUS_MD if (eh_rota_cal or eh_rota_caixinhas) else T.RADIUS_SM
             priv_m_init = storage.obter_modo_privacidade(page)
             icon_priv_mobile = ft.Icon(
                 ft.Icons.VISIBILITY_OFF_OUTLINED if priv_m_init else ft.Icons.VISIBILITY_OUTLINED,
@@ -1267,7 +1269,7 @@ def criar_shell(
                 ),
             )
 
-            if eh_rota_cal and icon_bell_mobile is not None:
+            if (eh_rota_cal or eh_rota_caixinhas) and icon_bell_mobile is not None:
                 icon_bell_mobile.size = 18
             btn_sininho_box_mobile.width = sz_btn_top
             btn_sininho_box_mobile.height = sz_btn_top
@@ -1291,7 +1293,11 @@ def criar_shell(
                 ),
             )
 
-            titulo_padrao_topbar = "Calendário" if eh_rota_cal else "Contas & Cartões"
+            titulo_padrao_topbar = (
+                "Calendário"
+                if eh_rota_cal
+                else ("DemBoxes" if eh_rota_caixinhas else "Contas & Cartões")
+            )
             controles_titulo_topbar: list[ft.Control] = [
                 ft.Text(
                     titulo or titulo_padrao_topbar,
@@ -1445,6 +1451,31 @@ def criar_shell(
                     tight=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     controls=[seletor_mes_cc_mobile, btn_hoje_mobile],
+                )
+            elif eh_rota_caixinhas:
+                btn_novo_box_mobile = ft.Container(
+                    data="mobile_btn_novo_box",
+                    height=32,
+                    padding=pad(h=10, v=0),
+                    bgcolor="#10B981" if eh_dark_m else "#047857",
+                    border_radius=T.RADIUS_FULL,
+                    alignment=ft.Alignment(0, 0),
+                    ink=True,
+                    tooltip="Criar novo DemBox",
+                    on_click=(lambda _: on_novo_box_click()) if callable(on_novo_box_click) else None,
+                    content=ft.Text(
+                        "+ Novo Box",
+                        size=11,
+                        weight=ft.FontWeight.W_600,
+                        color="#052E1E" if eh_dark_m else "#FFFFFF",
+                        max_lines=1,
+                    ),
+                )
+                direita_linha2_topbar = ft.Row(
+                    spacing=6,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[seletor_mes_cc_mobile, btn_novo_box_mobile],
                 )
             else:
                 direita_linha2_topbar = seletor_mes_cc_mobile
@@ -1633,7 +1664,7 @@ def criar_shell(
         if isinstance(area_conteudo.content, ft.Column):
             area_conteudo.content.controls.append(
                 ft.Container(
-                    height=104 if eh_rota_cal else 96,
+                    height=104 if (eh_rota_cal or eh_rota_caixinhas) else 96,
                     data="mobile_bottom_nav_spacer",
                 )
             )

@@ -1,0 +1,537 @@
+<!DOCTYPE html><html lang="pt-BR" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DemBase — DemBoxes (Mobile Dark)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#10B981',
+        'on-primary': '#052E1E',
+        'primary-container': '#0E2923',
+        'on-primary-container': '#34D399',
+        'secondary': '#F59E0B',
+        'on-secondary': '#1F1402',
+        'secondary-container': '#2A1F0D',
+        'on-secondary-container': '#FBBF24',
+        'error': '#EF4444',
+        'on-error': '#1F0505',
+        'error-container': '#2B1418',
+        'on-error-container': '#F87171',
+        'surface': '#0B0F17',
+        'on-surface': '#F3F4F6',
+        'surface-container': '#141B26',
+        'surface-container-high': '#1C2534',
+        'on-surface-variant': '#9CA3AF',
+        'outline': '#222D3D',
+        'outline-variant': '#2E3B4E',
+        'pot-blue': '#3B82F6',
+        'pot-purple': '#A855F7',
+        'pot-cyan': '#06B6D4',
+        'pot-indigo': '#6366F1',
+        'pot-pink': '#EC4899',
+        'light-primary': '#059669',
+        'light-on-primary': '#02211A',
+        'light-primary-container': '#ECFDF5',
+        'light-on-primary-container': '#065F46',
+        'light-secondary': '#D97706',
+        'light-on-secondary': '#271400',
+        'light-secondary-container': '#FEF3C7',
+        'light-on-secondary-container': '#92400E',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-surface': '#F4F6F9',
+        'light-on-surface': '#0F172A',
+        'light-surface-container': '#FFFFFF',
+        'light-surface-container-high': '#F1F5F9',
+        'light-on-surface-variant': '#637289',
+        'light-outline': '#E5E7EB',
+        'light-outline-variant': '#CBD5E1',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '16px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'carousel-slide': '220ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'carousel-slide': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'carousel-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary/20 selection:text-on-surface">
+  <div class="min-h-[884px] max-w-md mx-auto bg-surface flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- 1. TOP BAR MOBILE LIMPA (SEM BOTÃO HAMBÚRGUER NO TOPO) -->
+    <header class="sticky top-0 z-20 bg-surface/95 backdrop-blur border-b border-outline/70 px-gutter-lg pt-gutter-md pb-gutter-sm flex flex-col gap-gutter-sm">
+      <!-- Linha 1: Logo + Título à esquerda; Olhinho, Tema, Sininho à direita -->
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <!-- Logo Oficial DemBase -->
+          <div class="w-8 h-8 rounded-md bg-primary flex items-center justify-center shrink-0">
+            <svg viewBox="0 0 24 24" class="w-4 h-4 text-white" fill="none" aria-hidden="true">
+              <path d="M5 12L10 7L15 12L10 17L5 12Z" fill="currentColor" fill-opacity="0.95"></path>
+              <path d="M12 6L18 12L12 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </div>
+          <div class="flex flex-col min-w-0">
+            <h1 data-design-text-token="title-md" class="font-title text-title-md text-on-surface leading-tight">DemBoxes</h1>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="box-privacy-btn" type="button" aria-label="Ocultar ou exibir valores" class="w-8 h-8 rounded-md bg-surface-container border border-outline flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span id="box-privacy-icon" class="material-symbols-outlined text-title-md" aria-hidden="true">visibility</span>
+          </button>
+
+          <button type="button" aria-label="Alternar tema" class="w-8 h-8 rounded-md bg-surface-container border border-outline flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">light_mode</span>
+          </button>
+
+          <button type="button" aria-label="Notificações, 3 não lidas" class="relative w-8 h-8 rounded-md bg-surface-container border border-outline flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">notifications</span>
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" aria-hidden="true" class="absolute -top-1 -right-1 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-secondary text-on-secondary font-label text-label-sm tabular-nums">
+              <span data-design-text-token="label-sm">3</span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Linha 2: Perfil à esquerda; Seletor de mês + "+ Novo Box" à direita -->
+      <div class="flex items-center justify-between gap-2 pt-0.5">
+        <button type="button" aria-label="Selecionar perfil financeiro" class="inline-flex items-center gap-1 rounded-full bg-surface-container border border-outline px-2.5 py-1 text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-label-md text-primary" aria-hidden="true">home</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Casa</span>
+          <span class="material-symbols-outlined text-label-md text-on-surface-variant" aria-hidden="true">expand_more</span>
+        </button>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <div class="inline-flex items-center gap-1 rounded-full bg-surface-container border border-outline px-2 py-1">
+            <button type="button" aria-label="Mês anterior" class="text-on-surface-variant hover:text-on-surface flex items-center justify-center">
+              <span class="material-symbols-outlined text-label-md" aria-hidden="true">chevron_left</span>
+            </button>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface px-1 tabular-nums">Dez 2026</span>
+            <button type="button" aria-label="Próximo mês" class="text-on-surface-variant hover:text-on-surface flex items-center justify-center">
+              <span class="material-symbols-outlined text-label-md" aria-hidden="true">chevron_right</span>
+            </button>
+          </div>
+          <button type="button" class="inline-flex items-center gap-1 rounded-full bg-primary text-on-primary px-2.5 py-1 font-label text-label-sm hover:opacity-95 transition-opacity whitespace-nowrap">
+            <span>+ Novo Box</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- CONTEÚDO PRINCIPAL -->
+    <main class="flex-1 px-gutter-lg pt-gutter-md pb-28 flex flex-col gap-gutter-md">
+
+      <!-- 2. CARD HERO — TOTAL EM DEMBOXES -->
+      <section aria-label="Total em DemBoxes" style="background-image: linear-gradient(180deg, rgba(16, 185, 129, 0.08) 0%, rgba(20, 27, 38, 0) 48%);" class="rounded-xl bg-surface-container border border-outline p-4 flex flex-col gap-3.5">
+        <!-- Topo (1 linha): Total Guardado + pílula 3 faturas cobertas -->
+        <div class="flex items-center justify-between gap-2">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Total Guardado</span>
+          <span data-design-text-token="label-sm" class="rounded-full bg-primary-container border border-primary/30 px-2.5 py-0.5 font-label text-label-sm text-on-primary-container whitespace-nowrap">3 faturas cobertas ✓</span>
+        </div>
+
+        <!-- Destaque principal + 6 boxes ativos -->
+        <div class="flex items-baseline justify-between gap-2">
+          <span data-privacy-value="R$ 2.018,74" data-design-text-token="display-lg-mobile" class="font-title text-display-lg-mobile text-on-surface tabular-nums whitespace-nowrap">R$ 2.018,74</span>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant whitespace-nowrap">6 boxes ativos</span>
+        </div>
+
+        <!-- Barra segmentada fina (4px): Faturas (âmbar), Mensais (verde), Metas (roxo) -->
+        <div class="w-full h-1 rounded-full bg-surface-container-high overflow-hidden flex gap-0.5" aria-label="Distribuição por categoria">
+          <div style="width: 30%;" class="h-full bg-secondary rounded-l-full"></div>
+          <div style="width: 68%;" class="h-full bg-primary"></div>
+          <div style="width: 2%; background-color: #A78BFA;" class="h-full rounded-r-full"></div>
+        </div>
+
+        <!-- Base (3 colunas separadas por divisores verticais sutis) -->
+        <div class="grid grid-cols-3 divide-x divide-outline pt-1">
+          <div class="pr-2 flex flex-col gap-0.5">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Faturas</span>
+            <span data-privacy-value="R$ 615" data-design-text-token="title-sm" class="font-title text-title-sm text-on-secondary-container tabular-nums whitespace-nowrap">R$ 615</span>
+          </div>
+          <div class="px-3 flex flex-col gap-0.5">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Mensais</span>
+            <span data-privacy-value="R$ 1.404" data-design-text-token="title-sm" class="font-title text-title-sm text-primary tabular-nums whitespace-nowrap">R$ 1.404</span>
+          </div>
+          <div class="pl-3 flex flex-col gap-0.5">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Metas / Dívidas</span>
+            <span data-privacy-value="R$ 0" data-design-text-token="title-sm" style="color: #A78BFA;" class="font-title text-title-sm tabular-nums whitespace-nowrap">R$ 0</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. ABAS DE FILTRO -->
+      <section aria-label="Filtros" class="flex flex-col">
+        <!-- Controle segmentado (4 abas em 1 linha) -->
+        <div class="grid grid-cols-4 rounded-md bg-surface-container p-1 border border-outline gap-1">
+          <button type="button" class="rounded-sm bg-primary text-on-primary py-1.5 px-2 font-label text-label-sm text-center whitespace-nowrap">
+            Todos
+          </button>
+          <button type="button" class="rounded-sm text-on-surface-variant hover:text-on-surface py-1.5 px-2 font-label text-label-sm text-center whitespace-nowrap transition-colors duration-state-change ease-state-change">
+            Faturas
+          </button>
+          <button type="button" class="rounded-sm text-on-surface-variant hover:text-on-surface py-1.5 px-2 font-label text-label-sm text-center whitespace-nowrap transition-colors duration-state-change ease-state-change">
+            Mensais
+          </button>
+          <button type="button" class="rounded-sm text-on-surface-variant hover:text-on-surface py-1.5 px-2 font-label text-label-sm text-center whitespace-nowrap transition-colors duration-state-change ease-state-change">
+            Metas
+          </button>
+        </div>
+      </section>
+
+      <!-- 4. LISTA DE CARDS REDESENHADOS POR SEÇÃO -->
+      <section aria-label="Lista de DemBoxes" class="flex flex-col gap-3">
+
+        <!-- SEÇÃO 1 — FATURAS DE CARTÃO -->
+        <div class="flex items-center justify-between gap-2 pt-1">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-title-sm text-secondary shrink-0" aria-hidden="true">credit_card</span>
+            <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Faturas de Cartão</h2>
+            <span data-design-text-token="label-sm" class="rounded-full bg-surface-container-high px-2 py-0.5 font-label text-label-sm text-on-surface-variant tabular-nums">3</span>
+          </div>
+          <span data-privacy-value="R$ 615" data-design-text-token="label-md" class="font-label text-label-md text-on-secondary-container tabular-nums">R$ 615</span>
+        </div>
+
+        <!-- Tirinha compacta de 1 única linha para faturas sem box -->
+        <div class="rounded-md bg-surface-container border border-dashed border-outline px-3 py-2 flex items-center justify-between gap-1.5">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant whitespace-nowrap shrink-0">Criar p/ fatura:</span>
+          <div class="flex items-center gap-1 min-w-0">
+            <button type="button" style="background-color: rgba(168, 85, 247, 0.14); color: #D8B4FE;" class="rounded-full px-2 py-0.5 font-label text-label-sm whitespace-nowrap hover:opacity-90">+ Nubank</button>
+            <button type="button" style="background-color: rgba(59, 130, 246, 0.14); color: #93C5FD;" class="rounded-full px-2 py-0.5 font-label text-label-sm whitespace-nowrap hover:opacity-90">+ Samsung</button>
+            <button type="button" style="background-color: rgba(239, 68, 68, 0.14); color: #FCA5A5;" class="rounded-full px-2 py-0.5 font-label text-label-sm whitespace-nowrap hover:opacity-90">+ Sant. Visa</button>
+          </div>
+        </div>
+
+        <!-- CARD 1: ARQUÉTIPO FATURA COBERTA (MercadoPago) -->
+        <article style="background-image: linear-gradient(180deg, rgba(16, 185, 129, 0.08) 0%, rgba(20, 27, 38, 0) 45%);" class="rounded-xl bg-surface-container border border-outline p-3.5 flex flex-col gap-3">
+          <!-- Linha 1: Ícone + Título/Subtítulo | Badge Coberto + Menu -->
+          <header class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div style="background-color: rgba(59, 130, 246, 0.16);" class="w-8 h-8 rounded-md flex items-center justify-center shrink-0">
+                <span style="color: #60A5FA;" class="material-symbols-outlined text-title-sm" aria-hidden="true">credit_card</span>
+              </div>
+              <div class="flex flex-col min-w-0">
+                <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface leading-tight">MercadoPago</h3>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Fatura · Vence em 4d (19/12)</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1 shrink-0">
+              <span data-design-text-token="label-sm" class="inline-flex items-center gap-1 rounded-full bg-primary-container border border-primary/30 px-2 py-0.5 font-label text-label-sm text-on-primary-container whitespace-nowrap">
+                <span class="w-1.5 h-1.5 rounded-full bg-primary" aria-hidden="true"></span>
+                Coberto
+              </span>
+              <button type="button" aria-label="Opções de MercadoPago" class="w-7 h-7 rounded-md flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+                <span class="material-symbols-outlined text-title-sm" aria-hidden="true">more_horiz</span>
+              </button>
+            </div>
+          </header>
+
+          <!-- Linha 2: Valores + Barra 100% verde -->
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-baseline justify-between gap-2">
+              <span data-privacy-value="R$ 110,16" data-design-text-token="title-md" class="font-title text-title-md text-primary tabular-nums">R$ 110,16</span>
+              <span data-privacy-value="de R$ 110,16" data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">de R$ 110,16</span>
+            </div>
+            <div class="w-full h-1 rounded-full bg-surface-container-high overflow-hidden">
+              <div style="width: 100%;" class="h-full rounded-full bg-primary"></div>
+            </div>
+          </div>
+
+          <!-- Linha 3: APENAS 2 botões compactos (altura 36px) -->
+          <div class="flex items-center gap-2">
+            <button type="button" class="flex-1 h-9 rounded-md bg-primary text-on-primary font-label text-label-md flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity">
+              <span class="material-symbols-outlined text-label-md" aria-hidden="true">payments</span>
+              <span>Pagar Fatura</span>
+            </button>
+            <button type="button" class="h-9 px-3.5 rounded-md bg-surface-container-high border border-outline text-on-surface font-label text-label-md flex items-center justify-center gap-1 hover:border-outline-variant transition-colors">
+              <span>Movimentar</span>
+              <span class="material-symbols-outlined text-label-md text-on-surface-variant" aria-hidden="true">expand_more</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- SEÇÃO 2 — CAIXINHAS MENSAIS -->
+        <div class="flex items-center justify-between gap-2 pt-4">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-title-sm text-primary shrink-0" aria-hidden="true">autorenew</span>
+            <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Caixinhas Mensais</h2>
+            <span data-design-text-token="label-sm" class="rounded-full bg-surface-container-high px-2 py-0.5 font-label text-label-sm text-on-surface-variant tabular-nums">2</span>
+          </div>
+          <span data-privacy-value="R$ 1.404" data-design-text-token="label-md" class="font-label text-label-md text-primary tabular-nums">R$ 1.404</span>
+        </div>
+
+        <!-- CARD 2: ARQUÉTIPO BOX MENSAL (Moto) -->
+        <article style="background-image: linear-gradient(180deg, rgba(236, 72, 153, 0.08) 0%, rgba(20, 27, 38, 0) 45%);" class="rounded-xl bg-surface-container border border-outline p-3.5 flex flex-col gap-3">
+          <!-- Linha 1: Ícone + Título/Metadados em 1 linha | Badge Sobra + Menu -->
+          <header class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div style="background-color: rgba(236, 72, 153, 0.16);" class="w-8 h-8 rounded-md flex items-center justify-center shrink-0">
+                <span style="color: #F472B6;" class="material-symbols-outlined text-title-sm" aria-hidden="true">two_wheeler</span>
+              </div>
+              <div class="flex flex-col min-w-0">
+                <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface leading-tight">Moto</h2>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Mensal · Dia a Dia · Santander</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1 shrink-0">
+              <span data-design-text-token="label-sm" class="rounded-full bg-primary-container border border-primary/30 px-2 py-0.5 font-label text-label-sm text-on-primary-container whitespace-nowrap">Sobra R$ 86</span>
+              <button type="button" aria-label="Opções de Moto" class="w-7 h-7 rounded-md flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+                <span class="material-symbols-outlined text-title-sm" aria-hidden="true">more_horiz</span>
+              </button>
+            </div>
+          </header>
+
+          <!-- Linha 2: Valor grande + Raio-X | Subtítulo + Barra -->
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-baseline justify-between gap-2">
+              <span data-privacy-value="R$ 253,79" data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">R$ 253,79</span>
+              <a href="#raio-x-moto" data-design-text-token="label-sm" class="font-label text-label-sm text-primary hover:underline whitespace-nowrap">Raio-X ›</a>
+            </div>
+            <span data-privacy-value="Previsto R$ 167,54 · Pago R$ 146,21" data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">Previsto R$ 167,54 · Pago R$ 146,21</span>
+            <div class="w-full h-1 rounded-full bg-surface-container-high overflow-hidden">
+              <div style="width: 65%;" class="h-full rounded-full bg-primary"></div>
+            </div>
+          </div>
+
+          <!-- Linha 3: APENAS 2 botões compactos lado a lado -->
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" class="h-9 rounded-md bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-md flex items-center justify-center hover:bg-primary/20 transition-colors">
+              + Abastecer
+            </button>
+            <button type="button" class="h-9 rounded-md bg-error-container border border-error/30 text-on-error-container font-label text-label-md flex items-center justify-center hover:bg-error/20 transition-colors">
+              - Gastar
+            </button>
+          </div>
+        </article>
+
+        <!-- CARD 3: ARQUÉTIPO BOX MENSAL (Aluguel) -->
+        <article style="background-image: linear-gradient(180deg, rgba(16, 185, 129, 0.08) 0%, rgba(20, 27, 38, 0) 45%);" class="rounded-xl bg-surface-container border border-outline p-3.5 flex flex-col gap-3">
+          <header class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-8 h-8 rounded-md bg-primary-container flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-title-sm text-primary" aria-hidden="true">home</span>
+              </div>
+              <div class="flex flex-col min-w-0">
+                <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface leading-tight">Aluguel</h2>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Mensal · Contas Fixas · Santander</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-1 shrink-0">
+              <span data-design-text-token="label-sm" class="rounded-full bg-primary-container border border-primary/30 px-2 py-0.5 font-label text-label-sm text-on-primary-container whitespace-nowrap">100% livre</span>
+              <button type="button" aria-label="Opções de Aluguel" class="w-7 h-7 rounded-md flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high">
+                <span class="material-symbols-outlined text-title-sm" aria-hidden="true">more_horiz</span>
+              </button>
+            </div>
+          </header>
+
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-baseline justify-between gap-2">
+              <span data-privacy-value="R$ 1.150,00" data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">R$ 1.150,00</span>
+              <a href="#raio-x-aluguel" data-design-text-token="label-sm" class="font-label text-label-sm text-primary hover:underline whitespace-nowrap">Raio-X ›</a>
+            </div>
+            <span data-privacy-value="Provisionado R$ 1.150 · Pago R$ 0" data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">Provisionado R$ 1.150 · Pago R$ 0</span>
+            <div class="w-full h-1 rounded-full bg-surface-container-high overflow-hidden">
+              <div style="width: 100%;" class="h-full rounded-full bg-primary"></div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" class="h-9 rounded-md bg-primary-container border border-primary/30 text-on-primary-container font-label text-label-md flex items-center justify-center hover:bg-primary/20 transition-colors">
+              + Abastecer
+            </button>
+            <button type="button" class="h-9 rounded-md bg-error-container border border-error/30 text-on-error-container font-label text-label-md flex items-center justify-center hover:bg-error/20 transition-colors">
+              - Gastar
+            </button>
+          </div>
+        </article>
+
+        <!-- SEÇÃO 3 — METAS & DÍVIDAS -->
+        <div class="flex items-center justify-between gap-2 pt-4">
+          <div class="flex items-center gap-2 min-w-0">
+            <span style="color: #A78BFA;" class="material-symbols-outlined text-title-sm shrink-0" aria-hidden="true">track_changes</span>
+            <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Metas &amp; Dívidas</h2>
+            <span data-design-text-token="label-sm" class="rounded-full bg-surface-container-high px-2 py-0.5 font-label text-label-sm text-on-surface-variant tabular-nums">1</span>
+          </div>
+          <span data-privacy-value="R$ 0" data-design-text-token="label-md" style="color: #A78BFA;" class="font-label text-label-md tabular-nums">R$ 0</span>
+        </div>
+
+        <!-- CARD 4: ARQUÉTIPO DÍVIDA / META ACUMULATIVA (Dívida com a Família) -->
+        <article style="background-image: linear-gradient(180deg, rgba(245, 158, 11, 0.08) 0%, rgba(20, 27, 38, 0) 45%);" class="rounded-xl bg-surface-container border border-outline p-3.5 flex flex-col gap-3">
+          <!-- Linha 1: Ícone âmbar + Título inteiro sem cortar + Menu -->
+          <header class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-8 h-8 rounded-md bg-secondary-container flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-title-sm text-secondary" aria-hidden="true">person</span>
+              </div>
+              <div class="flex flex-col min-w-0">
+                <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface leading-tight">Dívida com a Família</h3>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Dívida · Metas · Santander</span>
+              </div>
+            </div>
+
+            <button type="button" aria-label="Opções de Dívida com a Família" class="w-7 h-7 rounded-md flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high shrink-0">
+              <span class="material-symbols-outlined text-title-sm" aria-hidden="true">more_horiz</span>
+            </button>
+          </header>
+
+          <!-- Linha 2: Progresso claro (Guardado vs Meta + barra 0% + linha de apoio) -->
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-end justify-between gap-2">
+              <div class="flex flex-col">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Guardado</span>
+                <span data-privacy-value="R$ 0,00" data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">R$ 0,00</span>
+              </div>
+              <div class="flex flex-col items-end">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Meta</span>
+                <span data-privacy-value="R$ 4.750,00" data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums">R$ 4.750,00</span>
+              </div>
+            </div>
+
+            <div class="w-full h-1 rounded-full bg-surface-container-high overflow-hidden">
+              <div style="width: 0%;" class="h-full rounded-full bg-secondary"></div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2">
+              <span data-privacy-value="0% · Faltam R$ 4.750,00" data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">0% · Faltam R$ 4.750,00</span>
+              <a href="#parcelas-familia" data-design-text-token="label-sm" class="font-label text-label-sm text-primary hover:underline whitespace-nowrap">Raio-X · Parcelas ›</a>
+            </div>
+          </div>
+
+          <!-- Linha 3: APENAS 2 botões compactos lado a lado -->
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" class="h-9 rounded-md bg-primary text-on-primary font-label text-label-md flex items-center justify-center hover:opacity-95 transition-opacity">
+              + Guardar
+            </button>
+            <button type="button" class="h-9 rounded-md bg-surface-container-high border border-outline text-on-surface font-label text-label-md flex items-center justify-center gap-1 hover:border-outline-variant transition-colors">
+              <span>Movimentar</span>
+              <span class="material-symbols-outlined text-label-md text-on-surface-variant" aria-hidden="true">expand_more</span>
+            </button>
+          </div>
+        </article>
+
+      </section>
+
+    </main>
+
+    <!-- 5. BARRA DE NAVEGAÇÃO INFERIOR MOBILE UNIFICADA (BOTTOM NAV) -->
+    <nav aria-label="Navegação principal" class="fixed bottom-0 inset-x-0 z-30 max-w-md mx-auto bg-surface-container border-t border-outline px-2 pt-2 pb-3">
+      <div class="grid grid-cols-5 items-end">
+        <a href="../inicio/Inicio.html" class="flex flex-col items-center justify-center gap-1 py-1 text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">home</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Início</span>
+        </a>
+
+        <a href="../contas-cartoes-mobile-lista/ContasCartoesMobileLista.html" class="flex flex-col items-center justify-center gap-1 py-1 text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">credit_card</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Cartões</span>
+        </a>
+
+        <div class="flex flex-col items-center justify-center -mt-6">
+          <button type="button" aria-label="Novo lançamento rápido" class="w-14 h-14 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg shadow-primary/30 ring-4 ring-surface transition-transform duration-state-change ease-state-change hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span class="material-symbols-outlined text-display-lg-mobile" aria-hidden="true">add</span>
+          </button>
+        </div>
+
+        <a href="../calendario-mobile/CalendarioMobile.html" class="flex flex-col items-center justify-center gap-1 py-1 text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">calendar_today</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Calendário</span>
+        </a>
+
+        <a href="#mais" aria-current="page" class="flex flex-col items-center justify-center gap-1 py-1 text-primary">
+          <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">menu</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Mais</span>
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      var privBtn = document.getElementById('box-privacy-btn');
+      var privIcon = document.getElementById('box-privacy-icon');
+      var hiddenMode = false;
+      if (privBtn) {
+        privBtn.addEventListener('click', function () {
+          hiddenMode = !hiddenMode;
+          privIcon.textContent = hiddenMode ? 'visibility_off' : 'visibility';
+          document.querySelectorAll('[data-privacy-value]').forEach(function (el) {
+            el.textContent = hiddenMode ? 'R$ •••' : el.dataset.privacyValue;
+          });
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
