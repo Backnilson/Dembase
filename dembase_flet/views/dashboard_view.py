@@ -1459,8 +1459,16 @@ def construir_dashboard_desktop(
             return wrapper_erro
 
     # ── FAIXA 1: 4 KPIs (sempre no topo — locked) ─────────────────────────────
+    livre_principal_val = float(
+        est.get("livre_real_hoje")
+        if est.get("livre_real_hoje") is not None
+        else (est.get("livre_gastar", 0.0) or 0.0)
+    )
     kpi_strip = build_desktop_kpi_strip(
-        livre_gastar=float(est.get("livre_gastar", 0.0) or 0.0),
+        livre_gastar=livre_principal_val,
+        livre_projetado_mes=est.get("livre_projetado_mes"),
+        subtitulo_prefixo=est.get("subtitulo_prefixo"),
+        livre_gastar_detalhe=est.get("livre_gastar_detalhe"),
         receitas=float(est.get("receitas", 0.0) or 0.0),
         qtd_entradas=int(est.get("qtd_receitas", 0) or 0),
         despesas=float(est.get("despesas", 0.0) or 0.0),
@@ -1702,7 +1710,7 @@ def construir_dashboard_desktop(
     )
 
     caixa_livre_card = build_caixa_livre_prazeres_card(
-        caixa_livre_valor=float(est.get("livre_gastar", 0.0) or 0.0),
+        caixa_livre_valor=livre_principal_val,
         caixa_livre_teto=float(est.get("prazeres_limite", 0.0) or 0.0),
         ja_gasto_valor=float(est.get("prazeres_gasto", 0.0) or 0.0),
         travar_pelo_pior_dia=bool(est.get("travado_pior_dia", False)),
@@ -1877,6 +1885,13 @@ def criar_view_dashboard(
         "error_msg": None,
         "tem_dados": False,
         "livre_gastar": 0.0,
+        "livre_real_hoje": 0.0,
+        "livre_projetado_mes": 0.0,
+        "competencia_tipo": "atual",
+        "competencia_label": "",
+        "competencia_abrev": "",
+        "protegido_texto": "",
+        "livre_gastar_detalhe": {},
         "receitas": 0.0,
         "despesas": 0.0,
         "faturas": 0.0,
@@ -1895,6 +1910,23 @@ def criar_view_dashboard(
         "dividas_pago": 0.0,
         "plano_ondas": {},
     }
+
+    def _abrir_modal_livre_gastar(_=None):
+        from views.widgets.livre_gastar_modal import abrir_modal_livre_gastar
+
+        estado_ref = estado_home_mobile if mobile else estado_home_desktop
+        if bool(estado_ref.get("carregando", False)):
+            return
+        dados_modal = estado_ref.get("livre_gastar_detalhe")
+        if not isinstance(dados_modal, dict) or not dados_modal:
+            dados_modal = estado_ref
+        abrir_modal_livre_gastar(
+            page,
+            dados_modal,
+            privacy_hidden=storage.obter_modo_privacidade(page),
+            mobile=mobile,
+            on_abrir_painel_sobra=(None if mobile else (lambda: painel_sobra.alternar_expansao())),
+        )
 
     def _abrir_fatura_mobile(cartao_id: str | None = None):
         if cartao_id:
@@ -1928,6 +1960,11 @@ def criar_view_dashboard(
 
         def _toggle_priv(_=None):
             storage.alternar_modo_privacidade(page)
+            try:
+                from views.shell_view import sincronizar_shell_privacidade
+                sincronizar_shell_privacidade(page)
+            except Exception:
+                pass
             _renderizar_home_mobile()
 
         def _abrir_mgr(_=None):
@@ -1970,7 +2007,8 @@ def criar_view_dashboard(
             "privacidade_oculta": priv_oculta,
             "on_toggle_privacidade": _toggle_priv,
             "on_open_manager": _abrir_mgr,
-            "on_tap_protegido": lambda _: ir_hub_relatorios(page),
+            "on_tap_livre": _abrir_modal_livre_gastar,
+            "on_tap_protegido": _abrir_modal_livre_gastar,
             "on_tap_entradas": lambda _: ir_relatorio_lancamentos(page, tipo="Receita", origem="dashboard"),
             "on_tap_saidas": lambda _: ir_relatorio_lancamentos(page, tipo="Despesa", origem="dashboard"),
             "on_tap_faturas": lambda _: ir_cartoes(page),
@@ -2024,7 +2062,13 @@ def criar_view_dashboard(
         "ano": ano_sel[0],
         "mes_nome_lower": "",
         "livre_gastar": 0.0,
+        "livre_real_hoje": 0.0,
+        "livre_projetado_mes": 0.0,
+        "competencia_tipo": "atual",
+        "competencia_label": "",
+        "competencia_abrev": "",
         "protegido_texto": "Protegido · contas fixas reservadas",
+        "livre_gastar_detalhe": {},
         "travado_pior_dia": False,
         "tem_armadilha_fluxo": False,
         "teto_seguro": 0.0,
@@ -2136,7 +2180,7 @@ def criar_view_dashboard(
 
         cbs_desk = {
             "on_retry": lambda _=None: carregar(inicial=False, force_refresh=True),
-            "on_click_livre": lambda _=None: painel_sobra.alternar_expansao(),
+            "on_click_livre": _abrir_modal_livre_gastar,
             "on_click_receitas": lambda _=None: ir_relatorio_lancamentos(page, tipo="Receita", origem="dashboard"),
             "on_click_despesas": lambda _=None: ir_relatorio_lancamentos(page, tipo="Despesa", origem="dashboard"),
             "on_click_faturas": lambda _=None: ir_cartoes(page),
@@ -2879,7 +2923,15 @@ def criar_view_dashboard(
 
         def _ao_trocar_modo_saldo_dashboard(novo_modo: str = None):
             m_modo = novo_modo or storage.obter_modo_saldo_calendario(page)
-            s_c = float(pacote_cal_efetivo.get("saldo_contas_consolidado") or snap.saldo_contas or 0.0)
+            s_c = float(
+                overview.get("saldo_contas")
+                if overview.get("saldo_contas") is not None
+                else (
+                    snap.saldo_contas
+                    if getattr(snap, "saldo_contas", None) is not None
+                    else (pacote_cal_efetivo.get("saldo_contas_consolidado") or 0.0)
+                )
+            )
             db.recalcular_modo_calendario(pacote_cal_efetivo, m_modo, saldo_contas=s_c)
             p_flx = pacote_cal_efetivo.get("protecao_fluxo") if isinstance(pacote_cal_efetivo, dict) else None
             painel_sobra.atualizar_periodo(
@@ -2890,6 +2942,7 @@ def criar_view_dashboard(
                 protecao_fluxo=p_flx,
                 dias_fluxo=pacote_cal_efetivo.get("dias") if isinstance(pacote_cal_efetivo, dict) else None,
                 acumulados_por_dia=pacote_cal_efetivo.get("acumulados_por_dia") if isinstance(pacote_cal_efetivo, dict) else None,
+                plano_ondas=None,
             )
             if not mobile:
                 dados_sobra_upd = {}
@@ -2915,6 +2968,52 @@ def criar_view_dashboard(
                     on_tap_fatura=_abrir_fatura_mobile,
                     on_tap_conta=lambda _: navegar(page, "/calendario"),
                 )
+                try:
+                    from core.livre_gastar import calcular_livre_para_gastar
+
+                    demboxes_fat_upd: list[dict] = []
+                    if isinstance(r_cart, dict) and isinstance(r_cart.get("demboxes_fatura"), list):
+                        demboxes_fat_upd = list(r_cart["demboxes_fatura"])
+                    elif est_upd.get("faturas_todas_abertas"):
+                        fn_bf = getattr(db, "listar_boxes_fatura", None)
+                        if callable(fn_bf) and (
+                            getattr(fn_bf, "__module__", "") != "services.supabase_client"
+                            or db.usuario_atual() is not None
+                        ):
+                            try:
+                                demboxes_fat_upd = list(fn_bf(mes_ref=m, ano_ref=a) or [])
+                            except Exception:
+                                demboxes_fat_upd = []
+
+                    res_livre_upd = calcular_livre_para_gastar(
+                        mes=m,
+                        ano=a,
+                        data_inicio=di,
+                        data_fim=df,
+                        saldo_contas_real=s_c,
+                        dados_sobra=dados_sobra_upd,
+                        overview=overview,
+                        transacoes_periodo=list(getattr(snap, "transacoes_periodo", None) or []),
+                        faturas_abertas=list(est_upd.get("faturas_todas_abertas") or []),
+                        demboxes_fatura=demboxes_fat_upd,
+                        potes=list(est_upd.get("potes") or []),
+                        faturas_total_mes=float(est_upd.get("faturas_abertas", 0.0) or 0.0),
+                        eh_mes_fechado=bool(dados_sobra_upd.get("eh_mes_fechado", False)),
+                    )
+                    est_upd["livre_gastar"] = res_livre_upd.livre_real_hoje
+                    est_upd["livre_real_hoje"] = res_livre_upd.livre_real_hoje
+                    est_upd["livre_projetado_mes"] = res_livre_upd.livre_projetado_mes
+                    est_upd["competencia_tipo"] = res_livre_upd.competencia_tipo
+                    est_upd["competencia_label"] = res_livre_upd.competencia_label
+                    est_upd["competencia_abrev"] = res_livre_upd.competencia_abrev
+                    est_upd["subtitulo_prefixo"] = res_livre_upd.subtitulo_prefixo
+                    est_upd["protegido_texto"] = res_livre_upd.protegido_texto
+                    est_upd["travado_pior_dia"] = bool(
+                        res_livre_upd.secao_projecao_mes.get("travado_pior_dia", False)
+                    )
+                    est_upd["livre_gastar_detalhe"] = res_livre_upd.to_dict()
+                except Exception as ex_lg:
+                    print(f"[DashboardView] Aviso ao recalcular livre_para_gastar: {ex_lg}")
                 est_upd["carregando"] = False
                 est_upd["error_msg"] = None
                 est_upd["tem_dados"] = True
@@ -2943,25 +3042,6 @@ def criar_view_dashboard(
             )
             if r_potes_ui.get("potes"):
                 novo_estado_d["potes"] = list(r_potes_ui["potes"])
-            try:
-                dados_sobra_d = painel_sobra.obter_dados_atuais() or {}
-                if dados_sobra_d:
-                    if dados_sobra_d.get("em_deficit"):
-                        def_v = float(dados_sobra_d.get("deficit", 0.0) or 0.0)
-                        livre_d = -abs(def_v) if def_v > 0.005 else round(rec - desp, 2)
-                    elif "valor_livre_culpa" in dados_sobra_d:
-                        livre_d = float(dados_sobra_d.get("valor_livre_culpa") or 0.0)
-                    else:
-                        livre_d = float(novo_estado_d.get("livre_gastar", 0.0) or 0.0)
-                    novo_estado_d["livre_gastar"] = round(livre_d, 2)
-                    if "teto_seguro_gasto" in dados_sobra_d:
-                        novo_estado_d["teto_seguro"] = round(float(dados_sobra_d.get("teto_seguro_gasto") or 0.0), 2)
-                    if "tem_armadilha_fluxo" in dados_sobra_d:
-                        novo_estado_d["tem_armadilha_fluxo"] = bool(dados_sobra_d.get("tem_armadilha_fluxo"))
-                    if "travar_pelo_teto_seguro" in dados_sobra_d:
-                        novo_estado_d["travado_pior_dia"] = bool(dados_sobra_d.get("travar_pelo_teto_seguro"))
-            except Exception:
-                pass
             novo_estado_d["carregando"] = False
             novo_estado_d["error_msg"] = None
             novo_estado_d["tem_dados"] = True

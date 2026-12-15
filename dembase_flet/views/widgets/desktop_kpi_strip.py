@@ -30,6 +30,10 @@ from core.theme import (
     borda,
     pad,
 )
+from views.widgets.livre_gastar_modal import (
+    construir_subtitulo_livre_gastar,
+    formatar_moeda_livre,
+)
 
 MASCARA_PRIVACIDADE = "R$ ••••"
 
@@ -113,12 +117,7 @@ def _valor_seguro(valor: Any) -> float:
 
 
 def _fmt_moeda(valor: Any, privacy_hidden: bool) -> str:
-    if privacy_hidden:
-        return MASCARA_PRIVACIDADE
-    v = _valor_seguro(valor)
-    if v < -0.005:
-        return f"-{formatar_moeda(abs(v))}"
-    return formatar_moeda(v)
+    return formatar_moeda_livre(valor, privacy_hidden=privacy_hidden, mascara=MASCARA_PRIVACIDADE)
 
 
 def _sombra_card(is_dark: bool) -> ft.BoxShadow | None:
@@ -155,6 +154,9 @@ def _invocar(cb: Callable | None, e: Any) -> None:
 def build_desktop_kpi_strip(
     *,
     livre_gastar: float = 0.0,
+    livre_projetado_mes: float | None = None,
+    subtitulo_prefixo: str | None = None,
+    livre_gastar_detalhe: dict[str, Any] | None = None,
     receitas: float = 0.0,
     qtd_entradas: int = 0,
     despesas: float = 0.0,
@@ -227,9 +229,22 @@ def build_desktop_kpi_strip(
         ),
     )
 
+    subtitulo_livre, subtitulo_negativo = construir_subtitulo_livre_gastar(
+        livre_projetado_mes=livre_projetado_mes,
+        subtitulo_prefixo=subtitulo_prefixo,
+        livre_gastar_detalhe=livre_gastar_detalhe,
+        protegido_texto=protegido_texto,
+        privacy_hidden=privacy_hidden,
+        fallback_legado="Protegido · contas fixas reservadas",
+    )
+    tem_proj_explicita = (
+        livre_projetado_mes is not None
+        or (isinstance(livre_gastar_detalhe, dict) and "livre_projetado_mes" in livre_gastar_detalhe)
+    )
+
     cor_valor_livre = tk["ERROR"] if (not privacy_hidden and v_livre < -0.005) else tk["TEXT_PRIMARY"]
     cor_rodape_livre = tk["PRIMARY"] if is_dark else tk["ON_PRIMARY_CONTAINER"]
-    if not privacy_hidden and v_livre < -0.005:
+    if subtitulo_negativo or ((not tem_proj_explicita) and (not privacy_hidden) and v_livre < -0.005):
         cor_rodape_livre = tk["ERROR"]
 
     valor_livre_ctrl: ft.Control = (
@@ -253,7 +268,7 @@ def build_desktop_kpi_strip(
                 skeleton_box(tk, width=14, height=14, border_radius=RADIUS_FULL, is_dark=is_dark),
                 ft.Text(
                     "Carregando...",
-                    size=12,
+                    size=11.5,
                     color=tk["TEXT_MUTED"],
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
@@ -272,8 +287,8 @@ def build_desktop_kpi_strip(
                     color=cor_rodape_livre,
                 ),
                 ft.Text(
-                    str(protegido_texto or "Protegido · contas fixas reservadas"),
-                    size=12,
+                    subtitulo_livre,
+                    size=11.5,
                     color=cor_rodape_livre,
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
@@ -293,7 +308,7 @@ def build_desktop_kpi_strip(
         padding=pad(all_=GUTTER_LG),
         ink=(not is_loading) and callable(on_click_livre),
         on_click=(lambda e: _invocar(on_click_livre, e)) if ((not is_loading) and callable(on_click_livre)) else None,
-        tooltip="Ver detalhes de Caixa Livre e blindagem do Pior Dia" if ((not is_loading) and callable(on_click_livre)) else None,
+        tooltip="Ver detalhes de Livre para gastar (Hoje e Projeção do Mês)" if ((not is_loading) and callable(on_click_livre)) else None,
         content=ft.Column(
             spacing=GUTTER_SM,
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,

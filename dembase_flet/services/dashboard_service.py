@@ -39,6 +39,7 @@ from typing import Any, Callable, Optional
 from core import potes as P
 from core import security as _sec
 from core import storage
+from core.livre_gastar import calcular_livre_para_gastar
 from core.constants import (
     MESES_NOMES,
     formatar_data_br,
@@ -967,6 +968,7 @@ def _calcular_dados_sobra_puro(
     travar_pelo_teto_seguro: bool = True,
     potes: list[dict[str, Any]] | None = None,
     piso_custos_fixos: float = 1150.0,
+    potes_liberados: set[int] | None = None,
     gastos_mes_anterior: dict | None = None,
     media_3m_dia_a_dia: float = 0.0,
     dia_a_dia_teto_manual: float | None = None,
@@ -998,6 +1000,7 @@ def _calcular_dados_sobra_puro(
             slider_pct_investimento=pct_inv,
             protecao_fluxo=pf_valido,
             travar_pelo_teto_seguro=travar_pelo_teto_seguro,
+            potes_liberados=potes_liberados,
             gastos_mes_anterior=gastos_mes_anterior,
             media_3m_dia_a_dia=media_3m_dia_a_dia,
             dia_a_dia_teto_manual=dia_a_dia_teto_manual,
@@ -1052,6 +1055,7 @@ def _calcular_dados_sobra_puro(
             "proxima_entrada_data": b["proxima_entrada_data"],
             "proxima_entrada_valor": b["proxima_entrada_valor"],
             "travar_pelo_teto_seguro": bool(travar_pelo_teto_seguro),
+            "origem_trava": b.get("origem_trava", "livre"),
             "potes_atualizados": res_unif["potes"],
             "soma_percentuais": res_unif["soma_percentuais"],
             "eh_mes_fechado": res_unif.get("eh_mes_fechado", False),
@@ -1308,14 +1312,21 @@ class DashboardSnapshot:
     faturas_abertas: float = 0.0
     qtd_cartoes: int = 0
 
-    # Caixa Livre / Pior Dia / Teto Seguro / Sobra
+    # Caixa Livre / Pior Dia / Teto Seguro / Sobra (Fonte Única PC == Mobile)
     livre_gastar: float = 0.0
+    livre_real_hoje: float = 0.0
+    livre_projetado_mes: float = 0.0
+    competencia_tipo: str = "atual"
+    competencia_label: str = ""
+    competencia_abrev: str = ""
+    subtitulo_prefixo: str = "Com pendentes:"
     teto_seguro: float = 0.0
     menor_saldo_futuro: float = 0.0
     sobra_falsa_travada: float = 0.0
     tem_armadilha_fluxo: bool = False
     travado_pior_dia: bool = False
-    protegido_texto: str = "Protegido · contas fixas reservadas"
+    protegido_texto: str = "Com pendentes: R$ 0,00 ›"
+    livre_gastar_detalhe: dict[str, Any] = field(default_factory=dict)
     sugestao_guardar_pct: float = 50.0
     meta_liberdade_guardado: float = 0.0
     meta_liberdade_alvo: float = 0.0
@@ -1391,10 +1402,17 @@ class DashboardSnapshot:
             "ano": self.ano,
             "mes_nome_lower": self.mes_nome_lower,
             "livre_gastar": self.livre_gastar,
+            "livre_real_hoje": self.livre_real_hoje,
+            "livre_projetado_mes": self.livre_projetado_mes,
+            "competencia_tipo": self.competencia_tipo,
+            "competencia_label": self.competencia_label,
+            "competencia_abrev": self.competencia_abrev,
+            "subtitulo_prefixo": self.subtitulo_prefixo,
             "protegido_texto": self.protegido_texto,
             "travado_pior_dia": self.travado_pior_dia,
             "tem_armadilha_fluxo": self.tem_armadilha_fluxo,
             "teto_seguro": self.teto_seguro,
+            "livre_gastar_detalhe": copy.deepcopy(self.livre_gastar_detalhe),
             "sugestao_guardar_pct": self.sugestao_guardar_pct,
             "receitas": self.receitas,
             "qtd_receitas": self.qtd_entradas,
@@ -1464,6 +1482,17 @@ class DashboardSnapshot:
             "is_loading": False,
             "error_msg": self.error_msg,
             "livre_gastar": self.livre_gastar,
+            "livre_real_hoje": self.livre_real_hoje,
+            "livre_projetado_mes": self.livre_projetado_mes,
+            "competencia_tipo": self.competencia_tipo,
+            "competencia_label": self.competencia_label,
+            "competencia_abrev": self.competencia_abrev,
+            "subtitulo_prefixo": self.subtitulo_prefixo,
+            "protegido_texto": self.protegido_texto,
+            "travado_pior_dia": self.travado_pior_dia,
+            "tem_armadilha_fluxo": self.tem_armadilha_fluxo,
+            "teto_seguro": self.teto_seguro,
+            "livre_gastar_detalhe": copy.deepcopy(self.livre_gastar_detalhe),
             "receitas": self.receitas,
             "despesas": self.despesas,
             "faturas": self.faturas_abertas,
@@ -1858,7 +1887,16 @@ def get_dashboard_snapshot(
         pct_inv_pref = (
             float(pct_investimento)
             if pct_investimento is not None
-            else (storage.obter_percentual_sobra_investimento(page, 50.0) if page is not None else 50.0)
+            else (storage.obter_percentual_sobra_investimento(page, 50.0, mes=m, ano=a) if page is not None else 50.0)
+        )
+        potes_lib_sess: set[int] | None = (
+            storage.obter_potes_liberados(page, m, a) if page is not None else None
+        )
+        dia_a_dia_teto_sess: float | None = (
+            storage.obter_dia_a_dia_teto_manual(page, m, a) if page is not None else None
+        )
+        modos_potes_sess: dict[str, Any] = (
+            storage.obter_modos_potes_mes(page, m, a) if page is not None else {}
         )
 
         # 1. Cache Hit instantâneo (0 queries ao banco)
@@ -1972,14 +2010,20 @@ def get_dashboard_snapshot(
         rec = round(_num(overview.get("receitas")), 2)
         desp = round(_num(overview.get("despesas")), 2)
         saldo = round(rec - desp, 2)
-        saldo_contas = round(
-            _num(
-                overview.get("saldo_contas")
-                if overview.get("saldo_contas") is not None
-                else pacote_cal.get("saldo_contas_consolidado", 0.0)
-            ),
-            2,
-        )
+        saldo_contas_raw = overview.get("saldo_contas")
+        if saldo_contas_raw is None:
+            saldo_contas_raw = pacote_cal.get("saldo_contas_consolidado")
+        if saldo_contas_raw is None:
+            try:
+                fn_sc = getattr(db, "obter_saldo_consolidado_contas", None)
+                if callable(fn_sc) and (
+                    getattr(fn_sc, "__module__", "") != "services.supabase_client"
+                    or db.usuario_atual() is not None
+                ):
+                    saldo_contas_raw = fn_sc()
+            except Exception:
+                saldo_contas_raw = 0.0
+        saldo_contas = round(_num(saldo_contas_raw, 0.0), 2)
 
         # 4. CONSISTÊNCIA ÚNICA: se há receitas/despesas mas o calendário veio vazio/falhou,
         #    reconstrói o calendário e transações a partir de UMA busca em `listar_lancamentos`.
@@ -2098,9 +2142,26 @@ def get_dashboard_snapshot(
             }
 
         cfg_din = resumo_potes_efetivo.get("config_dinamica") if isinstance(resumo_potes_efetivo.get("config_dinamica"), dict) else {}
-        pct_inv_ef = _num(
-            cfg_din.get("pct_investimento") if cfg_din.get("pct_investimento") is not None else pct_inv_pref,
-            50.0,
+        if pct_investimento is not None:
+            pct_inv_ef = _num(pct_investimento, 50.0)
+        elif cfg_din.get("pct_investimento") is not None:
+            pct_inv_ef = _num(cfg_din.get("pct_investimento"), 50.0)
+        else:
+            pct_inv_ef = _num(pct_inv_pref, 50.0)
+
+        dia_a_dia_teto_ef = (
+            dia_a_dia_teto_sess
+            if dia_a_dia_teto_sess is not None
+            else cfg_din.get("dia_a_dia_teto_manual")
+        )
+        modos_potes_ef = (
+            dict(modos_potes_sess)
+            if isinstance(modos_potes_sess, dict) and modos_potes_sess
+            else (
+                dict(cfg_din.get("modos_potes"))
+                if isinstance(cfg_din.get("modos_potes"), dict)
+                else None
+            )
         )
         eh_mes_fechado = bool(resumo_potes_efetivo.get("eh_mes_fechado", False))
 
@@ -2122,6 +2183,8 @@ def get_dashboard_snapshot(
                 logger.warning("[DashboardService] Aviso ao calcular plano de ondas: %s", ex_ond)
                 plano_ondas_efetivo = {}
 
+        # Paridade absoluta PC == Mobile: `dados_sobra` NUNCA varia por `include_mobile_extras`
+        # (nunca permite que `plano_ondas` do Mobile desbloqueie silenciosamente o Pior Dia).
         dados_sobra = _calcular_dados_sobra_puro(
             receitas=rec,
             despesas=desp,
@@ -2130,12 +2193,13 @@ def get_dashboard_snapshot(
             travar_pelo_teto_seguro=travar_pior,
             potes=resumo_potes_efetivo.get("potes"),
             piso_custos_fixos=piso_f,
+            potes_liberados=potes_lib_sess,
             gastos_mes_anterior=resumo_potes_efetivo.get("gastos_mes_anterior"),
             media_3m_dia_a_dia=_num(resumo_potes_efetivo.get("media_3m_dia_a_dia", 0.0)),
-            dia_a_dia_teto_manual=cfg_din.get("dia_a_dia_teto_manual"),
-            modos_potes=cfg_din.get("modos_potes"),
+            dia_a_dia_teto_manual=dia_a_dia_teto_ef,
+            modos_potes=modos_potes_ef,
             eh_mes_fechado=eh_mes_fechado,
-            plano_ondas=plano_ondas_efetivo if plano_ondas_efetivo else None,
+            plano_ondas=None,
         )
 
         # Mescla 6 Potes preservando gasto real e qtd_transacoes (Regra 7.2)
@@ -2231,30 +2295,69 @@ def get_dashboard_snapshot(
             )
             qtd_desp = 1
 
-        # 10. Derivação final de todos os cards (Livre, Faturas, DemBoxes, Transações Recentes)
-        if dados_sobra.get("em_deficit"):
-            def_v = _num(dados_sobra.get("deficit"))
-            livre_v = -abs(def_v) if def_v > 0.005 else saldo
-        elif "valor_livre_culpa" in dados_sobra:
-            livre_v = _num(dados_sobra.get("valor_livre_culpa"))
-        else:
-            livre_v = saldo
-        livre_v = round(livre_v, 2)
+        # 10. Derivação final de todos os cards (Faturas, DemBoxes, Livre Unificado PC == Mobile, Recentes)
+        hoje_d = normalizar_data_segura(hoje_ref) or _hoje_padrao()
+        faturas_val = _calcular_total_faturas(
+            overview, r_cart, pacote_cal, mes=m, ano=a, data_ini=di, data_fim=df
+        )
+        faturas_info = _extrair_faturas_contas_desktop(
+            r_cart,
+            pacote_cal,
+            mes=m,
+            ano=a,
+            data_ini=di,
+            data_fim=df,
+            hoje_dt=hoje_d,
+        )
 
-        tem_armadilha = bool(dados_sobra.get("tem_armadilha_fluxo", False))
-        travado_pd = bool(dados_sobra.get("travar_pelo_teto_seguro", travar_pior))
-        teto_seg = round(_num(dados_sobra.get("teto_seguro_gasto", max(0.0, livre_v))), 2)
-        menor_saldo_f = round(_num(dados_sobra.get("menor_saldo_futuro", livre_v)), 2)
-        sobra_falsa_tr = round(_num(dados_sobra.get("sobra_falsa_travada", 0.0)), 2)
-
-        if livre_v < -0.005:
-            protegido_sub = "Déficit no período · revise saídas"
-        elif tem_armadilha and travado_pd:
-            protegido_sub = f"Travado pelo Pior Dia · Teto {formatar_moeda(teto_seg)}"
-        else:
-            protegido_sub = "Protegido · contas fixas reservadas"
+        # DemBoxes de Fatura (Migration 053: evita descontar 2x valor já reservado no Box Fatura)
+        demboxes_fatura_efetivo: list[dict[str, Any]] = []
+        if isinstance(r_caixinhas, dict) and isinstance(r_caixinhas.get("demboxes_fatura"), list):
+            demboxes_fatura_efetivo = list(r_caixinhas["demboxes_fatura"])
+        elif isinstance(r_cart, dict) and isinstance(r_cart.get("demboxes_fatura"), list):
+            demboxes_fatura_efetivo = list(r_cart["demboxes_fatura"])
+        elif faturas_info["abertas"]:
+            try:
+                fn_bf = getattr(db, "listar_boxes_fatura", None)
+                if callable(fn_bf) and (
+                    getattr(fn_bf, "__module__", "") != "services.supabase_client"
+                    or db.usuario_atual() is not None
+                ):
+                    demboxes_fatura_efetivo = list(fn_bf(mes_ref=m, ano_ref=a) or [])
+            except Exception as ex_bf:
+                logger.warning("[DashboardService] Aviso ao carregar DemBoxes de Fatura: %s", ex_bf)
+                demboxes_fatura_efetivo = []
 
         potes_lista = potes_resumo_ui.get("potes") or []
+        res_livre = calcular_livre_para_gastar(
+            mes=m,
+            ano=a,
+            data_inicio=di,
+            data_fim=df,
+            saldo_contas_real=saldo_contas,
+            dados_sobra=dados_sobra,
+            overview=overview,
+            transacoes_periodo=transacoes_periodo,
+            faturas_abertas=faturas_info["abertas"],
+            demboxes_fatura=demboxes_fatura_efetivo,
+            potes=potes_lista,
+            faturas_total_mes=faturas_val,
+            hoje=hoje_d,
+            eh_mes_fechado=eh_mes_fechado,
+        )
+
+        livre_real_v = res_livre.livre_real_hoje
+        livre_proj_v = res_livre.livre_projetado_mes
+        livre_v = livre_real_v
+        protegido_sub = res_livre.protegido_texto
+        livre_detalhe_dict = res_livre.to_dict()
+
+        tem_armadilha = bool(dados_sobra.get("tem_armadilha_fluxo", False))
+        travado_pd = bool(res_livre.secao_projecao_mes.get("travado_pior_dia", False))
+        teto_seg = round(_num(dados_sobra.get("teto_seguro_gasto", max(0.0, livre_proj_v))), 2)
+        menor_saldo_f = round(_num(dados_sobra.get("menor_saldo_futuro", livre_proj_v)), 2)
+        sobra_falsa_tr = round(_num(dados_sobra.get("sobra_falsa_travada", 0.0)), 2)
+
         gasto_p6 = prev_p6 = gasto_p4 = prev_p4 = 0.0
         for p in potes_lista:
             try:
@@ -2279,19 +2382,6 @@ def get_dashboard_snapshot(
             2,
         )
 
-        hoje_d = normalizar_data_segura(hoje_ref) or _hoje_padrao()
-        faturas_val = _calcular_total_faturas(
-            overview, r_cart, pacote_cal, mes=m, ano=a, data_ini=di, data_fim=df
-        )
-        faturas_info = _extrair_faturas_contas_desktop(
-            r_cart,
-            pacote_cal,
-            mes=m,
-            ano=a,
-            data_ini=di,
-            data_fim=df,
-            hoje_dt=hoje_d,
-        )
         demboxes_info = _extrair_demboxes(r_caixinhas, potes_resumo_ui)
         transacoes_rec = extrair_transacoes_recentes(
             transacoes_periodo,
@@ -2334,17 +2424,24 @@ def get_dashboard_snapshot(
             faturas_abertas=faturas_val,
             qtd_cartoes=int(faturas_info["qtd_cartoes"]),
             livre_gastar=livre_v,
+            livre_real_hoje=livre_real_v,
+            livre_projetado_mes=livre_proj_v,
+            competencia_tipo=res_livre.competencia_tipo,
+            competencia_label=res_livre.competencia_label,
+            competencia_abrev=res_livre.competencia_abrev,
+            subtitulo_prefixo=res_livre.subtitulo_prefixo,
             teto_seguro=teto_seg,
             menor_saldo_futuro=menor_saldo_f,
             sobra_falsa_travada=sobra_falsa_tr,
             tem_armadilha_fluxo=tem_armadilha,
             travado_pior_dia=travado_pd,
             protegido_texto=protegido_sub,
+            livre_gastar_detalhe=livre_detalhe_dict,
             sugestao_guardar_pct=round(_num(dados_sobra.get("pct_investimento", 50.0)), 1),
             meta_liberdade_guardado=guardado_lib,
             meta_liberdade_alvo=meta_lib,
             prazeres_gasto=round(gasto_p4, 2),
-            prazeres_limite=round(prev_p4 if prev_p4 > 0.005 else max(0.0, livre_v), 2),
+            prazeres_limite=round(prev_p4 if prev_p4 > 0.005 else max(0.0, livre_proj_v), 2),
             dados_sobra=dados_sobra,
             protecao_fluxo=prot_fluxo_efetivo or {},
             overview=overview_norm,

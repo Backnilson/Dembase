@@ -737,11 +737,17 @@ def build_caixa_livre_prazeres_card(
     else:
         pct_disp = 100.0 if v_livre > 0.005 else 0.0
 
-    cor_barra = tk["ERROR"] if v_livre < -0.005 else tk["PRIMARY"]
-    cor_valor = tk["ERROR"] if v_livre < -0.005 else tk["TEXT_PRIMARY"]
-    badge_bg = tk["ERROR_CONTAINER"] if v_livre < -0.005 else tk["PRIMARY_CONTAINER"]
-    badge_fg = tk["ON_ERROR_CONTAINER"] if v_livre < -0.005 else tk["ON_PRIMARY_CONTAINER"]
-    badge_txt = "Em déficit" if v_livre < -0.005 else f"{pct_disp:.0f}% disponível"
+    eh_negativo_visivel = (not privacy_hidden) and (v_livre < -0.005)
+    cor_barra = tk["ERROR"] if eh_negativo_visivel else tk["PRIMARY"]
+    cor_valor = tk["ERROR"] if eh_negativo_visivel else tk["TEXT_PRIMARY"]
+    badge_bg = tk["ERROR_CONTAINER"] if eh_negativo_visivel else tk["PRIMARY_CONTAINER"]
+    badge_fg = tk["ON_ERROR_CONTAINER"] if eh_negativo_visivel else tk["ON_PRIMARY_CONTAINER"]
+    if privacy_hidden:
+        badge_txt = "•••"
+    elif eh_negativo_visivel:
+        badge_txt = "Em déficit"
+    else:
+        badge_txt = f"{pct_disp:.0f}% disponível"
 
     trava_txt = "Travar pelo Pior Dia: ativo" if travar_pelo_pior_dia else "Travar pelo Pior Dia: livre"
 

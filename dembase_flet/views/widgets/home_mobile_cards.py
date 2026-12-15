@@ -24,6 +24,10 @@ from core.theme import (
     GUTTER_LG,
 )
 from core.constants import formatar_moeda
+from views.widgets.livre_gastar_modal import (
+    construir_subtitulo_livre_gastar,
+    formatar_moeda_livre,
+)
 
 
 def mascarar_valor(valor_formatado: str, oculto: bool, curto: bool = False) -> str:
@@ -116,7 +120,10 @@ def construir_card_hero_e_resumo(ctx: dict[str, Any], tokens: dict[str, Any]) ->
     """
     oculto = bool(ctx.get("privacidade_oculta", False))
     carregando = bool(ctx.get("carregando", False))
-    livre = float(ctx.get("livre_gastar", 0.0) or 0.0)
+    livre_raw = ctx.get("livre_real_hoje")
+    if livre_raw is None:
+        livre_raw = ctx.get("livre_gastar", 0.0)
+    livre = float(livre_raw or 0.0)
     entradas = float(ctx.get("receitas", 0.0) or 0.0)
     saidas = float(ctx.get("despesas", 0.0) or 0.0)
     faturas = float(ctx.get("faturas", 0.0) or 0.0)
@@ -125,6 +132,7 @@ def construir_card_hero_e_resumo(ctx: dict[str, Any], tokens: dict[str, Any]) ->
     on_toggle_priv = ctx.get("on_toggle_privacidade")
     on_open_manager = ctx.get("on_open_manager")
     on_tap_protegido = ctx.get("on_tap_protegido")
+    on_tap_livre = ctx.get("on_tap_livre") or on_tap_protegido
     on_tap_entradas = ctx.get("on_tap_entradas")
     on_tap_saidas = ctx.get("on_tap_saidas")
     on_tap_faturas = ctx.get("on_tap_faturas")
@@ -132,8 +140,22 @@ def construir_card_hero_e_resumo(ctx: dict[str, Any], tokens: dict[str, Any]) ->
     txt_hero_valor = (
         "Carregando..."
         if carregando
-        else mascarar_valor(formatar_moeda(livre), oculto, curto=False)
+        else mascarar_valor(formatar_moeda_livre(livre, privacy_hidden=False), oculto, curto=False)
     )
+
+    subtitulo_livre, subtitulo_negativo = construir_subtitulo_livre_gastar(
+        livre_projetado_mes=ctx.get("livre_projetado_mes"),
+        subtitulo_prefixo=ctx.get("subtitulo_prefixo"),
+        livre_gastar_detalhe=ctx.get("livre_gastar_detalhe"),
+        protegido_texto=ctx.get("protegido_texto"),
+        privacy_hidden=oculto,
+        competencia_tipo=ctx.get("competencia_tipo"),
+        competencia_abrev=ctx.get("competencia_abrev"),
+        fallback_legado="Protegido · contas fixas e meta já reservadas ›",
+    )
+    is_dark_m = bool(tokens.get("IS_DARK", True))
+    cor_verde_sub = tokens["PRIMARY"] if is_dark_m else tokens.get("ON_PRIMARY_CONTAINER", tokens["PRIMARY"])
+    cor_sub_livre = tokens["ERROR"] if subtitulo_negativo else cor_verde_sub
 
     btn_olho = ft.Container(
         width=28,
@@ -179,10 +201,10 @@ def construir_card_hero_e_resumo(ctx: dict[str, Any], tokens: dict[str, Any]) ->
     )
 
     linha_protegido = ft.Container(
-        ink=True,
+        ink=(not carregando) and callable(on_tap_livre),
         border_radius=RADIUS_SM,
         padding=pad(top=2),
-        on_click=on_tap_protegido,
+        on_click=on_tap_livre if (not carregando and callable(on_tap_livre)) else None,
         content=ft.Row(
             spacing=6,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -190,12 +212,12 @@ def construir_card_hero_e_resumo(ctx: dict[str, Any], tokens: dict[str, Any]) ->
                 ft.Icon(
                     ft.Icons.VERIFIED_USER_OUTLINED,
                     size=15,
-                    color=tokens["PRIMARY"],
+                    color=tokens["PRIMARY"] if carregando else cor_sub_livre,
                 ),
                 ft.Text(
-                    "Carregando resumo do período..." if carregando else "Protegido · contas fixas e meta já reservadas ›",
+                    "Carregando resumo do período..." if carregando else subtitulo_livre,
                     size=12,
-                    color=tokens["TEXT_MUTED"],
+                    color=tokens["TEXT_MUTED"] if carregando else cor_sub_livre,
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
                     expand=True,
@@ -205,10 +227,13 @@ def construir_card_hero_e_resumo(ctx: dict[str, Any], tokens: dict[str, Any]) ->
     )
 
     card_hero = ft.Container(
+        data="mobile_card_hero_livre_gastar",
         bgcolor=tokens["SURFACE"],
         border_radius=RADIUS_LG,
         border=borda(1, T.cor_com_opacidade(tokens["PRIMARY"], 0.40)),
         padding=pad(all_=GUTTER_LG),
+        ink=(not carregando) and callable(on_tap_livre),
+        on_click=on_tap_livre if (not carregando and callable(on_tap_livre)) else None,
         content=ft.Column(
             spacing=GUTTER_SM,
             controls=[
@@ -237,7 +262,7 @@ def construir_card_hero_e_resumo(ctx: dict[str, Any], tokens: dict[str, Any]) ->
                     color=(
                         tokens["TEXT_MUTED"]
                         if carregando
-                        else (tokens["ERROR"] if livre < -0.005 else tokens["TEXT_PRIMARY"])
+                        else (tokens["ERROR"] if (not oculto and livre < -0.005) else tokens["TEXT_PRIMARY"])
                     ),
                     max_lines=1,
                     overflow=ft.TextOverflow.ELLIPSIS,
