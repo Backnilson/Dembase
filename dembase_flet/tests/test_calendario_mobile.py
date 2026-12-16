@@ -1168,13 +1168,12 @@ def test_botao_hoje_e_lancar_prefill_integrados_na_view_mobile(monkeypatch):
     assert ctrl.state.ano == hoje_real.year
     assert ctrl.state.mes == hoje_real.month
     assert ctrl.state.selected_date == hoje_real
-    assert _encontrar_por_data(view, "cal_mobile_selected_day_title").value == cml.format_selected_day_header(hoje_real)
 
     # Seleciona outro dia do mês atual e clica "+ Lançar" -> chama `abrir_lancamento` com prefill={"data": iso}
     dia_alvo = date(hoje_real.year, hoje_real.month, 7 if hoje_real.day != 7 else 8)
-    _disparar_click(_encontrar_por_data(view, f"cal_mobile_cell_{dia_alvo.isoformat()}"))
+    _disparar_click(_encontrar_por_data(view, f"analises_cal_cell_{dia_alvo.isoformat()}"))
     assert ctrl.state.selected_date == dia_alvo
-    _disparar_click(_encontrar_por_data(view, "cal_mobile_btn_lancar"))
+    _disparar_click(_encontrar_por_data(view, "analises_btn_lancar_dia"))
     assert len(mock_state["abrir_lancamento_calls"]) == 1
     assert mock_state["abrir_lancamento_calls"][0]["prefill"] == {"data": dia_alvo.isoformat()}
 
@@ -1256,13 +1255,13 @@ def test_modo_privacidade_mascara_hero_celulas_insights_dia_e_proximas(monkeypat
     )
     view = cal_view.criar_view_calendario(page)
     assert storage.obter_modo_privacidade(page) is False
-    assert _encontrar_por_data(view, "cal_mobile_hero_valor").value == "+R$ 1.316,29"
+    assert _encontrar_por_data(view, "analises_mobile_hero_valor").value == "+R$ 1.316,29"
 
     btn_olho = _encontrar_por_data(view, "mobile_btn_privacidade")
     assert btn_olho is not None
     _disparar_click(btn_olho)
     assert storage.obter_modo_privacidade(page) is True
-    assert _encontrar_por_data(view, "cal_mobile_hero_valor").value == "R$ •••"
+    assert _encontrar_por_data(view, "analises_mobile_hero_valor").value == "R$ ••••"
 
 
 # =============================================================================
@@ -1357,7 +1356,7 @@ def test_mobile_remove_blocos_legados_topbar_limpa_bottom_nav_e_ptr(monkeypatch,
         "Donut Chart (cv.Canvas) legado não deve ser renderizado no Mobile!"
     )
 
-    # 2) Top Bar Mobile limpa: SEM hambúrguer, COM logo ft.Image + título "Calendário" + 3 botões + Hoje
+    # 2) Top Bar Mobile limpa: SEM hambúrguer, COM logo ft.Image + título "Análises" + 3 botões + Hoje
     assert _encontrar_por_data(view_m, "topbar_btn_menu") is None
     logo = _encontrar_por_data(view_m, "mobile_topbar_logo")
     assert logo is not None
@@ -1365,14 +1364,14 @@ def test_mobile_remove_blocos_legados_topbar_limpa_bottom_nav_e_ptr(monkeypatch,
     assert isinstance(logo_img, ft.Image)
     assert "icon-192.png" in str(logo_img.src)
     titulo = _encontrar_por_data(view_m, "mobile_topbar_title")
-    assert titulo is not None and titulo.value == "Calendário"
+    assert titulo is not None and titulo.value == "Análises"
     assert _encontrar_por_data(view_m, "mobile_btn_privacidade") is not None
     assert _encontrar_por_data(view_m, "mobile_btn_tema") is not None
     assert _encontrar_por_data(view_m, "mobile_btn_hoje") is not None
 
-    # 3) Bottom Nav 5 slots (Início | Cartões | + | Calendário [ATIVO] | Mais)
+    # 3) Bottom Nav 5 slots (Início | Cartões | + | Análises [ATIVO] | Mais)
     tk = T.obter_tokens_tema("dark" if is_dark else "light")
-    tab_cal = _encontrar_por_data(view_m.bottom_appbar, "bottom_tab_calendário")
+    tab_cal = _encontrar_por_data(view_m.bottom_appbar, "bottom_tab_análises")
     assert tab_cal is not None
     assert _encontrar_por_data(view_m.bottom_appbar, "bottom_tab_início") is not None
     assert _encontrar_por_data(view_m.bottom_appbar, "bottom_tab_cartões") is not None

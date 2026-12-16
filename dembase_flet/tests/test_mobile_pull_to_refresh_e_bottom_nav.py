@@ -229,13 +229,13 @@ def test_bottom_nav_rota_inicio_slots_e_destaque(monkeypatch, is_dark):
         on_refresh=lambda: None,
     )
 
-    assert _extrair_slots_bottom_nav(view) == ["Início", "Cartões", "+", "Calendário", "Relatórios"]
+    assert _extrair_slots_bottom_nav(view) == ["Início", "Cartões", "+", "Análises", "Relatórios"]
     assert view.floating_action_button is not None
     assert getattr(view.floating_action_button, "data", None) == "bottom_fab_novo_lancamento"
 
     tab_ini = _encontrar_por_data(view.bottom_appbar, "bottom_tab_início")
     tab_car = _encontrar_por_data(view.bottom_appbar, "bottom_tab_cartões")
-    tab_cal = _encontrar_por_data(view.bottom_appbar, "bottom_tab_calendário")
+    tab_cal = _encontrar_por_data(view.bottom_appbar, "bottom_tab_análises")
     tab_rel = _encontrar_por_data(view.bottom_appbar, "bottom_tab_relatórios")
     assert all(t is not None for t in (tab_ini, tab_car, tab_cal, tab_rel))
     assert _encontrar_por_data(view.bottom_appbar, "bottom_tab_mais") is None
@@ -253,7 +253,8 @@ def test_bottom_nav_rota_inicio_slots_e_destaque(monkeypatch, is_dark):
         (router.ROTA_CONTAS_CARTOES, "bottom_tab_cartões"),
         (router.ROTA_CONTAS, "bottom_tab_cartões"),
         (router.ROTA_CARTOES, "bottom_tab_cartões"),
-        (router.ROTA_CALENDARIO, "bottom_tab_calendário"),
+        (router.ROTA_ANALISES, "bottom_tab_análises"),
+        (router.ROTA_CALENDARIO, "bottom_tab_análises"),
         (router.ROTA_RELATORIOS, "bottom_tab_mais"),
         (router.ROTA_CAIXINHAS, "bottom_tab_mais"),
         (router.ROTA_ONDAS, "bottom_tab_mais"),
@@ -274,13 +275,13 @@ def test_bottom_nav_rotas_nao_inicio_slots_destaque_e_drawer_mais(
         on_refresh=lambda: None,
     )
 
-    # Slots fixos: Cartões à esquerda do +, Calendário sempre visível, 5º slot = Mais
-    assert _extrair_slots_bottom_nav(view) == ["Início", "Cartões", "+", "Calendário", "Mais"]
+    # Slots fixos: Cartões à esquerda do +, Análises sempre visível, 5º slot = Mais
+    assert _extrair_slots_bottom_nav(view) == ["Início", "Cartões", "+", "Análises", "Mais"]
     assert _encontrar_por_data(view.bottom_appbar, "bottom_tab_relatórios") is None
 
     abas = {
         tid: _encontrar_por_data(view.bottom_appbar, tid)
-        for tid in ("bottom_tab_início", "bottom_tab_cartões", "bottom_tab_calendário", "bottom_tab_mais")
+        for tid in ("bottom_tab_início", "bottom_tab_cartões", "bottom_tab_análises", "bottom_tab_mais")
     }
     assert all(ctrl is not None for ctrl in abas.values())
 
@@ -496,7 +497,7 @@ def test_e2e_anti_gray_box_inicio_e_contas_cartoes_mobile_e_desktop(monkeypatch,
     # 1) Contas & Cartões Mobile (390px) — PTR ativo, Bottom Nav unificada, Anti-Gray-Box limpo
     page_cc_m = _DummyPage(width=390.0, is_dark=is_dark, route=router.ROTA_CONTAS_CARTOES)
     view_cc_m = ccv.criar_view_contas_cartoes(page_cc_m)
-    assert _extrair_slots_bottom_nav(view_cc_m) == ["Início", "Cartões", "+", "Calendário", "Mais"]
+    assert _extrair_slots_bottom_nav(view_cc_m) == ["Início", "Cartões", "+", "Análises", "Mais"]
     ptr_cc = getattr(view_cc_m, "_dembase_pull_to_refresh", None)
     assert isinstance(ptr_cc, MobilePullToRefresh)
     assert ptr_cc.handle_scroll(
@@ -513,7 +514,7 @@ def test_e2e_anti_gray_box_inicio_e_contas_cartoes_mobile_e_desktop(monkeypatch,
     invalidacoes.clear()
     page_home_m = _DummyPage(width=390.0, is_dark=is_dark, route=router.ROTA_DASHBOARD)
     view_home_m = dv.criar_view_dashboard(page_home_m)
-    assert _extrair_slots_bottom_nav(view_home_m) == ["Início", "Cartões", "+", "Calendário", "Relatórios"]
+    assert _extrair_slots_bottom_nav(view_home_m) == ["Início", "Cartões", "+", "Análises", "Relatórios"]
     ptr_home = getattr(view_home_m, "_dembase_pull_to_refresh", None)
     assert isinstance(ptr_home, MobilePullToRefresh)
     assert ptr_home.handle_scroll(

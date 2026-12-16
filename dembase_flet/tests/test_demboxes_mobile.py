@@ -688,22 +688,22 @@ def test_bottom_nav_lock_mais_ativo_e_zero_bottom_nav_paralela(monkeypatch, is_d
     page = _DummyPage(width=390.0, is_dark=is_dark, route=router.ROTA_CAIXINHAS)
     view = cx_view.criar_view_caixinhas(page)
 
-    # 1) Bottom Nav unificada com ordem EXATA ["Início", "Cartões", "+", "Calendário", "Mais"]
+    # 1) Bottom Nav unificada com ordem EXATA ["Início", "Cartões", "+", "Análises", "Mais"]
     assert view.bottom_appbar is not None
-    assert _extrair_slots_bottom_nav(view) == ["Início", "Cartões", "+", "Calendário", "Mais"]
+    assert _extrair_slots_bottom_nav(view) == ["Início", "Cartões", "+", "Análises", "Mais"]
     assert view.floating_action_button is not None
     assert getattr(view.floating_action_button, "data", None) == "bottom_fab_novo_lancamento"
 
     # 2) Apenas "Mais" destacado como ativo
     abas = {
         tid: _encontrar_por_data(view.bottom_appbar, tid)
-        for tid in ("bottom_tab_início", "bottom_tab_cartões", "bottom_tab_calendário", "bottom_tab_mais")
+        for tid in ("bottom_tab_início", "bottom_tab_cartões", "bottom_tab_análises", "bottom_tab_mais")
     }
     assert all(ctrl is not None for ctrl in abas.values())
     assert _aba_esta_ativa(abas["bottom_tab_mais"], is_dark=is_dark) is True
     assert _aba_esta_ativa(abas["bottom_tab_início"], is_dark=is_dark) is False
     assert _aba_esta_ativa(abas["bottom_tab_cartões"], is_dark=is_dark) is False
-    assert _aba_esta_ativa(abas["bottom_tab_calendário"], is_dark=is_dark) is False
+    assert _aba_esta_ativa(abas["bottom_tab_análises"], is_dark=is_dark) is False
 
     # Tocar em "Mais" abre o drawer
     drawer = getattr(view, "_dembase_mobile_drawer", None)
@@ -1626,7 +1626,7 @@ def test_mobile_scroll_hidden_padding_interno_e_bottom_nav_intacta(monkeypatch, 
     view = cx_view.criar_view_caixinhas(page)
 
     # 1) Trava da Bottom Nav intacta
-    assert _extrair_slots_bottom_nav(view) == ["Início", "Cartões", "+", "Calendário", "Mais"]
+    assert _extrair_slots_bottom_nav(view) == ["Início", "Cartões", "+", "Análises", "Mais"]
 
     # 2) Container rolável principal com ScrollMode.HIDDEN + Pull-to-Refresh intacto
     col_raiz = view.controls[0]
@@ -1674,7 +1674,7 @@ def test_mobile_breakpoint_1023px_ativa_redesign_mobile(monkeypatch):
     view_t = cx_view.criar_view_caixinhas(page_t)
     assert getattr(view_t, "_demboxes_mobile_controller", None) is not None
     assert _encontrar_por_data(view_t, "demboxes_mobile_root") is not None
-    assert _extrair_slots_bottom_nav(view_t) == ["Início", "Cartões", "+", "Calendário", "Mais"]
+    assert _extrair_slots_bottom_nav(view_t) == ["Início", "Cartões", "+", "Análises", "Mais"]
 
 
 def test_resiliencia_nan_inf_e_sem_perda_de_boxes_misto():

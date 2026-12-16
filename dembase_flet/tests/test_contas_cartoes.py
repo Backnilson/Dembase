@@ -340,7 +340,7 @@ def test_rotas_unificadas_e_sidebar_desktop():
         "DemBoxes",
         "Plano de Ondas",
         "Contas & Cartões",
-        "Calendário",
+        "Análises",
         "Relatórios",
     ]
 
@@ -1760,10 +1760,10 @@ def test_mobile_e2e_shell_e_view_unificada_sem_duplicacao_e_com_wiring_modal(mon
     assert _encontrar_por_data(topbars[0], "topbar_btn_sininho") is not None
     assert _encontrar_por_data(topbars[0], "topbar_seletor_mes_mobile_cc") is not None
 
-    # Bottom Nav Mobile Unificada em Contas & Cartões: Início, Cartões, +, Calendário, Mais
+    # Bottom Nav Mobile Unificada em Contas & Cartões: Início, Cartões, +, Análises, Mais
     assert view.bottom_appbar is not None
     assert view.floating_action_button is not None
-    for tab_id in ("bottom_tab_início", "bottom_tab_cartões", "bottom_tab_calendário", "bottom_tab_mais"):
+    for tab_id in ("bottom_tab_início", "bottom_tab_cartões", "bottom_tab_análises", "bottom_tab_mais"):
         assert _encontrar_por_data(view.bottom_appbar, tab_id) is not None
     assert _encontrar_por_data(view.bottom_appbar, "bottom_tab_relatórios") is None
     assert getattr(view, "_dembase_pull_to_refresh", None) is not None

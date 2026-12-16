@@ -1070,7 +1070,7 @@ def test_sidebar_desktop_sem_6_potes_e_topbar_dinamica(monkeypatch):
         "DemBoxes",
         "Plano de Ondas",
         "Contas & Cartões",
-        "Calendário",
+        "Análises",
         "Relatórios",
     ]
 
@@ -1082,8 +1082,9 @@ def test_sidebar_desktop_sem_6_potes_e_topbar_dinamica(monkeypatch):
     assert shell_view.resolver_titulo_topbar_desktop("/contas-cartoes", nome_curto="Denilson") == "Contas & Cartões"
     assert shell_view.resolver_titulo_topbar_desktop("/contas", nome_curto="Denilson") == "Contas & Cartões"
     assert shell_view.resolver_titulo_topbar_desktop("/cartoes", nome_curto="Denilson") == "Contas & Cartões"
-    assert shell_view.resolver_titulo_topbar_desktop("/calendario", nome_curto="Denilson") == "Calendário"
-    assert shell_view.resolver_titulo_topbar_desktop("/relatorios", nome_curto="Denilson") == "Relatórios"
+    assert shell_view.resolver_titulo_topbar_desktop("/calendario", nome_curto="Denilson") == "Análises"
+    assert shell_view.resolver_titulo_topbar_desktop("/analises", nome_curto="Denilson") == "Análises"
+    assert shell_view.resolver_titulo_topbar_desktop("/relatorios", nome_curto="Denilson") == "Relatórios & Auditoria"
 
     monkeypatch.setattr(db, "ler_perfil", lambda: {"nome": "Denilson"})
     monkeypatch.setattr(shell_view, "criar_barra_modo_demo_mobile", lambda *a, **kw: None)

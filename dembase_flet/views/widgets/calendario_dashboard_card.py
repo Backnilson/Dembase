@@ -505,7 +505,7 @@ def secao_calendario_dashboard(
                 ctx_d = ReportContext(data_inicio=dt_obj, data_fim=dt_obj, origem="dashboard")
                 ir_relatorio_lancamentos(page, ctx=ctx_d, origem="dashboard")
             except Exception:
-                navegar(page, "/calendario")
+                navegar(page, "/analises")
 
         abrir_modal_raio_x_dia(
             page=page,
@@ -518,7 +518,7 @@ def secao_calendario_dashboard(
             pct_investimento=pct_inv_d,
             sobra_projetada_mes=sobra_ref_d,
             on_novo_lancamento=lambda: abrir_lancamento(page, on_saved=on_refresh),
-            on_filtrar_lista=lambda _: navegar(page, "/calendario"),
+            on_filtrar_lista=lambda _: navegar(page, "/analises"),
             on_extrato_dia=_ao_extrato,
             on_abrir_cartoes=lambda: ir_cartoes(page),
         )
@@ -1061,10 +1061,11 @@ def secao_calendario_dashboard(
                 controls=[
                     row_filtros_chips,
                     ft.Container(
+                        data="dash_calendario_ver_completo",
                         padding=pad(h=3, v=2),
                         border_radius=6,
                         ink=True,
-                        on_click=lambda _: navegar(page, "/calendario"),
+                        on_click=lambda _: navegar(page, "/analises"),
                         content=ft.Text(
                             "Ver completo ›",
                             size=10.5 if not mobile else 11.5,

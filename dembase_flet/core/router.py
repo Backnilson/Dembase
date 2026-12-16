@@ -58,6 +58,8 @@ ROTA_CARTAO_DETALHE        = "/cartoes/:cartao_id"
 
 ROTA_CATEGORIAS            = "/categorias"
 
+ROTA_ANALISES              = "/analises"
+
 ROTA_CALENDARIO            = "/calendario"
 
 ROTA_RELATORIOS            = "/relatorios"
@@ -375,15 +377,20 @@ def _build_categorias(page: ft.Page, match: RouteMatch) -> ft.View:
 
 
 
-def _build_calendario(page: ft.Page, match: RouteMatch) -> ft.View:
+def _build_analises(page: ft.Page, match: RouteMatch) -> ft.View:
 
-    from views.calendario_view import criar_view_calendario
+    from views.calendario_view import criar_view_analises
 
-    v = criar_view_calendario(page)
+    v = criar_view_analises(page, match=match)
 
     v.route = match.rota_completa
 
     return v
+
+
+def _build_calendario(page: ft.Page, match: RouteMatch) -> ft.View:
+
+    return _build_analises(page, match)
 
 
 
@@ -459,67 +466,19 @@ def _build_ondas(page: ft.Page, match: RouteMatch) -> ft.View:
 
 
 def _build_relatorios_hub_ou_atalho(page: ft.Page, match: RouteMatch) -> ft.View:
-
     """
-
-    Se /relatorios for chamado com filtros diretos (ex: ?tipo=Receita ou ?regra=Essencial),
-
-    abre diretamente o relatório correspondente; caso contrário abre o Hub de Relatórios.
-
+    Rota principal /relatorios (com ou sem query params de filtro):
+    abre diretamente a tela unificada Relatórios & Auditoria com os filtros
+    pré-aplicados a partir do ReportContext (ponte nativa para Fase 2 Análises).
+    As sub-rotas dedicadas (/relatorios/lancamentos, /contas/:id, /cartoes/:id,
+    /relatorios/categoria/:id, /relatorios/regra/:regra, /relatorios/fluxo)
+    continuam preservadas em suas próprias entradas de ROTAS_TABELA.
     """
-
-    q = match.query
-
-    if q.get("regra") and not q.get("tipo"):
-
-        from views.relatorios.regra5030_report import criar_view_relatorio_regra
-
-        ctx = ReportContext.from_query(q, page)
-
-        match_regra = RouteMatch(
-
-            path=match.path,
-
-            params_path={"regra": q["regra"]},
-
-            query=q,
-
-            rota_completa=match.rota_completa,
-
-            template=ROTA_RELATORIO_REGRA,
-
-        )
-
-        v = criar_view_relatorio_regra(page, match_regra, ctx)
-
-        v.route = match.rota_completa
-
-        return v
-
-
-
-    if any(k in q for k in ("tipo", "conta", "cat", "sub", "status", "forma", "q")):
-
-        from views.relatorios.lancamentos_report import criar_view_relatorio_lancamentos
-
-        ctx = ReportContext.from_query(q, page)
-
-        v = criar_view_relatorio_lancamentos(page, match, ctx)
-
-        v.route = match.rota_completa
-
-        return v
-
-
-
     from views.relatorios.hub_view import criar_view_hub_relatorios
 
-    ctx = ReportContext.from_query(q, page)
-
+    ctx = ReportContext.from_query(match.query, page)
     v = criar_view_hub_relatorios(page, match, ctx)
-
     v.route = match.rota_completa
-
     return v
 
 
@@ -614,6 +573,10 @@ def _pai_relatorio_dinamico(match: RouteMatch) -> str:
 
         return f"/cartoes/{match.query['cartao']}"
 
+    if origem in ("analises", "calendario"):
+
+        return ROTA_ANALISES
+
     return ROTA_RELATORIOS
 
 
@@ -652,7 +615,9 @@ ROTAS_TABELA: list[RotaDef] = [
 
     RotaDef(ROTA_CATEGORIAS,            _build_categorias,            pai=ROTA_DASHBOARD),
 
-    RotaDef(ROTA_CALENDARIO,            _build_calendario,            pai=ROTA_DASHBOARD),
+    RotaDef(ROTA_ANALISES,              _build_analises,              pai=ROTA_DASHBOARD),
+
+    RotaDef(ROTA_CALENDARIO,            _build_analises,              pai=ROTA_DASHBOARD),
 
     RotaDef(ROTA_ONDAS,                 _build_ondas,                 pai=ROTA_DASHBOARD,           requer_login=True),
 

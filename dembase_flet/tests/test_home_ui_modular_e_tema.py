@@ -575,7 +575,7 @@ def test_topbar_mobile_360px_exatamente_5_controles_sem_todos_sem_seta_orfa_e_de
     assert isinstance(view_m._dembase_mobile_drawer, ft.Stack)
 
     # Bottom Bar 4 abas + FAB + spacer inferior de 96px no area_conteudo
-    for tab_id in ("bottom_tab_início", "bottom_tab_cartões", "bottom_tab_calendário", "bottom_tab_relatórios"):
+    for tab_id in ("bottom_tab_início", "bottom_tab_cartões", "bottom_tab_análises", "bottom_tab_relatórios"):
         assert _encontrar_por_data(view_m, tab_id) is not None
     assert _encontrar_por_data(view_m, "bottom_fab_novo_lancamento") is not None
     assert any(isinstance(c, ft.Container) and c.height == 96 for c in _percorrer_controles(view_m))
@@ -849,10 +849,10 @@ def test_auditoria_13_pontos_interativos_home_mobile_todos_disparam_handler(monk
 
     # Bottom Bar 4 abas + FAB possuem handlers reais
     _disparar_click(_encontrar_por_data(view, "bottom_tab_cartões"))
-    _disparar_click(_encontrar_por_data(view, "bottom_tab_calendário"))
+    _disparar_click(_encontrar_por_data(view, "bottom_tab_análises"))
     _disparar_click(_encontrar_por_data(view, "bottom_tab_relatórios"))
     assert "nav:/cartoes" in acoes
-    assert "nav:/calendario" in acoes
+    assert "nav:/analises" in acoes
     assert "nav:/relatorios" in acoes
     fab = _encontrar_por_data(view, "bottom_fab_novo_lancamento")
     assert callable(fab.on_click)

@@ -30,6 +30,25 @@ _MAPA_REGRA_PARA_SLUG = {
     "Investimento": "investimento",
 }
 
+_VIEW_MODES_VALIDOS = ("extrato_geral", "saldo_por_banco", "cartoes_parcelas")
+_PRESETS_VALIDOS = ("receitas", "despesas", "pendentes", "maiores_gastos")
+
+
+def normalizar_view_mode(valor: str | None) -> str | None:
+    """Normaliza modo de visualização da tela Relatórios & Auditoria."""
+    if not valor:
+        return None
+    v = str(valor).strip().lower()
+    return v if v in _VIEW_MODES_VALIDOS else None
+
+
+def normalizar_preset(valor: str | None) -> str | None:
+    """Normaliza atalho/preset de 1 clique da tela Relatórios & Auditoria."""
+    if not valor:
+        return None
+    v = str(valor).strip().lower()
+    return v if v in _PRESETS_VALIDOS else None
+
 
 def normalizar_regra(valor: str | None) -> str | None:
     """Converte slug ou texto livre em valor canônico do enum regra_financeira."""
@@ -103,7 +122,9 @@ class ReportContext:
     status: str | None = None        # 'Pago' | 'Pendente' | 'Agendado'
     forma: str | None = None         # 'Pix' | 'Crédito' | 'Débito' | 'Dinheiro'
     busca: str | None = None
-    origem: str | None = None        # 'dashboard' | 'relatorios' | 'contas' | 'cartoes'
+    origem: str | None = None        # 'dashboard' | 'relatorios' | 'contas' | 'cartoes' | 'analises'
+    view_mode: str | None = None     # 'extrato_geral' | 'saldo_por_banco' | 'cartoes_parcelas'
+    preset: str | None = None        # 'receitas' | 'despesas' | 'pendentes' | 'maiores_gastos'
     pagina: int = 1
     page_size: int = 25
 
@@ -192,6 +213,8 @@ class ReportContext:
             ps_val = 25
 
         regra_val = normalizar_regra(raw_params.get("regra") or raw_params.get("regra_5030"))
+        view_mode_val = normalizar_view_mode(raw_params.get("view") or raw_params.get("view_mode"))
+        preset_val = normalizar_preset(raw_params.get("preset") or raw_params.get("preset_ativo"))
 
         return cls(
             data_inicio=d_ini,
@@ -212,6 +235,8 @@ class ReportContext:
             forma=forma_val,
             busca=busca_val,
             origem=origem_val,
+            view_mode=view_mode_val,
+            preset=preset_val,
             pagina=pag_val,
             page_size=ps_val,
         )
@@ -254,6 +279,10 @@ class ReportContext:
             q["q"] = self.busca
         if self.origem:
             q["origem"] = self.origem
+        if self.view_mode:
+            q["view"] = self.view_mode
+        if self.preset:
+            q["preset"] = self.preset
         if self.pagina > 1:
             q["p"] = str(self.pagina)
         return q
@@ -262,6 +291,10 @@ class ReportContext:
         """Retorna cópia atualizada (imutável) sanitizando datas, tipos e aliases."""
         if "regra_5030" in alteracoes:
             alteracoes["regra"] = alteracoes.pop("regra_5030")
+        if "view" in alteracoes:
+            alteracoes["view_mode"] = alteracoes.pop("view")
+        if "preset_ativo" in alteracoes:
+            alteracoes["preset"] = alteracoes.pop("preset_ativo")
 
         if "data_inicio" in alteracoes and isinstance(alteracoes["data_inicio"], str):
             alteracoes["data_inicio"] = date.fromisoformat(alteracoes["data_inicio"][:10])
@@ -271,6 +304,10 @@ class ReportContext:
             alteracoes["tipo"] = normalizar_tipo_filtro(alteracoes["tipo"])
         if "regra" in alteracoes:
             alteracoes["regra"] = normalizar_regra(alteracoes["regra"])
+        if "view_mode" in alteracoes:
+            alteracoes["view_mode"] = normalizar_view_mode(alteracoes["view_mode"])
+        if "preset" in alteracoes:
+            alteracoes["preset"] = normalizar_preset(alteracoes["preset"])
         novo = replace(self, **alteracoes)
         if novo.data_fim < novo.data_inicio:
             novo = replace(novo, data_inicio=novo.data_fim, data_fim=novo.data_inicio)

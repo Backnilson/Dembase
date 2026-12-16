@@ -1,49 +1,108 @@
 """
 =============================================================================
 DemBase v3 — views/relatorios/hub_view.py  (Flet 1.0.1)
-Central de Relatórios (/relatorios).
-- Exibe os 4 KPIs consolidados do período (100% clicáveis)
-- Renderiza dinamicamente o Catálogo de Relatórios (RELATORIOS_CATALOGO)
-- Exibe painéis interativos de Categorias, Regra 50/30/20 e Balanço 6 Meses
+Tela Unificada `Relatórios & Auditoria` (/relatorios) — Fase 1.
+
+Arquitetura:
+- Estado & motor de filtragem/ordenação/agrupamento/métricas: `core/relatorios_engine.py`
+- Exportação CSV/PDF do recorte atual: `services/relatorios_export_service.py`
+- Acesso ao banco / lotes: `services/supabase_client.py`
+- Componentes visuais Stitch (Dark & Light, Desktop & Mobile): `views/widgets/relatorios_auditoria_ui.py`
+- Contrato preservado: `relatorio_filtro_inicial`, `ReportContext` (ponte Fase 2 Análises),
+  `view.filtro_inicial_ativo`, `view.limpar_filtro_inicial()`.
 =============================================================================
 """
 from __future__ import annotations
+
 import asyncio
-import calendar
+from dataclasses import replace
 from datetime import date
-import unicodedata
+from typing import Any
+
 import flet as ft
+
+from core import storage
 from core import theme as T
-from core.theme import pad, borda, mostrar_feedback
-from core.constants import formatar_moeda, formatar_data_br
-from core.responsive import is_mobile
+from core import theme_tokens as TT
+from core.constants import formatar_data_br, formatar_moeda
 from core.periodo import obter_estado_periodo_atual, atualizar_datas_periodo_global
-from core.report_context import ReportContext
-from core.nav import (
-    ir_contas,
-    ir_cartoes,
-    ir_relatorio_lancamentos,
-    ir_relatorio_categoria,
-    ir_relatorio_regra,
-    ir_relatorio_fluxo,
+from core.potes import POTES_PADRAO
+from core.relatorios_engine import (
+    RelatoriosFilterState,
+    agrupar_por_data,
+    alternar_preset,
+    aplicar_preset_periodo,
+    calcular_metricas_recorte,
+    calcular_resumo_selecao,
+    contar_filtros_avancados_ativos,
+    contar_pendentes_periodo,
+    eh_cartao_fatura,
+    estado_de_report_context,
+    filtrar_lancamentos,
+    limpar_filtros,
+    ordenar_lancamentos,
+    resumo_cartoes_parcelas,
 )
-from views.shell_view import criar_shell, ROTA_RELATORIOS
+from core.report_context import ReportContext
+from core.responsive import is_mobile
+from services import supabase_client as db
+from services.relatorios_export_service import (
+    gerar_csv_relatorio,
+    gerar_pdf_relatorio,
+    nome_arquivo_exportacao,
+    salvar_arquivo_exportacao,
+)
 from views.relatorios_view import (
     formatar_rotulo_filtro_inicial,
     ler_filtro_inicial_relatorio,
     limpar_filtro_inicial_relatorio,
 )
-from views.widgets.clickable_card import clickable_card, kpi_clicavel
-from views.relatorios.registry import RELATORIOS_CATALOGO
-import services.supabase_client as db
+from views.shell_view import ROTA_RELATORIOS, criar_shell
+from views.widgets.custom_date_picker import abrir_modal_periodo_mobills
+from views.widgets.lancamento_sheet import abrir_lancamento_async
+from views.widgets.relatorios_auditoria_ui import (
+    abrir_bottom_sheet_filtros_mobile,
+    construir_banner_filtro_inicial,
+    construir_card_extrato_detalhado,
+    construir_command_card_desktop,
+    construir_command_mobile,
+    construir_floating_bulk_bar,
+    construir_metric_cards_strip,
+    construir_visao_cartoes_parcelas,
+    construir_visao_saldo_por_banco,
+    obter_paleta_relatorios,
+)
 
 
-def _norm_texto_filtro(valor: str | None) -> str:
-    s = str(valor or "").strip().lower()
-    return "".join(
-        ch for ch in unicodedata.normalize("NFD", s)
-        if unicodedata.category(ch) != "Mn"
-    )
+def _registrar_file_picker(page: ft.Page) -> ft.FilePicker | None:
+    """Registra um ft.FilePicker em `page.services` (Flet 1.0.1) com segurança."""
+    try:
+        picker = ft.FilePicker()
+        servicos = getattr(page, "services", None)
+        if isinstance(servicos, list):
+            # Reutiliza se já houver um picker registrado para evitar acúmulo
+            existente = next((s for s in servicos if isinstance(s, ft.FilePicker)), None)
+            if existente is not None:
+                return existente
+            servicos.append(picker)
+        return picker
+    except Exception:
+        return None
+
+
+def _executar_async(page: ft.Page, coro_fn, *args):
+    """Agenda coroutine de forma segura no Flet 1.0.1 (inclusive em testes síncronos)."""
+    run_task = getattr(page, "run_task", None)
+    if callable(run_task):
+        try:
+            return run_task(coro_fn, *args)
+        except Exception:
+            pass
+    try:
+        loop = asyncio.get_running_loop()
+        return loop.create_task(coro_fn(*args))
+    except RuntimeError:
+        return None
 
 
 def criar_view_hub_relatorios(
@@ -51,71 +110,66 @@ def criar_view_hub_relatorios(
     match: dict | None = None,
     ctx: ReportContext | None = None,
 ) -> ft.View:
+    """
+    Constrói a tela unificada `Relatórios & Auditoria` (/relatorios).
+    Substitui o antigo hub de 7 cards + widgets analíticos mantendo 100% do
+    backend compartilhado e a ponte de filtros (`ReportContext` + `relatorio_filtro_inicial`).
+    """
     mobile = is_mobile(page)
+    paleta = obter_paleta_relatorios(page)
     est_p = obter_estado_periodo_atual(page)
 
-    periodo_original = {
-        "mes": est_p["mes"],
-        "ano": est_p["ano"],
-        "data_inicio": est_p["data_inicio"].isoformat(),
-        "data_fim": est_p["data_fim"].isoformat(),
-    }
-
+    # ── 1. Estado Inicial (ReportContext URL + relatorio_filtro_inicial sessão) ──
     filtro_inicial_sessao = ler_filtro_inicial_relatorio(page, consumir=True)
-    filtro_ativo: list[dict | None] = [filtro_inicial_sessao]
+    filtro_ativo_ref: list[dict[str, Any] | None] = [
+        dict(filtro_inicial_sessao) if filtro_inicial_sessao else None
+    ]
 
-    mes_ini = est_p["mes"]
-    ano_ini = est_p["ano"]
-    d_ini_ini = est_p["data_inicio"].isoformat()
-    d_fim_ini = est_p["data_fim"].isoformat()
-    if filtro_inicial_sessao and filtro_inicial_sessao.get("mes") and filtro_inicial_sessao.get("ano"):
-        m_f = int(filtro_inicial_sessao["mes"])
-        a_f = int(filtro_inicial_sessao["ano"])
-        ult_f = calendar.monthrange(a_f, m_f)[1]
-        mes_ini = m_f
-        ano_ini = a_f
-        d_ini_ini = date(a_f, m_f, 1).isoformat()
-        d_fim_ini = date(a_f, m_f, ult_f).isoformat()
+    ref_data = est_p.get("data_inicio") or date.today()
+    if isinstance(ref_data, str):
+        try:
+            ref_data = date.fromisoformat(ref_data[:10])
+        except Exception:
+            ref_data = date.today()
 
-    mes_sel = [mes_ini]
-    ano_sel = [ano_ini]
-    data_ini_sel = [d_ini_ini]
-    data_fim_sel = [d_fim_ini]
+    # Se não veio ctx explícito mas há período na sessão, respeita o período da sessão
+    ctx_efetivo = ctx
+    if ctx_efetivo is None and match is not None and hasattr(match, "query") and getattr(match, "query"):
+        ctx_efetivo = ReportContext.from_query(match.query, page)
 
-    spinner = ft.ProgressRing(color=T.PRIMARY, width=20, height=20, stroke_width=2.2, visible=False)
-
-    tam_kpi = 15 if mobile else 18
-    txt_rec_mes       = ft.Text("R$ 0,00", color=T.RECEITA, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-    txt_desp_mes      = ft.Text("R$ 0,00", color=T.DESPESA, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-    txt_saldo_mes     = ft.Text("R$ 0,00", color=T.SALDO,   size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-    txt_taxa_poupanca = ft.Text("0.0%",   color=T.PRIMARY, size=tam_kpi, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
-    txt_sub_periodo   = ft.Text(
-        f"Período analisado: {formatar_data_br(data_ini_sel[0])} a {formatar_data_br(data_fim_sel[0])}",
-        color=T.TEXT_MUTED,
-        size=12,
+    estado_inicial = estado_de_report_context(
+        ctx=ctx_efetivo,
+        filtro_inicial=filtro_inicial_sessao,
+        referencia=ref_data,
     )
-    txt_titulo_cat = ft.Text(
-        "Receitas por Categoria"
-        if (filtro_inicial_sessao and filtro_inicial_sessao.get("tipo") == "receita")
-        else "Despesas por Categoria",
-        color=T.TEXT_PRIMARY,
-        size=14.5,
-        weight=ft.FontWeight.BOLD,
-    )
-    txt_pilula_filtro = ft.Text(
-        f"Filtro: {formatar_rotulo_filtro_inicial(filtro_inicial_sessao)}" if filtro_inicial_sessao else "",
-        color=T.TEXT_PRIMARY,
-        size=12,
-        weight=ft.FontWeight.W_600,
-        max_lines=1,
-        overflow=ft.TextOverflow.ELLIPSIS,
-    )
+    if ctx_efetivo is None and not (filtro_inicial_sessao and (filtro_inicial_sessao.get("mes") or filtro_inicial_sessao.get("ano"))):
+        d_ini_s = est_p.get("data_inicio")
+        d_fim_s = est_p.get("data_fim")
+        if isinstance(d_ini_s, date) and isinstance(d_fim_s, date):
+            estado_inicial = replace(
+                estado_inicial,
+                data_inicio=d_ini_s,
+                data_fim=d_fim_s,
+            )
+
+    estado_ref: list[RelatoriosFilterState] = [estado_inicial]
+    privacidade_ref: list[bool] = [bool(storage.obter_modo_privacidade(page))]
+
+    # ── 2. Caches de dados em memória da sessão da tela ──────────────────────
+    dados: dict[str, Any] = {
+        "lancamentos_brutos": [],
+        "contas": [],
+        "contas_resumo": [],
+        "relatorio_conta": None,
+        "cartoes": [],
+        "faturas": [],
+        "categorias": [],
+        "potes": list(POTES_PADRAO),
+        "carregando": False,
+        "ultima_carga_key": None,
+    }
     view_ref: list[ft.View | None] = [None]
-
-    col_categorias  = ft.Column(spacing=8, controls=[])
-    col_regra5030   = ft.Column(spacing=10, controls=[])
-    col_emprestimos = ft.Column(spacing=10, controls=[])
-    col_balanco     = ft.Column(spacing=8, controls=[])
+    file_picker = _registrar_file_picker(page)
 
     def _safe_update():
         try:
@@ -123,1078 +177,942 @@ def criar_view_hub_relatorios(
         except Exception:
             pass
 
-    def _acionar_card_catalogo(item_cat: dict):
-        cid = item_cat["id"]
-        if cid == "lancamentos_gerais":
-            ir_relatorio_lancamentos(page, origem="relatorios")
-        elif cid == "receitas_periodo":
-            ir_relatorio_lancamentos(page, tipo="Receita", origem="relatorios")
-        elif cid == "despesas_periodo":
-            ir_relatorio_lancamentos(page, tipo="Despesa", origem="relatorios")
-        elif cid == "extrato_contas":
-            ir_contas(page)
-        elif cid == "faturas_cartoes":
-            ir_cartoes(page)
-        elif cid in ("potes_financeiros", "regra_5030"):
-            ir_relatorio_lancamentos(page, tipo="Despesa", origem="relatorios")
-        elif cid == "fluxo_mensal":
-            ir_relatorio_fluxo(page)
-        else:
-            ir_relatorio_lancamentos(page, origem="relatorios")
-
-    # ── Catálogo Modular de Relatórios (Grid Clicável) ────────────────────────
-    cards_catalogo = []
-    for item in RELATORIOS_CATALOGO:
-        cor_item = item["cor"]
-        cards_catalogo.append(
-            clickable_card(
-                col=item.get("col", {"xs": 12, "sm": 6, "md": 4}),
-                cor_hover=cor_item,
-                padding=pad(all_=14 if mobile else 16),
-                on_click=lambda _, it=item: _acionar_card_catalogo(it),
-                content=ft.Row(
-                    spacing=12,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    controls=[
-                        ft.Container(
-                            content=ft.Icon(item["icone"], color=cor_item, size=22),
-                            bgcolor=T.cor_com_opacidade(cor_item, 0.12),
-                            border_radius=12,
-                            padding=pad(all_=10),
-                        ),
-                        ft.Column(
-                            spacing=2,
-                            expand=True,
-                            controls=[
-                                ft.Text(
-                                    item["titulo"],
-                                    color=T.TEXT_PRIMARY,
-                                    size=13.5,
-                                    weight=ft.FontWeight.BOLD,
-                                    max_lines=1,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
-                                ),
-                                ft.Text(
-                                    item["subtitulo"],
-                                    color=T.TEXT_MUTED,
-                                    size=11,
-                                    max_lines=2,
-                                    overflow=ft.TextOverflow.ELLIPSIS,
-                                ),
-                            ],
-                        ),
-                        ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, color=cor_item, size=18),
-                    ],
-                ),
-            )
-        )
-
-    grid_catalogo = ft.ResponsiveRow(spacing=12, run_spacing=12, controls=cards_catalogo)
-
-    async def _carregar_async(
-        d_ini: str | None = None,
-        d_fim: str | None = None,
-        mes: int | None = None,
-        ano: int | None = None,
-        inicial: bool = False,
-    ):
-        di = d_ini or data_ini_sel[0]
-        df = d_fim or data_fim_sel[0]
-        m = mes or mes_sel[0]
-        a = ano or ano_sel[0]
-
-        data_ini_sel[0] = di
-        data_fim_sel[0] = df
-        mes_sel[0] = m
-        ano_sel[0] = a
-
-        txt_sub_periodo.value = f"Período analisado: {formatar_data_br(di)} a {formatar_data_br(df)}"
-
-        if not inicial:
-            spinner.visible = True
-            _safe_update()
-
-        try:
-            pacote = await db.obter_dashboard_periodo_async(di, df)
-            overview = pacote.get("overview") if isinstance(pacote, dict) else None
-            if not overview:
-                overview = await db.obter_overview_dashboard_async(m, a, data_inicio=di, data_fim=df)
-
-            rec  = float(overview.get("receitas", 0) or 0)
-            desp = float(overview.get("despesas", 0) or 0)
-            saldo = rec - desp
-            taxa_poup = ((saldo / rec) * 100) if rec > 0 else 0.0
-
-            txt_rec_mes.value       = formatar_moeda(rec)
-            txt_desp_mes.value      = formatar_moeda(desp)
-            txt_saldo_mes.value     = formatar_moeda(saldo)
-            txt_saldo_mes.color     = T.RECEITA if saldo >= 0 else T.DESPESA
-            txt_taxa_poupanca.value = f"{taxa_poup:.1f}%"
-            txt_taxa_poupanca.color = T.RECEITA if taxa_poup >= 20 else (T.WARNING if taxa_poup >= 0 else T.DESPESA)
-
-            f_at = filtro_ativo[0]
-            eh_rec_filtro = bool(f_at and f_at.get("tipo") == "receita")
-            txt_titulo_cat.value = "Receitas por Categoria" if eh_rec_filtro else "Despesas por Categoria"
-            if eh_rec_filtro:
-                bloco_cat = (
-                    pacote.get("receitas_por_categoria")
-                    if isinstance(pacote, dict) and "receitas_por_categoria" in pacote
-                    else []
-                )
-                _popular_categorias(bloco_cat, rec)
-            else:
-                bloco_cat = (
-                    pacote.get("despesas_por_categoria")
-                    if isinstance(pacote, dict) and "despesas_por_categoria" in pacote
-                    else await db.obter_despesas_por_categoria_async(m, a, data_inicio=di, data_fim=df)
-                )
-                _popular_categorias(bloco_cat, desp)
-
-            resumo_potes = await db.obter_resumo_potes_async(di, df)
-            _popular_potes(resumo_potes)
-
-            try:
-                fn_emp_async = getattr(db, "obter_resumo_emprestimos_relatorio_async", None)
-                fn_emp_sync = getattr(db, "obter_resumo_emprestimos_relatorio", None)
-                if callable(fn_emp_async):
-                    dados_emp = await fn_emp_async(di, df)
-                elif callable(fn_emp_sync):
-                    dados_emp = await asyncio.to_thread(fn_emp_sync, di, df)
-                else:
-                    dados_emp = {}
-            except Exception:
-                dados_emp = {}
-            _popular_emprestimos(dados_emp)
-
-            dados_bal = await db.obter_balanco_6_meses_async()
-            _popular_balanco_semestral(dados_bal)
-
-            secao_analitica_loading.visible = False
-            secao_analitica_conteudo.visible = True
-
-        except Exception as ex:
-            secao_analitica_loading.visible = False
-            secao_analitica_conteudo.visible = True
-            if not inicial:
-                mostrar_feedback(page, f"Erro ao atualizar relatórios: {ex}", "erro")
-        finally:
-            spinner.visible = False
-            _safe_update()
-
-    def carregar(
-        d_ini: str | None = None,
-        d_fim: str | None = None,
-        mes: int | None = None,
-        ano: int | None = None,
-        inicial: bool = False,
-    ):
-        try:
-            page.run_task(_carregar_async, d_ini, d_fim, mes, ano, inicial)
-        except Exception:
-            import asyncio
-            asyncio.create_task(_carregar_async(d_ini, d_fim, mes, ano, inicial))
-
-    def _popular_categorias(dados_cat: dict | list, total_desp: float):
-        col_categorias.controls.clear()
-        lista = dados_cat.get("categorias", []) if isinstance(dados_cat, dict) else (dados_cat or [])
-        f_at = filtro_ativo[0]
-        tipo_label = "Receita" if (f_at and f_at.get("tipo") == "receita") else "Despesa"
-        cat_filtro_nome = str(f_at.get("categoria") or "").strip() if f_at else ""
-        cat_filtro_id = str(f_at.get("categoria_id") or "").strip() if f_at else ""
-
-        if cat_filtro_nome or cat_filtro_id:
-            alvo_norm = _norm_texto_filtro(cat_filtro_nome)
-            filtrada = [
-                it for it in lista
-                if isinstance(it, dict) and (
-                    (cat_filtro_id and str(it.get("categoria_id") or it.get("id") or "").strip() == cat_filtro_id)
-                    or (alvo_norm and _norm_texto_filtro(it.get("categoria") or it.get("nome")) == alvo_norm)
-                )
-            ]
-            if not filtrada and alvo_norm:
-                filtrada = [
-                    it for it in lista
-                    if isinstance(it, dict) and alvo_norm in _norm_texto_filtro(it.get("categoria") or it.get("nome"))
-                ]
-            lista = filtrada
-
-        if not lista:
-            msg_vazio = (
-                f"Nenhum lançamento encontrado para {cat_filtro_nome} neste período."
-                if cat_filtro_nome
-                else (
-                    "Nenhuma receita registrada neste período."
-                    if tipo_label == "Receita"
-                    else "Nenhuma despesa registrada neste período."
-                )
-            )
-            col_categorias.controls.append(
-                ft.Container(
-                    padding=pad(all_=20),
-                    alignment=ft.Alignment(0, 0),
-                    content=ft.Text(msg_vazio, color=T.TEXT_MUTED, size=12.5, text_align=ft.TextAlign.CENTER),
-                )
-            )
+    # ── 3. Campo de busca persistente (preserva foco durante digitação) ──────
+    def _ao_digitar_busca(e):
+        novo_txt = str(e.control.value or "") if (e and e.control) else ""
+        if novo_txt == estado_ref[0].busca_texto:
             return
+        estado_ref[0] = replace(estado_ref[0], busca_texto=novo_txt, selecionados_ids=set())
+        _renderizar_resultados()
 
-        for item in lista[:8]:
-            cid = item.get("categoria_id") or item.get("id")
-            nome_cat = item.get("categoria") or item.get("nome", "Outros")
-            total_cat = float(item.get("valor") or item.get("total") or 0)
-            cor_cat   = item.get("cor") or T.PRIMARY
-            perc = (total_cat / total_desp) if total_desp > 0 else 0.0
-            progresso = min(1.0, max(0.0, perc))
-
-            def _abrir_cat(_=None, cat_id=cid, tp=tipo_label):
-                if cat_id:
-                    ctx_cat = ReportContext.from_query(page).com(
-                        data_inicio=data_ini_sel[0],
-                        data_fim=data_fim_sel[0],
-                        tipo=tp,
-                        categoria_id=str(cat_id),
-                        origem="relatorios",
-                    )
-                    ir_relatorio_categoria(page, str(cat_id), ctx_cat)
-                else:
-                    ir_relatorio_lancamentos(
-                        page,
-                        tipo=tp,
-                        data_inicio=data_ini_sel[0],
-                        data_fim=data_fim_sel[0],
-                        origem="relatorios",
-                    )
-
-            col_categorias.controls.append(
-                ft.Container(
-                    padding=pad(h=12, v=8),
-                    bgcolor=T.SURFACE_ALT,
-                    border_radius=10,
-                    on_click=_abrir_cat,
-                    ink=True,
-                    content=ft.Column(
-                        spacing=5,
-                        controls=[
-                            ft.Row(
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                controls=[
-                                    ft.Row(
-                                        spacing=8,
-                                        controls=[
-                                            ft.Container(width=10, height=10, bgcolor=cor_cat, border_radius=5),
-                                            ft.Text(nome_cat, color=T.TEXT_PRIMARY, size=13, weight=ft.FontWeight.W_600),
-                                        ],
-                                    ),
-                                    ft.Row(
-                                        spacing=8,
-                                        controls=[
-                                            ft.Text(f"{perc * 100:.1f}%", color=T.TEXT_MUTED, size=11.5),
-                                            ft.Text(formatar_moeda(total_cat), color=T.TEXT_PRIMARY, size=13, weight=ft.FontWeight.BOLD),
-                                            ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, color=T.TEXT_MUTED, size=15),
-                                        ],
-                                    ),
-                                ],
-                            ),
-                            ft.ProgressBar(value=progresso, color=cor_cat, bgcolor=T.cor_com_opacidade(T.BORDER, 0.31), height=5, border_radius=3),
-                        ],
-                    ),
-                )
-            )
-
-    def _popular_potes(resumo_dados: dict | None = None, di: str | None = None, df: str | None = None):
-        col_regra5030.controls.clear()
-        try:
-            resumo = resumo_dados if isinstance(resumo_dados, dict) else db.obter_resumo_potes(di or data_ini_sel[0], df or data_fim_sel[0])
-            potes = resumo.get("potes") or []
-            if not potes:
-                col_regra5030.controls.append(
-                    ft.Text("Nenhum pote configurado.", color=T.TEXT_MUTED, size=12.5)
-                )
-                return
-
-            for p in potes:
-                nome = p.get("nome", "Pote")
-                cor = p.get("cor") or T.PRIMARY
-                gasto = float(p.get("gasto", 0) or 0)
-                previsto = float(p.get("previsto", 0) or 0)
-                pid = p.get("id")
-                pct_meta = float(p.get("percentual", 0) or 0)
-                progresso = min(1.0, max(0.0, gasto / previsto)) if previsto > 0 else (1.0 if gasto > 0 else 0.0)
-
-                col_regra5030.controls.append(
-                    ft.Container(
-                        padding=pad(h=12, v=10),
-                        bgcolor=T.SURFACE_ALT,
-                        border_radius=12,
-                        on_click=(lambda _, pt_id=pid: ir_relatorio_lancamentos(page, tipo="Despesa", pote=pt_id, origem="relatorios")) if pid else None,
-                        ink=bool(pid),
-                        tooltip=f"Ver lançamentos do pote {nome}",
-                        content=ft.Column(
-                            spacing=5,
-                            controls=[
-                                ft.Row(
-                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                    controls=[
-                                        ft.Row(
-                                            spacing=8,
-                                            controls=[
-                                                ft.Container(width=10, height=10, bgcolor=cor, border_radius=5),
-                                                ft.Text(f"{nome} ({pct_meta:.0f}%)", color=T.TEXT_PRIMARY, size=13, weight=ft.FontWeight.W_600),
-                                            ],
-                                        ),
-                                        ft.Row(
-                                            spacing=4,
-                                            controls=[
-                                                ft.Text(formatar_moeda(gasto), color=cor, size=12, weight=ft.FontWeight.BOLD),
-                                                ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, color=T.TEXT_MUTED, size=16),
-                                            ],
-                                        ),
-                                    ],
-                                ),
-                                ft.ProgressBar(value=progresso, color=cor, bgcolor=T.cor_com_opacidade(T.BORDER, 0.31), height=5, border_radius=3),
-                                ft.Row(
-                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                    controls=[
-                                        ft.Text(f"Gasto: {formatar_moeda(gasto)}", color=T.TEXT_MUTED, size=10.5),
-                                        ft.Text(f"Previsto: {formatar_moeda(previsto)}", color=T.TEXT_MUTED, size=10.5),
-                                    ],
-                                ),
-                            ],
-                        ),
-                    )
-                )
-        except Exception:
-            col_regra5030.controls.append(
-                ft.Text("Potes financeiros indisponíveis no momento.", color=T.TEXT_MUTED, size=12.5)
-            )
-
-    def _popular_emprestimos(dados_emp: dict | None = None):
-        col_emprestimos.controls.clear()
-        dados = dados_emp if isinstance(dados_emp, dict) else {}
-        total_a_receber = float(
-            dados.get("total_a_receber")
-            if dados.get("total_a_receber") is not None
-            else (dados.get("total_pendente") or 0.0)
-        )
-        total_recebido = float(
-            dados.get("recebido_no_periodo")
-            if dados.get("recebido_no_periodo") is not None
-            else (
-                dados.get("total_recebido_periodo")
-                if dados.get("total_recebido_periodo") is not None
-                else (dados.get("recebido_periodo") or dados.get("total_recebido") or 0.0)
-            )
-        )
-        grupos = list(dados.get("pessoas") or dados.get("por_pessoa") or [])
-
-        if not grupos and total_a_receber <= 0.005 and total_recebido <= 0.005:
-            col_emprestimos.controls.append(
-                ft.Container(
-                    padding=pad(h=16, v=24),
-                    alignment=ft.Alignment(0, 0),
-                    bgcolor=T.SURFACE_ALT,
-                    border_radius=12,
-                    border=borda(1, T.BORDER),
-                    content=ft.Column(
-                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                        spacing=6,
-                        controls=[
-                            ft.Icon(ft.Icons.SWAP_HORIZ_ROUNDED, color=T.TEXT_MUTED, size=28),
-                            ft.Text(
-                                "Nenhum empréstimo a terceiros registrado",
-                                color=T.TEXT_PRIMARY,
-                                size=13,
-                                weight=ft.FontWeight.W_600,
-                                text_align=ft.TextAlign.CENTER,
-                            ),
-                            ft.Text(
-                                "Quando você marcar uma despesa como empréstimo, o saldo a receber e os reembolsos por pessoa aparecerão aqui.",
-                                color=T.TEXT_MUTED,
-                                size=11.5,
-                                text_align=ft.TextAlign.CENTER,
-                            ),
-                        ],
-                    ),
-                )
-            )
-            return
-
-        # Resumo no topo: Total a Receber (em aberto) + Recebido no período
-        resumo_row = ft.ResponsiveRow(
-            spacing=10,
-            run_spacing=10,
-            controls=[
-                ft.Container(
-                    col={"xs": 12, "sm": 6},
-                    padding=pad(h=12, v=10),
-                    bgcolor=T.cor_com_opacidade(T.INFO, 0.08),
-                    border_radius=10,
-                    border=borda(1, T.cor_com_opacidade(T.INFO, 0.25)),
-                    content=ft.Column(
-                        spacing=2,
-                        controls=[
-                            ft.Text("Total a Receber (em aberto)", color=T.TEXT_MUTED, size=11, weight=ft.FontWeight.W_600),
-                            ft.Text(formatar_moeda(total_a_receber), color=T.INFO, size=16, weight=ft.FontWeight.BOLD),
-                        ],
-                    ),
-                ),
-                ft.Container(
-                    col={"xs": 12, "sm": 6},
-                    padding=pad(h=12, v=10),
-                    bgcolor=T.cor_com_opacidade(T.RECEITA, 0.08),
-                    border_radius=10,
-                    border=borda(1, T.cor_com_opacidade(T.RECEITA, 0.25)),
-                    content=ft.Column(
-                        spacing=2,
-                        controls=[
-                            ft.Text("Recebido no período", color=T.TEXT_MUTED, size=11, weight=ft.FontWeight.W_600),
-                            ft.Text(formatar_moeda(total_recebido), color=T.RECEITA, size=16, weight=ft.FontWeight.BOLD),
-                        ],
-                    ),
-                ),
-            ],
-        )
-        col_emprestimos.controls.append(resumo_row)
-
-        if not grupos:
-            col_emprestimos.controls.append(
-                ft.Text("Nenhum reembolso pendente em aberto no momento.", color=T.TEXT_MUTED, size=12)
-            )
-            return
-
-        for grupo in grupos:
-            if not isinstance(grupo, dict):
-                continue
-            pessoa = str(grupo.get("pessoa") or grupo.get("emprestimo_pessoa") or "Terceiro").strip() or "Terceiro"
-            pend_val = float(
-                grupo.get("total_pendente")
-                if grupo.get("total_pendente") is not None
-                else (grupo.get("pendente") or 0.0)
-            )
-            prox_raw = str(grupo.get("proxima_data") or grupo.get("proximo_vencimento") or "")[:10]
-            prox_br_raw = str(grupo.get("proxima_data_br") or "").strip()
-            prox_curta = prox_br_raw[:5] if len(prox_br_raw) >= 5 else (formatar_data_br(prox_raw)[:5] if len(prox_raw) == 10 else "")
-            itens_abertos = list(
-                grupo.get("itens_abertos")
-                or grupo.get("itens_em_aberto")
-                or grupo.get("pendentes")
-                or grupo.get("itens")
-                or []
-            )
-
-            sub_txt = f"{formatar_moeda(pend_val)} pendente" + (f" · Próx.: {prox_curta}" if prox_curta else "")
-
-            icone_expand = ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, color=T.TEXT_MUTED, size=18)
-            linhas_itens: list[ft.Control] = []
-            for it in itens_abertos:
-                if not isinstance(it, dict):
-                    continue
-                desc_it = str(it.get("descricao") or f"Reembolso · {pessoa}").strip()
-                dt_it_raw = str(it.get("data_vencimento") or it.get("data") or "")[:10]
-                dt_it_br = formatar_data_br(dt_it_raw) if len(dt_it_raw) == 10 else "—"
-                val_it = float(it.get("valor") or 0.0)
-                linhas_itens.append(
-                    ft.Container(
-                        padding=pad(h=10, v=7),
-                        bgcolor=T.SURFACE,
-                        border_radius=8,
-                        border=borda(1, T.BORDER),
-                        content=ft.Row(
-                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                            spacing=8,
-                            controls=[
-                                ft.Column(
-                                    spacing=1,
-                                    expand=True,
-                                    controls=[
-                                        ft.Text(
-                                            desc_it,
-                                            color=T.TEXT_PRIMARY,
-                                            size=12,
-                                            weight=ft.FontWeight.W_600,
-                                            max_lines=1,
-                                            overflow=ft.TextOverflow.ELLIPSIS,
-                                        ),
-                                        ft.Text(f"Previsto: {dt_it_br}", color=T.TEXT_MUTED, size=10.5),
-                                    ],
-                                ),
-                                ft.Text(
-                                    formatar_moeda(val_it),
-                                    color=T.INFO,
-                                    size=12.5,
-                                    weight=ft.FontWeight.BOLD,
-                                ),
-                            ],
-                        ),
-                    )
-                )
-
-            col_detalhes = ft.Column(
-                spacing=6,
-                visible=False,
-                controls=linhas_itens or [
-                    ft.Text("Sem lançamentos detalhados em aberto.", color=T.TEXT_MUTED, size=11)
-                ],
-            )
-
-            def _toggle_pessoa(_=None, det=col_detalhes, ic=icone_expand):
-                det.visible = not det.visible
-                ic.icon = ft.Icons.EXPAND_MORE_ROUNDED if det.visible else ft.Icons.CHEVRON_RIGHT_ROUNDED
-                _safe_update()
-
-            col_emprestimos.controls.append(
-                ft.Container(
-                    padding=pad(h=12, v=10),
-                    bgcolor=T.SURFACE_ALT,
-                    border_radius=12,
-                    border=borda(1, T.BORDER),
-                    content=ft.Column(
-                        spacing=8,
-                        controls=[
-                            ft.Container(
-                                ink=True,
-                                on_click=_toggle_pessoa,
-                                content=ft.Row(
-                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                    spacing=8,
-                                    controls=[
-                                        ft.Row(
-                                            spacing=8,
-                                            expand=True,
-                                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                            controls=[
-                                                ft.Container(
-                                                    width=30,
-                                                    height=30,
-                                                    border_radius=8,
-                                                    bgcolor=T.cor_com_opacidade(T.INFO, 0.12),
-                                                    alignment=ft.Alignment(0, 0),
-                                                    content=ft.Icon(ft.Icons.PERSON_ROUNDED, color=T.INFO, size=16),
-                                                ),
-                                                ft.Column(
-                                                    spacing=1,
-                                                    expand=True,
-                                                    controls=[
-                                                        ft.Text(
-                                                            f"{pessoa} — {sub_txt}",
-                                                            color=T.TEXT_PRIMARY,
-                                                            size=12.5,
-                                                            weight=ft.FontWeight.W_600,
-                                                            max_lines=2,
-                                                            overflow=ft.TextOverflow.ELLIPSIS,
-                                                        ),
-                                                        ft.Text(
-                                                            f"{len(itens_abertos)} lançamento(s) em aberto · toque para ver",
-                                                            color=T.TEXT_MUTED,
-                                                            size=10.5,
-                                                        ),
-                                                    ],
-                                                ),
-                                            ],
-                                        ),
-                                        icone_expand,
-                                    ],
-                                ),
-                            ),
-                            col_detalhes,
-                        ],
-                    ),
-                )
-            )
-
-    def _popular_balanco_semestral(dados_bal: list | None = None):
-        col_balanco.controls.clear()
-        try:
-            itens_bal = dados_bal if isinstance(dados_bal, list) else db.obter_balanco_6_meses()
-            if not itens_bal:
-                col_balanco.controls.append(
-                    ft.Text("Sem histórico de 6 meses no momento.", color=T.TEXT_MUTED, size=12.5)
-                )
-                return
-
-            for item in dados_bal:
-                mm = int(item.get("mes", 0) or 0)
-                aa = int(item.get("ano", 0) or 0)
-                label_mes = item.get("label") or f"{mm:02d}/{aa}"
-                r = float(item.get("receitas", 0) or 0)
-                d = float(item.get("despesas", 0) or 0)
-                s = float(item.get("saldo", r - d) or 0)
-
-                maior_valor = max(r, d, 1.0)
-                prop_rec  = min(1.0, r / maior_valor)
-                prop_desp = min(1.0, d / maior_valor)
-
-                def _abrir_mes(_=None, mes_i=mm, ano_i=aa):
-                    if 1 <= mes_i <= 12 and ano_i >= 2000:
-                        d1 = date(ano_i, mes_i, 1)
-                        d2 = date(ano_i, mes_i, calendar.monthrange(ano_i, mes_i)[1])
-                        ir_relatorio_lancamentos(
-                            page,
-                            ctx=ReportContext(data_inicio=d1, data_fim=d2, origem="relatorios"),
-                        )
-                    else:
-                        ir_relatorio_fluxo(page)
-
-                col_balanco.controls.append(
-                    ft.Container(
-                        padding=pad(all_=12),
-                        bgcolor=T.SURFACE_ALT,
-                        border_radius=10,
-                        on_click=_abrir_mes,
-                        ink=True,
-                        content=ft.Column(
-                            spacing=6,
-                            controls=[
-                                ft.Row(
-                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                    controls=[
-                                        ft.Row(
-                                            spacing=4,
-                                            controls=[
-                                                ft.Text(label_mes, color=T.TEXT_PRIMARY, size=13, weight=ft.FontWeight.BOLD),
-                                                ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, color=T.TEXT_MUTED, size=15),
-                                            ],
-                                        ),
-                                        ft.Text(
-                                            f"Saldo: {formatar_moeda(s)}",
-                                            color=T.RECEITA if s >= 0 else T.DESPESA,
-                                            size=12.5,
-                                            weight=ft.FontWeight.BOLD,
-                                        ),
-                                    ],
-                                ),
-                                ft.Row(
-                                    spacing=8,
-                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                    controls=[
-                                        ft.Text("Receitas", size=11, color=T.TEXT_MUTED, width=62),
-                                        ft.ProgressBar(value=prop_rec, color=T.RECEITA, bgcolor=T.cor_com_opacidade(T.BORDER, 0.31), height=5, expand=True),
-                                        ft.Text(formatar_moeda(r), size=11, color=T.RECEITA, width=90, text_align=ft.TextAlign.RIGHT),
-                                    ],
-                                ),
-                                ft.Row(
-                                    spacing=8,
-                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                    controls=[
-                                        ft.Text("Despesas", size=11, color=T.TEXT_MUTED, width=62),
-                                        ft.ProgressBar(value=prop_desp, color=T.DESPESA, bgcolor=T.cor_com_opacidade(T.BORDER, 0.31), height=5, expand=True),
-                                        ft.Text(formatar_moeda(d), size=11, color=T.DESPESA, width=90, text_align=ft.TextAlign.RIGHT),
-                                    ],
-                                ),
-                            ],
-                        ),
-                    )
-                )
-        except Exception:
-            col_balanco.controls.append(
-                ft.Text("Sem histórico de 6 meses no momento.", color=T.TEXT_MUTED, size=12.5)
-            )
-
-    # ── KPIs Topo Clicáveis (2x2 no Mobile, 1x4 no Desktop) ───────────────────
-    kpis_topo = ft.ResponsiveRow(
-        spacing=8 if mobile else 12,
-        run_spacing=8 if mobile else 12,
-        controls=[
-            kpi_clicavel(
-                titulo="Receitas no Período",
-                valor_control=txt_rec_mes,
-                subtitulo="Extrato de receitas",
-                icone=ft.Icons.ARROW_UPWARD_ROUNDED,
-                cor=T.RECEITA,
-                col={"xs": 6, "sm": 6, "md": 3},
-                mobile=mobile,
-                compacto=mobile,
-                on_click=lambda _: ir_relatorio_lancamentos(page, tipo="Receita", origem="relatorios"),
-            ),
-            kpi_clicavel(
-                titulo="Despesas no Período",
-                valor_control=txt_desp_mes,
-                subtitulo="Extrato de despesas",
-                icone=ft.Icons.ARROW_DOWNWARD_ROUNDED,
-                cor=T.DESPESA,
-                col={"xs": 6, "sm": 6, "md": 3},
-                mobile=mobile,
-                compacto=mobile,
-                on_click=lambda _: ir_relatorio_lancamentos(page, tipo="Despesa", origem="relatorios"),
-            ),
-            kpi_clicavel(
-                titulo="Resultado Líquido",
-                valor_control=txt_saldo_mes,
-                subtitulo="Extrato completo",
-                icone=ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED,
-                cor=T.SALDO,
-                col={"xs": 6, "sm": 6, "md": 3},
-                mobile=mobile,
-                compacto=mobile,
-                on_click=lambda _: ir_relatorio_lancamentos(page, origem="relatorios"),
-            ),
-            kpi_clicavel(
-                titulo="Taxa de Poupança",
-                valor_control=txt_taxa_poupanca,
-                subtitulo="Pilar Investimento",
-                icone=ft.Icons.SAVINGS_ROUNDED,
-                cor=T.PRIMARY,
-                col={"xs": 6, "sm": 6, "md": 3},
-                mobile=mobile,
-                compacto=mobile,
-                on_click=lambda _: ir_relatorio_regra(page, "Investimento"),
-            ),
-        ],
+    txt_busca = ft.TextField(
+        data="relatorios_busca_input",
+        value=estado_ref[0].busca_texto,
+        hint_text="Buscar lançamento..." if mobile else "Buscar por descrição, tag ou observação...",
+        prefix_icon=ft.Icons.SEARCH_ROUNDED,
+        expand=True,
+        height=42 if mobile else 40,
+        border_radius=T.RADIUS_MD,
+        filled=True,
+        fill_color=paleta["input_bg"],
+        border_color=paleta["input_border"],
+        focused_border_color=paleta["primary_accent"],
+        cursor_color=paleta["primary_accent"],
+        text_size=13,
+        color=paleta["text_primary"],
+        hint_style=ft.TextStyle(color=paleta["text_hint"], size=12.5),
+        content_padding=T.pad(h=12, v=8),
+        on_change=_ao_digitar_busca,
     )
 
-    # ── Painéis Analíticos Clicáveis ──────────────────────────────────────────
-    secao_cat = ft.Container(
-        col={"xs": 12, "md": 6},
-        padding=pad(all_=18),
-        bgcolor=T.SURFACE,
-        border_radius=16,
-        border=borda(),
-        content=ft.Column(
-            spacing=12,
-            controls=[
-                ft.Row(
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                    controls=[
-                        txt_titulo_cat,
-                        ft.TextButton(
-                            content=ft.Text("Ver todas →", color=T.PRIMARY, size=11.5, weight=ft.FontWeight.W_600),
-                            on_click=lambda _: ir_relatorio_lancamentos(
-                                page,
-                                tipo="Receita" if (filtro_ativo[0] and filtro_ativo[0].get("tipo") == "receita") else "Despesa",
-                                data_inicio=data_ini_sel[0],
-                                data_fim=data_fim_sel[0],
-                                origem="relatorios",
-                            ),
-                        ),
-                    ],
-                ),
-                ft.Divider(color=T.BORDER, height=1),
-                col_categorias,
-            ],
-        ),
-    )
-
-    secao_regra = ft.Container(
-        col={"xs": 12, "md": 6},
-        padding=pad(all_=18),
-        bgcolor=T.SURFACE,
-        border_radius=16,
-        border=borda(),
-        content=ft.Column(
-            spacing=12,
-            controls=[
-                ft.Row(
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                    controls=[
-                        ft.Row(
-                            spacing=8,
-                            controls=[
-                                ft.Icon(ft.Icons.ALL_INBOX_ROUNDED, color="#6C5CE7", size=18),
-                                ft.Text("6 Potes Financeiros", color=T.TEXT_PRIMARY, size=14.5, weight=ft.FontWeight.BOLD),
-                            ],
-                        ),
-                        ft.TextButton(
-                            content=ft.Text("Ver despesas →", color=T.PRIMARY, size=11.5, weight=ft.FontWeight.W_600),
-                            on_click=lambda _: ir_relatorio_lancamentos(page, tipo="Despesa", origem="relatorios"),
-                        ),
-                    ],
-                ),
-                ft.Divider(color=T.BORDER, height=1),
-                col_regra5030,
-            ],
-        ),
-    )
-
-    secao_emprestimos = ft.Container(
-        col={"xs": 12},
-        padding=pad(all_=18),
-        bgcolor=T.SURFACE,
-        border_radius=16,
-        border=borda(),
-        content=ft.Column(
-            spacing=12,
-            controls=[
-                ft.Row(
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    controls=[
-                        ft.Row(
-                            spacing=8,
-                            controls=[
-                                ft.Icon(ft.Icons.SWAP_HORIZ_ROUNDED, color=T.INFO, size=18),
-                                ft.Text(
-                                    "Empréstimos & Reembolsos",
-                                    color=T.TEXT_PRIMARY,
-                                    size=14.5,
-                                    weight=ft.FontWeight.BOLD,
-                                ),
-                            ],
-                        ),
-                        ft.Text("Valores a receber de terceiros", color=T.TEXT_MUTED, size=11),
-                    ],
-                ),
-                ft.Divider(color=T.BORDER, height=1),
-                col_emprestimos,
-            ],
-        ),
-    )
-
-    secao_balanco = ft.Container(
-        col={"xs": 12},
-        padding=pad(all_=18),
-        bgcolor=T.SURFACE,
-        border_radius=16,
-        border=borda(),
-        content=ft.Column(
-            spacing=12,
-            controls=[
-                ft.Row(
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                    controls=[
-                        ft.Text("Balanço dos Últimos 6 Meses", color=T.TEXT_PRIMARY, size=14.5, weight=ft.FontWeight.BOLD),
-                        ft.TextButton(
-                            content=ft.Text("Ver relatório mensal →", color=T.PRIMARY, size=11.5, weight=ft.FontWeight.W_600),
-                            on_click=lambda _: ir_relatorio_fluxo(page),
-                        ),
-                    ],
-                ),
-                ft.Divider(color=T.BORDER, height=1),
-                col_balanco,
-            ],
-        ),
-    )
-
-    cabecalho = ft.Row(
-        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        controls=[
-            ft.Column(
-                spacing=2,
-                expand=True,
-                controls=[
-                    ft.Row(
-                        spacing=8,
-                        controls=[
-                            ft.Text(
-                                "Central de Relatórios",
-                                color=T.TEXT_PRIMARY,
-                                size=20 if mobile else 24,
-                                weight=ft.FontWeight.BOLD,
-                            ),
-                            spinner,
-                        ],
-                    ),
-                    txt_sub_periodo,
-                ],
-            ),
-            ft.FilledButton(
-                content=ft.Row(
-                    spacing=6,
-                    tight=True,
-                    controls=[
-                        ft.Icon(ft.Icons.RECEIPT_LONG_ROUNDED, color=ft.Colors.WHITE, size=16),
-                        ft.Text(
-                            "Extrato Geral",
-                            color=ft.Colors.WHITE,
-                            size=12.5,
-                            weight=ft.FontWeight.W_600,
-                        ),
-                    ],
-                ),
-                style=ft.ButtonStyle(
-                    bgcolor=T.PRIMARY,
-                    shape=ft.RoundedRectangleBorder(radius=10),
-                    padding=pad(h=14, v=10),
-                ),
-                on_click=lambda _: ir_relatorio_lancamentos(page, origem="relatorios"),
-            ),
-        ],
-    )
-
-    def on_periodo(d_ini: str, d_fim: str, m: int, a: int):
-        atualizar_datas_periodo_global(page, d_ini, d_fim, m, a)
-        carregar(d_ini=d_ini, d_fim=d_fim, mes=m, ano=a, inicial=False)
-
-    def on_mes_ano(m: int, a: int):
-        est = obter_estado_periodo_atual(page)
-        carregar(
-            d_ini=est["data_inicio"].isoformat(),
-            d_fim=est["data_fim"].isoformat(),
-            mes=m,
-            ano=a,
-            inicial=False,
-        )
-
-    secao_analitica_loading = ft.Container(
-        alignment=ft.Alignment(0, 0),
-        padding=pad(all_=50),
-        content=ft.Column(
-            spacing=12,
-            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            alignment=ft.MainAxisAlignment.CENTER,
-            controls=[
-                ft.ProgressRing(color=T.PRIMARY, width=32, height=32, stroke_width=3),
-                ft.Text("Carregando indicadores financeiros...", color=T.TEXT_MUTED, size=13, weight=ft.FontWeight.W_500),
-            ],
-        ),
-        visible=True,
-    )
-
-    secao_analitica_conteudo = ft.Column(
-        spacing=16,
+    # ── 4. Hosts reativos da tela ────────────────────────────────────────────
+    host_banner_filtro = ft.Container(visible=False)
+    host_command = ft.Container()
+    host_metrics = ft.Container()
+    host_body = ft.Container()
+    host_bulk = ft.Container(
+        data="relatorios_floating_bulk_host",
         visible=False,
-        controls=[
-            kpis_topo,
-            ft.ResponsiveRow(spacing=14, run_spacing=14, controls=[secao_cat, secao_regra]),
-            secao_emprestimos,
-            secao_balanco,
-        ],
+        left=12 if mobile else 16,
+        right=12 if mobile else 16,
+        bottom=12 if mobile else 16,
+        alignment=ft.Alignment(0, 1),
     )
+
+    # ── 5. Pipeline de filtragem/ordenação/métricas (100% puro) ──────────────
+    def _computar_recorte() -> dict[str, Any]:
+        st = estado_ref[0]
+        brutos = list(dados["lancamentos_brutos"] or [])
+        filtrados = filtrar_lancamentos(brutos, st)
+        ordenados = ordenar_lancamentos(filtrados, st.ordenacao)
+        grupos = agrupar_por_data(ordenados, st.ordenacao)
+        agrupado = bool(grupos and grupos[0].get("agrupado"))
+        metricas = calcular_metricas_recorte(
+            ordenados,
+            incluir_transferencias_demboxes=st.incluir_transferencias_demboxes,
+        )
+        qtd_pendentes = contar_pendentes_periodo(brutos, st)
+        resumo_sel = calcular_resumo_selecao(
+            ordenados,
+            st.selecionados_ids,
+            conta_id_filtro=st.conta_cartao_id,
+        )
+        # Mantém apenas IDs válidos presentes no recorte filtrado atual
+        if resumo_sel["ids_validos"] != st.selecionados_ids:
+            estado_ref[0] = replace(st, selecionados_ids=set(resumo_sel["ids_validos"]))
+        return {
+            "filtrados": ordenados,
+            "grupos": grupos,
+            "agrupado": agrupado,
+            "metricas": metricas,
+            "qtd_pendentes": qtd_pendentes,
+            "resumo_sel": resumo_sel,
+        }
+
+    # ── 6. Ações de Exportação CSV / PDF ─────────────────────────────────────
+    async def _exportar_async(extensao: str):
+        recorte = _computar_recorte()
+        st = estado_ref[0]
+        lancs = recorte["filtrados"]
+        metricas = recorte["metricas"]
+        nome_arq = nome_arquivo_exportacao(st, extensao)
+
+        try:
+            if extensao == "csv":
+                conteudo_bytes = gerar_csv_relatorio(lancs, st, metricas=metricas)
+            else:
+                conteudo_bytes = gerar_pdf_relatorio(
+                    lancs,
+                    st,
+                    metricas=metricas,
+                    titulo="Relatórios & Auditoria",
+                )
+        except Exception as ex:
+            T.mostrar_feedback(page, f"Erro ao gerar {extensao.upper()}: {ex}", "erro")
+            return
+
+        # Tenta salvar/baixar via FilePicker nativo do Flet 1.0.1 (Desktop e Web)
+        salvo_picker = False
+        if file_picker is not None:
+            try:
+                caminho_escolhido = await file_picker.save_file(
+                    dialog_title=f"Exportar {extensao.upper()} — Relatórios & Auditoria",
+                    file_name=nome_arq,
+                    allowed_extensions=[extensao],
+                    src_bytes=conteudo_bytes,
+                )
+                if caminho_escolhido:
+                    with open(caminho_escolhido, "wb") as fh:
+                        fh.write(conteudo_bytes)
+                    T.mostrar_feedback(
+                        page,
+                        f"{extensao.upper()} exportado ({len(lancs)} lançamento(s)): {caminho_escolhido}",
+                        "sucesso",
+                    )
+                    salvo_picker = True
+                elif bool(getattr(page, "web", False)):
+                    # Na Web o save_file dispara o download direto com src_bytes e retorna None
+                    T.mostrar_feedback(
+                        page,
+                        f"Download de {nome_arq} iniciado ({len(lancs)} lançamento(s)).",
+                        "sucesso",
+                    )
+                    salvo_picker = True
+            except Exception:
+                salvo_picker = False
+
+        if not salvo_picker:
+            try:
+                caminho_local = salvar_arquivo_exportacao(conteudo_bytes, nome_arq)
+                T.mostrar_feedback(
+                    page,
+                    f"{extensao.upper()} salvo em {caminho_local} ({len(lancs)} lançamento(s)).",
+                    "sucesso",
+                )
+            except Exception as ex_save:
+                T.mostrar_feedback(page, f"Não foi possível salvar {extensao.upper()}: {ex_save}", "erro")
+
+    def _on_export_csv():
+        _executar_async(page, _exportar_async, "csv")
+
+    def _on_export_pdf():
+        _executar_async(page, _exportar_async, "pdf")
+
+    # ── 7. Ações de Filtro, Período e Visões ─────────────────────────────────
+    def _abrir_modal_periodo():
+        st = estado_ref[0]
+        estado_modal = {
+            "modo": "mes" if st.periodo_preset == "mes" else "personalizado",
+            "data_inicio": st.data_inicio,
+            "data_fim": st.data_fim,
+            "mes": st.data_fim.month,
+            "ano": st.data_fim.year,
+            "dia_ciclo": est_p.get("dia_ciclo", 1),
+        }
+
+        def _ao_confirmar(novo_est: dict):
+            d_i = novo_est["data_inicio"]
+            d_f = novo_est["data_fim"]
+            if isinstance(d_i, str):
+                d_i = date.fromisoformat(d_i[:10])
+            if isinstance(d_f, str):
+                d_f = date.fromisoformat(d_f[:10])
+            modo_res = "mes" if novo_est.get("modo") == "mes" else "custom"
+            estado_ref[0] = replace(
+                estado_ref[0],
+                data_inicio=d_i,
+                data_fim=d_f,
+                periodo_preset=modo_res,
+                selecionados_ids=set(),
+            )
+            atualizar_datas_periodo_global(page, d_i, d_f, d_f.month, d_f.year)
+            _renderizar_tudo()
+            _carregar_dados(forcar=True)
+
+        abrir_modal_periodo_mobills(page=page, estado_periodo=estado_modal, on_confirm=_ao_confirmar)
+
+    def _on_select_periodo_preset(preset: str):
+        estado_ref[0] = aplicar_preset_periodo(estado_ref[0], preset)
+        _renderizar_tudo()
+        _carregar_dados(forcar=True)
+
+    def _on_select_banco(banco_id: str | None):
+        atual = estado_ref[0].conta_cartao_id
+        novo_id = None if (not banco_id or banco_id == atual) else banco_id
+        estado_ref[0] = replace(estado_ref[0], conta_cartao_id=novo_id, selecionados_ids=set())
+        _renderizar_tudo()
+        if estado_ref[0].view_mode == "saldo_por_banco":
+            _executar_async(page, _carregar_relatorio_conta_async)
+
+    def _on_select_view(nova_visao: str):
+        st = estado_ref[0]
+        if nova_visao == "extrato_geral":
+            # Clicar em Extrato Geral limpa preset se desejar voltar ao extrato completo
+            estado_ref[0] = replace(st, view_mode="extrato_geral", preset_ativo=None, tipo=None, status="todos", ordenacao="data_desc", selecionados_ids=set())
+        else:
+            estado_ref[0] = replace(st, view_mode=nova_visao, selecionados_ids=set())
+        _renderizar_tudo()
+        if nova_visao == "saldo_por_banco":
+            _executar_async(page, _carregar_visao_banco_async)
+        elif nova_visao == "cartoes_parcelas":
+            _executar_async(page, _carregar_visao_cartoes_async)
+
+    def _on_toggle_preset(preset: str):
+        estado_ref[0] = alternar_preset(estado_ref[0], preset)
+        _renderizar_tudo()
+
+    def _on_select_categoria(cat_id: str | None):
+        estado_ref[0] = replace(
+            estado_ref[0],
+            categoria_id=cat_id or None,
+            categoria_nome_filtro=None if cat_id else estado_ref[0].categoria_nome_filtro,
+            selecionados_ids=set(),
+        )
+        _renderizar_tudo()
+
+    def _on_select_pote(pote_id: str | None):
+        estado_ref[0] = replace(estado_ref[0], pote_id=pote_id or None, selecionados_ids=set())
+        _renderizar_tudo()
+
+    def _on_select_status(novo_status: str):
+        st_norm = (novo_status or "todos").strip().lower()
+        if st_norm not in ("todos", "pago", "pendente"):
+            st_norm = "todos"
+        preset = estado_ref[0].preset_ativo
+        if preset == "pendentes" and st_norm != "pendente":
+            preset = None
+        estado_ref[0] = replace(estado_ref[0], status=st_norm, preset_ativo=preset, selecionados_ids=set())
+        _renderizar_tudo()
+
+    def _on_change_ordenacao(nova_ord: str):
+        preset = estado_ref[0].preset_ativo
+        if preset == "maiores_gastos" and nova_ord != "valor_desc":
+            preset = None
+        estado_ref[0] = replace(estado_ref[0], ordenacao=nova_ord, preset_ativo=preset)
+        _renderizar_resultados()
+
+    def _on_toggle_internos(ativado: bool):
+        estado_ref[0] = replace(
+            estado_ref[0],
+            incluir_transferencias_demboxes=bool(ativado),
+            selecionados_ids=set(),
+        )
+        _renderizar_tudo()
+        _carregar_dados(forcar=True)
 
     def _limpar_filtro_inicial(_=None):
-        filtro_ativo[0] = None
+        filtro_ativo_ref[0] = None
         limpar_filtro_inicial_relatorio(page)
-        pilula_filtro_host.visible = False
-        txt_pilula_filtro.value = ""
-        txt_titulo_cat.value = "Despesas por Categoria"
         if view_ref[0] is not None:
             view_ref[0].filtro_inicial_ativo = None
-        carregar(
-            d_ini=periodo_original["data_inicio"],
-            d_fim=periodo_original["data_fim"],
-            mes=periodo_original["mes"],
-            ano=periodo_original["ano"],
-            inicial=False,
-        )
+        estado_ref[0] = limpar_filtros(estado_ref[0], referencia=ref_data, preservar_view_mode=False)
+        txt_busca.value = ""
+        _renderizar_tudo()
+        _carregar_dados(forcar=True)
 
-    def _abrir_extrato_filtrado(_=None):
-        f_at = filtro_ativo[0] or {}
-        tp = "Receita" if f_at.get("tipo") == "receita" else ("Despesa" if f_at.get("tipo") == "despesa" else None)
-        cid = f_at.get("categoria_id")
-        if cid:
-            ctx_cat = ReportContext.from_query(page).com(
-                data_inicio=data_ini_sel[0],
-                data_fim=data_fim_sel[0],
-                tipo=tp or "Despesa",
-                categoria_id=str(cid),
-                origem="relatorios",
-            )
-            ir_relatorio_categoria(page, str(cid), ctx_cat)
-            return
-        ir_relatorio_lancamentos(
+    def _on_limpar_filtros():
+        _limpar_filtro_inicial()
+
+    def _on_aplicar_filtros_mobile(valores: dict[str, Any]):
+        ant_int = estado_ref[0].incluir_transferencias_demboxes
+        novo_int = bool(valores.get("incluir_transferencias_demboxes", False))
+        estado_ref[0] = replace(
+            estado_ref[0],
+            categoria_id=valores.get("categoria_id") or None,
+            pote_id=valores.get("pote_id") or None,
+            status=str(valores.get("status") or "todos"),
+            ordenacao=str(valores.get("ordenacao") or "data_desc"),
+            incluir_transferencias_demboxes=novo_int,
+            selecionados_ids=set(),
+        )
+        _renderizar_tudo()
+        if novo_int != ant_int:
+            _carregar_dados(forcar=True)
+
+    def _on_open_filtros_sheet():
+        abrir_bottom_sheet_filtros_mobile(
             page,
-            tipo=tp,
-            data_inicio=data_ini_sel[0],
-            data_fim=data_fim_sel[0],
-            origem="relatorios",
+            paleta,
+            state=estado_ref[0],
+            categorias=dados["categorias"],
+            potes=dados["potes"],
+            on_aplicar=_on_aplicar_filtros_mobile,
+            on_limpar=_on_limpar_filtros,
+            on_open_periodo=_abrir_modal_periodo,
+            on_select_periodo_preset=_on_select_periodo_preset,
+            on_export_csv=_on_export_csv,
+            on_export_pdf=_on_export_pdf,
         )
 
-    btn_limpar_filtro = ft.GestureDetector(
-        mouse_cursor=ft.MouseCursor.CLICK,
-        content=ft.Container(
-            padding=pad(h=8, v=3),
-            border_radius=999,
-            bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.14),
-            ink=True,
-            on_click=_limpar_filtro_inicial,
-            content=ft.Text(
-                "× Limpar",
-                color=T.PRIMARY,
-                size=11.5,
-                weight=ft.FontWeight.W_600,
-            ),
-        ),
-    )
+    # ── 8. Seleção Múltipla e Ações em Lote ──────────────────────────────────
+    def _on_toggle_select_item(item_id: str, marcado: bool):
+        novos = set(estado_ref[0].selecionados_ids)
+        if marcado:
+            novos.add(item_id)
+        else:
+            novos.discard(item_id)
+        estado_ref[0] = replace(estado_ref[0], selecionados_ids=novos)
+        _renderizar_resultados()
 
-    btn_ver_extrato_filtro = ft.GestureDetector(
-        mouse_cursor=ft.MouseCursor.CLICK,
-        content=ft.Container(
-            padding=pad(h=8, v=3),
-            border_radius=999,
-            border=borda(1, T.BORDER),
-            bgcolor=T.SURFACE,
-            ink=True,
-            on_click=_abrir_extrato_filtrado,
-            content=ft.Text(
-                "Ver lançamentos ›",
-                color=T.TEXT_MUTED,
-                size=11.5,
-                weight=ft.FontWeight.W_500,
-            ),
-        ),
-    )
+    def _on_toggle_select_all(marcado: bool):
+        if marcado:
+            recorte = _computar_recorte()
+            novos = {str(it.get("id")) for it in recorte["filtrados"] if it.get("id")}
+        else:
+            novos = set()
+        estado_ref[0] = replace(estado_ref[0], selecionados_ids=novos)
+        _renderizar_resultados()
 
-    pilula_filtro_host = ft.Container(
-        visible=bool(filtro_inicial_sessao),
-        padding=pad(h=12, v=8),
-        border_radius=999,
-        bgcolor=T.cor_com_opacidade(T.PRIMARY, 0.08),
-        border=borda(1, T.cor_com_opacidade(T.PRIMARY, 0.30)),
-        content=ft.Row(
-            spacing=8,
-            tight=True,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            controls=[
-                ft.Icon(ft.Icons.FILTER_ALT_ROUNDED, color=T.PRIMARY, size=15),
-                txt_pilula_filtro,
-                btn_limpar_filtro,
-                btn_ver_extrato_filtro,
-            ],
-        ),
-    )
+    def _on_limpar_selecao():
+        estado_ref[0] = replace(estado_ref[0], selecionados_ids=set())
+        _renderizar_resultados()
 
-    conteudo = ft.Column(
-        spacing=16,
-        controls=[
-            cabecalho,
-            pilula_filtro_host,
-            ft.Column(
-                spacing=8,
-                controls=[
-                    ft.Row(
-                        spacing=6,
+    async def _marcar_selecionados_pago_async():
+        recorte = _computar_recorte()
+        ids_sel = list(recorte["resumo_sel"]["ids_validos"])
+        if not ids_sel:
+            return
+        try:
+            res = await db.atualizar_status_lancamentos_lote_async(
+                ids_sel,
+                novo_status="Pago",
+                lancamentos_contexto=recorte["filtrados"],
+            )
+            atualizados = int((res or {}).get("atualizados", 0) or 0)
+            ignorados = list((res or {}).get("ignorados_cartao") or [])
+            if atualizados > 0 and ignorados:
+                T.mostrar_feedback(
+                    page,
+                    f"{atualizados} lançamento(s) marcado(s) como Pago. {len(ignorados)} compra(s) de cartão ignorada(s) (quitadas via fatura).",
+                    "alerta",
+                )
+            elif atualizados > 0:
+                T.mostrar_feedback(page, f"{atualizados} lançamento(s) marcado(s) como Pago!", "sucesso")
+            elif ignorados:
+                T.mostrar_feedback(
+                    page,
+                    "Compras no cartão não podem ser marcadas como Pago individualmente; quite a fatura correspondente.",
+                    "alerta",
+                )
+            else:
+                T.mostrar_feedback(page, (res or {}).get("mensagem") or "Nenhum lançamento atualizado.", "info")
+
+            # Atualiza em memória imediatamente e sincroniza em seguida
+            ids_upd = set(str(x) for x in ((res or {}).get("ids_atualizados") or []))
+            if ids_upd:
+                for it in dados["lancamentos_brutos"]:
+                    if str(it.get("id") or "") in ids_upd:
+                        it["status"] = "Pago"
+
+            estado_ref[0] = replace(estado_ref[0], selecionados_ids=set())
+            _renderizar_tudo()
+            await _carregar_dados_async(forcar=True)
+        except Exception as ex:
+            T.mostrar_feedback(page, f"Erro ao atualizar status em lote: {ex}", "erro")
+
+    def _on_bulk_marcar_pago():
+        _executar_async(page, _marcar_selecionados_pago_async)
+
+    def _on_bulk_alterar_pote():
+        recorte = _computar_recorte()
+        ids_sel = list(recorte["resumo_sel"]["ids_validos"])
+        if not ids_sel:
+            return
+        potes_lista = list(dados["potes"] or POTES_PADRAO)
+        dlg_ref: list[ft.AlertDialog | None] = [None]
+
+        async def _aplicar_pote_lote_async(pote_id: str, pote_nome: str, pote_pos: int | None):
+            try:
+                res = await db.atualizar_pote_lancamentos_lote_async(
+                    ids_sel,
+                    pote_id=pote_id,
+                    potes=potes_lista,
+                )
+                qtd_ok = int((res or {}).get("atualizados", len(ids_sel)) or 0)
+                for it in dados["lancamentos_brutos"]:
+                    if str(it.get("id") or "") in set(ids_sel):
+                        it["pote_id"] = pote_id
+                        it["pote_nome"] = pote_nome
+                        if pote_pos is not None:
+                            it["pote_posicao"] = pote_pos
+                estado_ref[0] = replace(estado_ref[0], selecionados_ids=set())
+                T.mostrar_feedback(
+                    page,
+                    f"Pote '{pote_nome}' aplicado a {qtd_ok} lançamento(s)!",
+                    "sucesso",
+                )
+                _renderizar_tudo()
+                await _carregar_dados_async(forcar=True)
+            except Exception as ex:
+                T.mostrar_feedback(page, f"Erro ao alterar pote em lote: {ex}", "erro")
+
+        linhas_potes: list[ft.Control] = []
+        for p in potes_lista:
+            pid = str(p.get("id") or "")
+            pnome = str(p.get("nome") or "Pote")
+            ppos = p.get("posicao")
+            cor_p = TT.cor_pote_adaptativa(
+                posicao=int(ppos) if ppos is not None else None,
+                nome=pnome,
+                cor_salva=p.get("cor"),
+                is_dark=paleta["is_dark"],
+            )
+            bg_p, bd_p, txt_p = TT.estilo_banner_adaptativo(cor_p, is_dark=paleta["is_dark"])
+            emoji = TT.emoji_pote(int(ppos) if ppos is not None else None, pnome)
+
+            def _escolher(_=None, _pid=pid, _pnome=pnome, _ppos=ppos):
+                T.fechar_dialogo(page, dlg_ref[0])
+                _executar_async(page, _aplicar_pote_lote_async, _pid, _pnome, _ppos)
+
+            linhas_potes.append(
+                ft.Container(
+                    data=f"relatorios_modal_pote_{pid}",
+                    padding=T.pad(h=12, v=10),
+                    border_radius=T.RADIUS_MD,
+                    bgcolor=bg_p,
+                    border=T.borda(1, bd_p),
+                    ink=True,
+                    on_click=_escolher,
+                    content=ft.Row(
+                        spacing=10,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
-                            ft.Icon(ft.Icons.GRID_VIEW_ROUNDED, color=T.PRIMARY, size=16),
-                            ft.Text("Relatórios Especializados", color=T.TEXT_PRIMARY, size=14.5, weight=ft.FontWeight.BOLD),
+                            ft.Text(emoji, size=16),
+                            ft.Text(pnome, size=13, weight=ft.FontWeight.W_600, color=txt_p, expand=True),
+                            ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, size=16, color=txt_p),
                         ],
                     ),
-                    grid_catalogo,
-                ],
+                )
+            )
+
+        dlg = ft.AlertDialog(
+            bgcolor=paleta["surface"],
+            title=ft.Text(
+                f"Alterar Pote ({len(ids_sel)} selecionado(s))",
+                size=16,
+                weight=ft.FontWeight.W_700,
+                color=paleta["text_primary"],
             ),
-            secao_analitica_loading,
-            secao_analitica_conteudo,
-            ft.Container(height=28),
+            content=ft.Container(
+                width=340,
+                content=ft.Column(spacing=8, tight=True, controls=linhas_potes),
+            ),
+            actions=[
+                ft.TextButton("Cancelar", on_click=lambda _: T.fechar_dialogo(page, dlg_ref[0])),
+            ],
+        )
+        dlg_ref[0] = dlg
+        T.abrir_dialogo(page, dlg)
+
+    # ── 9. Ações Individuais de Linha (Status, Editar, Excluir) ──────────────
+    def _on_toggle_status_item(item: dict):
+        if eh_cartao_fatura(item):
+            T.mostrar_feedback(
+                page,
+                "Compras no cartão só mudam para Pago quando a fatura for efetivamente paga.",
+                "alerta",
+            )
+            return
+        lid = str(item.get("id") or "")
+        if not lid:
+            return
+        novo_status = "Pendente" if str(item.get("status") or "").lower() == "pago" else "Pago"
+        try:
+            db.atualizar_lancamento(lid, {"status": novo_status})
+            item["status"] = novo_status
+            T.mostrar_feedback(page, f"Status alterado para {novo_status}.", "sucesso")
+            _renderizar_tudo()
+        except Exception as ex:
+            T.mostrar_feedback(page, f"Erro ao alterar status: {ex}", "erro")
+
+    def _on_edit_item(item: dict):
+        async def _abrir_edicao():
+            await abrir_lancamento_async(
+                page,
+                lancamento=item,
+                on_saved=lambda: _carregar_dados(forcar=True),
+            )
+
+        _executar_async(page, _abrir_edicao)
+
+    def _on_novo_lancamento():
+        async def _abrir_novo():
+            await abrir_lancamento_async(
+                page,
+                on_saved=lambda: _carregar_dados(forcar=True),
+            )
+
+        _executar_async(page, _abrir_novo)
+
+    def _on_delete_item(item: dict):
+        lid = str(item.get("id") or "")
+        if not lid:
+            return
+        tem_serie = bool(item.get("serie_id") or item.get("recorrente_id"))
+        dlg_ref: list[ft.AlertDialog | None] = [None]
+
+        def _confirmar_unico(_=None):
+            T.fechar_dialogo(page, dlg_ref[0])
+            try:
+                db.deletar_lancamento(lid)
+                dados["lancamentos_brutos"] = [
+                    it for it in dados["lancamentos_brutos"] if str(it.get("id") or "") != lid
+                ]
+                novos_sel = set(estado_ref[0].selecionados_ids)
+                novos_sel.discard(lid)
+                estado_ref[0] = replace(estado_ref[0], selecionados_ids=novos_sel)
+                T.mostrar_feedback(page, "Lançamento excluído!", "sucesso")
+                _renderizar_tudo()
+            except Exception as ex:
+                T.mostrar_feedback(page, f"Erro ao excluir lançamento: {ex}", "erro")
+
+        def _confirmar_serie(_=None):
+            T.fechar_dialogo(page, dlg_ref[0])
+            try:
+                sid = str(item.get("serie_id") or item.get("recorrente_id"))
+                db.excluir_serie(sid, a_partir_de=str(item.get("data") or "")[:10])
+                T.mostrar_feedback(page, "Série excluída a partir desta data!", "sucesso")
+                _carregar_dados(forcar=True)
+            except Exception as ex:
+                T.mostrar_feedback(page, f"Erro ao excluir série: {ex}", "erro")
+
+        acoes: list[ft.Control] = [
+            ft.TextButton("Cancelar", on_click=lambda _: T.fechar_dialogo(page, dlg_ref[0])),
+            ft.FilledButton(
+                "Excluir este",
+                style=ft.ButtonStyle(bgcolor=paleta["despesa"], color=ft.Colors.WHITE),
+                on_click=_confirmar_unico,
+            ),
+        ]
+        if tem_serie:
+            acoes.append(
+                ft.FilledButton(
+                    "Este e próximos",
+                    style=ft.ButtonStyle(bgcolor=paleta["amber"], color=ft.Colors.WHITE),
+                    on_click=_confirmar_serie,
+                )
+            )
+
+        dlg = ft.AlertDialog(
+            bgcolor=paleta["surface"],
+            title=ft.Text("Confirmar Exclusão", size=16, weight=ft.FontWeight.W_700, color=paleta["text_primary"]),
+            content=ft.Text(
+                f"Deseja excluir '{item.get('descricao') or 'Lançamento'}' ({formatar_moeda(float(item.get('valor') or 0))})?",
+                size=13,
+                color=paleta["text_muted"],
+            ),
+            actions=acoes,
+        )
+        dlg_ref[0] = dlg
+        T.abrir_dialogo(page, dlg)
+
+    # ── 10. Renderização Modular dos Hosts ───────────────────────────────────
+    def _renderizar_banner_filtro():
+        f_at = filtro_ativo_ref[0]
+        if not f_at:
+            host_banner_filtro.visible = False
+            host_banner_filtro.content = None
+            return
+        st = estado_ref[0]
+        rotulo = formatar_rotulo_filtro_inicial(f_at)
+        periodo_br = f"{formatar_data_br(st.data_inicio.isoformat())} a {formatar_data_br(st.data_fim.isoformat())}"
+        host_banner_filtro.visible = bool(rotulo)
+        host_banner_filtro.content = construir_banner_filtro_inicial(
+            paleta,
+            rotulo=rotulo,
+            periodo_completo=periodo_br,
+            on_limpar=_limpar_filtro_inicial,
+            visivel=bool(rotulo),
+        )
+
+    def _renderizar_command(qtd_pendentes: int):
+        st = estado_ref[0]
+        if mobile:
+            host_command.content = construir_command_mobile(
+                paleta,
+                state=st,
+                contas=dados["contas"],
+                qtd_pendentes=qtd_pendentes,
+                qtd_filtros_avancados=contar_filtros_avancados_ativos(st),
+                txt_busca_control=txt_busca,
+                on_open_filtros_sheet=_on_open_filtros_sheet,
+                on_select_banco=_on_select_banco,
+                on_select_view=_on_select_view,
+                on_toggle_preset=_on_toggle_preset,
+                on_open_periodo=_abrir_modal_periodo,
+            )
+        else:
+            host_command.content = construir_command_card_desktop(
+                paleta,
+                state=st,
+                contas=dados["contas"],
+                categorias=dados["categorias"],
+                potes=dados["potes"],
+                qtd_pendentes=qtd_pendentes,
+                txt_busca_control=txt_busca,
+                on_export_csv=_on_export_csv,
+                on_export_pdf=_on_export_pdf,
+                on_select_banco=_on_select_banco,
+                on_select_view=_on_select_view,
+                on_toggle_preset=_on_toggle_preset,
+                on_open_periodo=_abrir_modal_periodo,
+                on_select_periodo_preset=_on_select_periodo_preset,
+                on_select_categoria=_on_select_categoria,
+                on_select_pote=_on_select_pote,
+                on_select_status=_on_select_status,
+                on_toggle_internos=_on_toggle_internos,
+                on_limpar_filtros=_on_limpar_filtros,
+            )
+
+    def _renderizar_resultados(recorte: dict[str, Any] | None = None, atualizar: bool = True):
+        rec = recorte if recorte is not None else _computar_recorte()
+        st = estado_ref[0]
+        priv = privacidade_ref[0]
+
+        host_metrics.content = construir_metric_cards_strip(
+            paleta,
+            metricas=rec["metricas"],
+            preset_ativo=st.preset_ativo,
+            privacidade=priv,
+            mobile=mobile,
+            on_click_entradas=lambda: _on_toggle_preset("receitas"),
+            on_click_saidas=lambda: _on_toggle_preset("despesas"),
+        )
+
+        tem_filtros = bool(
+            st.busca_texto.strip()
+            or st.conta_cartao_id
+            or st.preset_ativo
+            or contar_filtros_avancados_ativos(st) > 0
+            or filtro_ativo_ref[0]
+        )
+
+        if st.view_mode == "saldo_por_banco":
+            contas_res = dados["contas_resumo"] or dados["contas"]
+            host_body.content = construir_visao_saldo_por_banco(
+                paleta,
+                contas_resumo=contas_res,
+                conta_selecionada_id=st.conta_cartao_id,
+                relatorio_conta=dados["relatorio_conta"],
+                privacidade=priv,
+                mobile=mobile,
+                on_select_banco=lambda cid: _on_select_banco(cid),
+            )
+        elif st.view_mode == "cartoes_parcelas":
+            faturas_para_resumo = list(dados["faturas"] or [])
+            alvo_cc = str(st.conta_cartao_id or "").strip()
+            if alvo_cc:
+                ids_cartoes = {
+                    str(c.get("id") or "").strip()
+                    for c in (dados["cartoes"] or [])
+                    if isinstance(c, dict) and c.get("id")
+                } | {
+                    str(f.get("cartao_id") or "").strip()
+                    for f in faturas_para_resumo
+                    if isinstance(f, dict) and f.get("cartao_id")
+                }
+                if alvo_cc in ids_cartoes:
+                    faturas_para_resumo = [
+                        f for f in faturas_para_resumo
+                        if isinstance(f, dict) and str(f.get("cartao_id") or "").strip() == alvo_cc
+                    ]
+            resumo_c = resumo_cartoes_parcelas(
+                cartoes=dados["cartoes"],
+                faturas=faturas_para_resumo,
+                lancamentos=rec["filtrados"],
+            )
+            host_body.content = construir_visao_cartoes_parcelas(
+                paleta,
+                resumo_cartoes=resumo_c,
+                cartao_selecionado_id=st.conta_cartao_id,
+                privacidade=priv,
+                mobile=mobile,
+                on_select_cartao=lambda cid: _on_select_banco(cid),
+            )
+        else:
+            host_body.content = construir_card_extrato_detalhado(
+                paleta,
+                lancamentos=rec["filtrados"],
+                grupos_dia=rec["grupos"],
+                agrupado_por_dia=rec["agrupado"],
+                ordenacao=st.ordenacao,
+                selecionados_ids=st.selecionados_ids,
+                privacidade=priv,
+                mobile=mobile,
+                tem_filtros_ativos=tem_filtros,
+                on_change_ordenacao=_on_change_ordenacao,
+                on_toggle_select_all=_on_toggle_select_all,
+                on_toggle_select_item=_on_toggle_select_item,
+                on_filter_conta=lambda cid: _on_select_banco(cid),
+                on_toggle_status=_on_toggle_status_item,
+                on_edit_item=_on_edit_item,
+                on_delete_item=_on_delete_item,
+                on_limpar_filtros=_on_limpar_filtros,
+                on_novo_lancamento=_on_novo_lancamento,
+            )
+
+        resumo_sel = rec["resumo_sel"]
+        qtd_sel = int(resumo_sel.get("quantidade", 0) or 0)
+        bulk_ctrl = construir_floating_bulk_bar(
+            paleta,
+            quantidade=qtd_sel,
+            soma_liquida=float(resumo_sel.get("soma_liquida", 0.0) or 0.0),
+            privacidade=priv,
+            mobile=mobile,
+            on_marcar_pago=_on_bulk_marcar_pago,
+            on_alterar_pote=_on_bulk_alterar_pote,
+            on_limpar_selecao=_on_limpar_selecao,
+        )
+        host_bulk.visible = (qtd_sel >= 1)
+        host_bulk.content = bulk_ctrl.content
+
+        if atualizar:
+            _safe_update()
+
+    def _renderizar_tudo(atualizar: bool = True):
+        rec = _computar_recorte()
+        _renderizar_banner_filtro()
+        _renderizar_command(rec["qtd_pendentes"])
+        _renderizar_resultados(recorte=rec, atualizar=atualizar)
+
+    # ── 11. Carregamento Assíncrono (Supabase Client) ────────────────────────
+    async def _carregar_relatorio_conta_async():
+        st = estado_ref[0]
+        contas_base = dados["contas_resumo"] or dados["contas"]
+        alvo_id = st.conta_cartao_id or (str(contas_base[0].get("id")) if contas_base else None)
+        if not alvo_id:
+            dados["relatorio_conta"] = None
+            _renderizar_resultados()
+            return
+        try:
+            fn_rel = getattr(db, "obter_relatorio_conta_async", None)
+            if callable(fn_rel):
+                dados["relatorio_conta"] = await fn_rel(
+                    alvo_id,
+                    st.data_inicio.isoformat(),
+                    st.data_fim.isoformat(),
+                )
+        except Exception:
+            dados["relatorio_conta"] = None
+        _renderizar_resultados()
+
+    async def _carregar_visao_banco_async():
+        st = estado_ref[0]
+        try:
+            fn_res = getattr(db, "obter_lista_contas_resumo_async", None)
+            if callable(fn_res):
+                res = await fn_res(st.data_inicio.isoformat(), st.data_fim.isoformat())
+                if isinstance(res, dict) and isinstance(res.get("contas"), list):
+                    dados["contas_resumo"] = res["contas"]
+                elif isinstance(res, list):
+                    dados["contas_resumo"] = res
+        except Exception:
+            pass
+        await _carregar_relatorio_conta_async()
+
+    async def _carregar_visao_cartoes_async():
+        st = estado_ref[0]
+        try:
+            fn_cartoes = getattr(db, "listar_cartoes", None)
+            if callable(fn_cartoes):
+                res_c = await asyncio.to_thread(fn_cartoes)
+                if isinstance(res_c, list):
+                    dados["cartoes"] = res_c
+        except Exception:
+            pass
+        try:
+            fn_fat = getattr(db, "listar_faturas_async", None)
+            if callable(fn_fat):
+                res_f = await fn_fat(mes=st.data_fim.month, ano=st.data_fim.year)
+                if isinstance(res_f, list):
+                    dados["faturas"] = res_f
+        except Exception:
+            pass
+        _renderizar_resultados()
+
+    async def _carregar_dados_async(forcar: bool = False):
+        st = estado_ref[0]
+        d_ini = st.data_inicio.isoformat()
+        d_fim = st.data_fim.isoformat()
+        carga_key = (d_ini, d_fim, st.incluir_transferencias_demboxes)
+        if not forcar and dados["ultima_carga_key"] == carga_key and dados["lancamentos_brutos"]:
+            _renderizar_tudo()
+            return
+
+        dados["carregando"] = True
+        try:
+            async def _fetch_lancamentos():
+                fn_aud = getattr(db, "obter_lancamentos_auditoria_periodo_async", None)
+                if callable(fn_aud):
+                    return await fn_aud(
+                        d_ini,
+                        d_fim,
+                        incluir_transferencias_demboxes=st.incluir_transferencias_demboxes,
+                        limite=500,
+                    )
+                fn_sync = getattr(db, "obter_lancamentos_auditoria_periodo", None)
+                if callable(fn_sync):
+                    return await asyncio.to_thread(
+                        fn_sync,
+                        d_ini,
+                        d_fim,
+                        None,
+                        st.incluir_transferencias_demboxes,
+                        500,
+                    )
+                return []
+
+            async def _fetch_contas():
+                fn_c = getattr(db, "listar_contas", None)
+                if callable(fn_c):
+                    return await asyncio.to_thread(fn_c)
+                return []
+
+            async def _fetch_categorias():
+                fn_cat = getattr(db, "listar_categorias_async", None)
+                if callable(fn_cat):
+                    return await fn_cat()
+                fn_cat_s = getattr(db, "listar_categorias", None)
+                if callable(fn_cat_s):
+                    return await asyncio.to_thread(fn_cat_s)
+                return []
+
+            async def _fetch_potes():
+                fn_p = getattr(db, "listar_potes_async", None)
+                if callable(fn_p):
+                    return await fn_p()
+                fn_p_s = getattr(db, "listar_potes", None)
+                if callable(fn_p_s):
+                    return await asyncio.to_thread(fn_p_s)
+                return list(POTES_PADRAO)
+
+            res_lancs, res_contas, res_cats, res_potes = await asyncio.gather(
+                _fetch_lancamentos(),
+                _fetch_contas(),
+                _fetch_categorias(),
+                _fetch_potes(),
+                return_exceptions=True,
+            )
+
+            if isinstance(res_lancs, list):
+                dados["lancamentos_brutos"] = res_lancs
+            if isinstance(res_contas, list):
+                dados["contas"] = res_contas
+            if isinstance(res_cats, list):
+                dados["categorias"] = res_cats
+            if isinstance(res_potes, list) and res_potes:
+                dados["potes"] = res_potes
+
+            dados["ultima_carga_key"] = carga_key
+
+            if st.view_mode == "saldo_por_banco":
+                await _carregar_visao_banco_async()
+            elif st.view_mode == "cartoes_parcelas":
+                await _carregar_visao_cartoes_async()
+        finally:
+            dados["carregando"] = False
+            _renderizar_tudo()
+
+    def _carregar_dados(forcar: bool = False):
+        _executar_async(page, _carregar_dados_async, forcar)
+
+    def _on_pull_refresh():
+        for tipo_cache in ("dashboard", "lancamentos", "contas", "cartoes", "faturas", "categorias", "potes"):
+            try:
+                db.invalidar_cache(tipo_cache)
+            except Exception:
+                pass
+        _carregar_dados(forcar=True)
+
+    def _ao_mudar_privacidade(oculto: bool | None = None):
+        if oculto is None:
+            privacidade_ref[0] = bool(storage.obter_modo_privacidade(page))
+        else:
+            privacidade_ref[0] = bool(oculto)
+        _renderizar_resultados()
+
+    # Renderização inicial síncrona (garante árvore completa e hidratável desde o 1º frame)
+    _renderizar_tudo(atualizar=False)
+
+    # Dispara carga assíncrona inicial
+    _carregar_dados(forcar=True)
+
+    # ── 12. Montagem do Conteúdo + Shell com Header Global Refatorado ────────
+    conteudo_interno = ft.Column(
+        data="relatorios_auditoria_root",
+        spacing=12 if mobile else 16,
+        controls=[
+            host_banner_filtro,
+            host_command,
+            host_metrics,
+            host_body,
+            ft.Container(height=84 if mobile else 64),
         ],
     )
 
-    carregar(inicial=True)
-
-    def _on_pull_refresh_relatorios():
-        import services.supabase_client as _db_rel
-
-        for tipo_cache in ("dashboard", "lancamentos", "contas", "cartoes", "faturas", "categorias"):
-            try:
-                _db_rel.invalidar_cache(tipo_cache)
-            except Exception:
-                pass
-        try:
-            from services.dashboard_service import invalidate_dashboard_cache
-            invalidate_dashboard_cache(page)
-        except Exception:
-            pass
-        carregar(inicial=False)
+    raw_w = getattr(page, "width", None)
+    largura_tela = float(raw_w) if isinstance(raw_w, (int, float)) and raw_w > 0 else 1280.0
+    conteudo_final: ft.Control = (
+        ft.Container(
+            alignment=ft.Alignment(0, -1),
+            content=ft.Container(
+                width=1260,
+                content=conteudo_interno,
+            ),
+        )
+        if (not mobile and largura_tela >= 1520)
+        else conteudo_interno
+    )
 
     view = criar_shell(
         page,
         rota_ativa=ROTA_RELATORIOS,
-        conteudo=conteudo,
-        on_mes_ano_change=on_mes_ano,
-        on_periodo_change=on_periodo,
-        on_lancamento_saved=lambda: carregar(inicial=False),
-        on_refresh=_on_pull_refresh_relatorios,
+        conteudo=conteudo_final,
+        titulo="Relatórios & Auditoria",
+        subtitulo="Filtros avançados, extratos detalhados e auditoria",
+        mostrar_seletor_periodo=False,
+        overlay_conteudo=host_bulk,
+        on_perfil_change=lambda _: _carregar_dados(forcar=True),
+        on_privacy_change=_ao_mudar_privacidade,
+        on_lancamento_saved=lambda: _carregar_dados(forcar=True),
+        on_refresh=_on_pull_refresh,
     )
     view_ref[0] = view
+
+    # Contrato obrigatório preservado (`tests/test_dashboard_desktop.py:1481-1551`)
     view.filtro_inicial_ativo = dict(filtro_inicial_sessao) if filtro_inicial_sessao else None
     view.limpar_filtro_inicial = _limpar_filtro_inicial
+
+    # Hooks limpos para testes de integração de UI (sem quebrar Flet)
+    view._relatorios_debug = {
+        "estado_ref": estado_ref,
+        "dados": dados,
+        "privacidade_ref": privacidade_ref,
+        "renderizar_tudo": _renderizar_tudo,
+        "carregar_async": _carregar_dados_async,
+        "carregar_visao_banco_async": _carregar_visao_banco_async,
+        "exportar_async": _exportar_async,
+        "marcar_pago_lote_async": _marcar_selecionados_pago_async,
+        "ao_mudar_privacidade": _ao_mudar_privacidade,
+    }
     return view

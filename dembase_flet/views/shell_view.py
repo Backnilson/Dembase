@@ -79,6 +79,8 @@ ROTA_CATEGORIAS  = "/categorias"
 
 ROTA_LANCAMENTO  = "/lancamento"
 
+ROTA_ANALISES    = "/analises"
+
 ROTA_CALENDARIO  = "/calendario"
 
 ROTA_RELATORIOS  = "/relatorios"
@@ -96,7 +98,7 @@ _NAV_ITEMS = [
     {"rota": ROTA_CAIXINHAS,      "icone": ft.Icons.INVENTORY_2_OUTLINED,     "icone_ativo": ft.Icons.INVENTORY_2_ROUNDED,     "label": "DemBoxes"},
     {"rota": ROTA_ONDAS,          "icone": ft.Icons.WAVES_ROUNDED,            "icone_ativo": ft.Icons.WAVES_ROUNDED,           "label": "Plano de Ondas"},
     {"rota": ROTA_CONTAS_CARTOES, "icone": ft.Icons.CREDIT_CARD_OUTLINED,     "icone_ativo": ft.Icons.CREDIT_CARD_ROUNDED,     "label": "Contas & Cartões"},
-    {"rota": ROTA_CALENDARIO,     "icone": ft.Icons.CALENDAR_TODAY_OUTLINED,  "icone_ativo": ft.Icons.CALENDAR_TODAY_ROUNDED,  "label": "Calendário"},
+    {"rota": ROTA_ANALISES,       "icone": ft.Icons.CALENDAR_TODAY_OUTLINED,  "icone_ativo": ft.Icons.CALENDAR_TODAY_ROUNDED,  "label": "Análises"},
     {"rota": ROTA_RELATORIOS,     "icone": ft.Icons.BAR_CHART_ROUNDED,        "icone_ativo": ft.Icons.BAR_CHART_ROUNDED,       "label": "Relatórios"},
 
 ]
@@ -108,8 +110,9 @@ _TITULOS_ROTAS_DESKTOP: dict[str, str] = {
     ROTA_CONTAS_CARTOES: "Contas & Cartões",
     ROTA_CONTAS:         "Contas & Cartões",
     ROTA_CARTOES:        "Contas & Cartões",
-    ROTA_CALENDARIO:     "Calendário",
-    ROTA_RELATORIOS:     "Relatórios",
+    ROTA_ANALISES:       "Análises",
+    ROTA_CALENDARIO:     "Análises",
+    ROTA_RELATORIOS:     "Relatórios & Auditoria",
     ROTA_CONFIG:         "Configurações",
     ROTA_CATEGORIAS:     "Categorias",
     ROTA_INVESTIMENTOS:  "Meu Cofre",
@@ -253,6 +256,9 @@ def criar_shell(
     on_refresh=None,
     on_hoje_click=None,
     on_novo_box_click=None,
+    subtitulo: str | None = None,
+    mostrar_seletor_periodo: bool = True,
+    overlay_conteudo: ft.Control | None = None,
 ) -> ft.View:
 
     global _sidebar_expandida
@@ -271,7 +277,7 @@ def criar_shell(
     eh_rota_cc = (not mostrar_voltar) and (
         rota_limpa_shell in (ROTA_CONTAS_CARTOES, ROTA_CONTAS, ROTA_CARTOES)
     )
-    eh_rota_cal = (not mostrar_voltar) and (rota_limpa_shell == ROTA_CALENDARIO)
+    eh_rota_cal = (not mostrar_voltar) and (rota_limpa_shell in (ROTA_ANALISES, ROTA_CALENDARIO))
     eh_rota_caixinhas = (not mostrar_voltar) and (rota_limpa_shell == ROTA_CAIXINHAS)
     eh_topbar_mobile_limpa = eh_rota_cc or eh_rota_cal or eh_rota_caixinhas
     mobile = is_mobile_contas_cartoes(page) if eh_topbar_mobile_limpa else is_mobile(page)
@@ -391,9 +397,10 @@ def criar_shell(
 
     )
 
+    subtitulo_fixo_desktop = str(subtitulo).strip() if subtitulo else None
     txt_subtitulo_desktop = (
         ft.Text(
-            _formatar_subtitulo_mes_ano(),
+            subtitulo_fixo_desktop or _formatar_subtitulo_mes_ano(),
             data="desktop_topbar_subtitle",
             color=tk_desk["on_surface_variant"],
             size=12,
@@ -433,13 +440,13 @@ def criar_shell(
             txt_mes_ano.width = 76 if len(novo_lbl) > 9 else None
             if txt_subtitulo_mobile_cc is not None:
                 txt_subtitulo_mobile_cc.value = _formatar_subtitulo_mes_ano_mobile()
-        elif txt_subtitulo_desktop is not None:
+        elif txt_subtitulo_desktop is not None and not subtitulo_fixo_desktop:
             txt_subtitulo_desktop.value = _formatar_subtitulo_mes_ano()
 
         try:
 
             txt_mes_ano.update()
-            if txt_subtitulo_desktop is not None:
+            if txt_subtitulo_desktop is not None and not subtitulo_fixo_desktop:
                 txt_subtitulo_desktop.update()
             if txt_subtitulo_mobile_cc is not None:
                 txt_subtitulo_mobile_cc.update()
@@ -470,7 +477,7 @@ def criar_shell(
             txt_mes_ano.width = 76 if len(novo_lbl) > 9 else None
             if txt_subtitulo_mobile_cc is not None:
                 txt_subtitulo_mobile_cc.value = _formatar_subtitulo_mes_ano_mobile()
-        elif txt_subtitulo_desktop is not None:
+        elif txt_subtitulo_desktop is not None and not subtitulo_fixo_desktop:
             txt_subtitulo_desktop.value = _formatar_subtitulo_mes_ano()
 
         page.update()
@@ -1294,7 +1301,7 @@ def criar_shell(
             )
 
             titulo_padrao_topbar = (
-                "Calendário"
+                "Análises"
                 if eh_rota_cal
                 else ("DemBoxes" if eh_rota_caixinhas else "Contas & Cartões")
             )
@@ -1503,6 +1510,24 @@ def criar_shell(
             )
         else:
             # Top Bar Mobile compacta: exatamente os 5 elementos em 1 linha sem overflow (360px+)
+            controles_topbar_mobile_compacta: list[ft.Control] = [
+                ft.Row(
+                    spacing=6,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[btn_hamburguer_ou_voltar, seletor_perfil_mobile],
+                ),
+            ]
+            if mostrar_seletor_periodo:
+                controles_topbar_mobile_compacta.append(seletor_mes_mobile)
+            controles_topbar_mobile_compacta.append(
+                ft.Row(
+                    spacing=6,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[btn_mic_stitch, btn_sininho],
+                )
+            )
             top_bar_mobile = ft.Container(
                 data="topbar_mobile",
                 bgcolor=tokens_m["BG"],
@@ -1512,21 +1537,7 @@ def criar_shell(
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     spacing=6,
-                    controls=[
-                        ft.Row(
-                            spacing=6,
-                            tight=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                            controls=[btn_hamburguer_ou_voltar, seletor_perfil_mobile],
-                        ),
-                        seletor_mes_mobile,
-                        ft.Row(
-                            spacing=6,
-                            tight=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                            controls=[btn_mic_stitch, btn_sininho],
-                        ),
-                    ],
+                    controls=controles_topbar_mobile_compacta,
                 ),
             )
 
@@ -1551,8 +1562,9 @@ def criar_shell(
             or rota_limpa_shell.startswith("/contas/")
         )
         ativo_calendario_nav = (
-            rota_ativa == ROTA_CALENDARIO
-            or rota_limpa_shell == ROTA_CALENDARIO
+            rota_ativa in (ROTA_ANALISES, ROTA_CALENDARIO)
+            or rota_limpa_shell in (ROTA_ANALISES, ROTA_CALENDARIO)
+            or rota_limpa_shell.startswith(ROTA_ANALISES + "/")
             or rota_limpa_shell.startswith(ROTA_CALENDARIO + "/")
         )
         ativo_mais_nav = (not eh_rota_inicio) and (not ativo_cartoes_nav) and (not ativo_calendario_nav)
@@ -1572,7 +1584,7 @@ def criar_shell(
                 ativo = eh_rota_inicio
             elif rota in (ROTA_CARTOES, ROTA_CONTAS, ROTA_CONTAS_CARTOES):
                 ativo = ativo_cartoes_nav
-            elif rota == ROTA_CALENDARIO:
+            elif rota in (ROTA_ANALISES, ROTA_CALENDARIO):
                 ativo = ativo_calendario_nav
             elif rota is not None:
                 ativo = (rota_ativa == rota) or (
@@ -1620,7 +1632,7 @@ def criar_shell(
             return ctrl_tab
 
         # Fonte Única de Verdade da Bottom Nav Mobile:
-        # [Início] [Cartões] [+] [Calendário] [Relatórios (na Home) | Mais (demais telas)]
+        # [Início] [Cartões] [+] [Análises] [Relatórios (na Home) | Mais (demais telas)]
         slot_extrema_direita = (
             _tab_bottom(
                 ROTA_RELATORIOS,
@@ -1642,7 +1654,7 @@ def criar_shell(
             _tab_bottom(ROTA_DASHBOARD, ft.Icons.HOME_ROUNDED, ft.Icons.HOME_OUTLINED, "Início"),
             _tab_bottom(ROTA_CARTOES, ft.Icons.CREDIT_CARD_ROUNDED, ft.Icons.CREDIT_CARD_OUTLINED, "Cartões"),
             ft.Container(width=56),  # Espaço centralizado para o FAB elevado
-            _tab_bottom(ROTA_CALENDARIO, ft.Icons.CALENDAR_TODAY_ROUNDED, ft.Icons.CALENDAR_TODAY_OUTLINED, "Calendário"),
+            _tab_bottom(ROTA_ANALISES, ft.Icons.CALENDAR_TODAY_ROUNDED, ft.Icons.CALENDAR_TODAY_OUTLINED, "Análises"),
             slot_extrema_direita,
         ]
 
@@ -1696,7 +1708,20 @@ def criar_shell(
         controles_mobile: list[ft.Control] = [top_bar_mobile]
         if barra_demo_mobile is not None:
             controles_mobile.append(barra_demo_mobile)
-        controles_mobile.append(area_conteudo)
+        if overlay_conteudo is not None:
+            area_conteudo.expand = None
+            area_conteudo.left = 0
+            area_conteudo.right = 0
+            area_conteudo.top = 0
+            area_conteudo.bottom = 0
+            controles_mobile.append(
+                ft.Stack(
+                    expand=True,
+                    controls=[area_conteudo, overlay_conteudo],
+                )
+            )
+        else:
+            controles_mobile.append(area_conteudo)
 
         view_mobile = ft.View(
             route=rota_efetiva,
@@ -1751,6 +1776,12 @@ def criar_shell(
                     or efetiva.startswith("/contas-cartoes")
                     or efetiva.startswith("/contas/")
                     or efetiva.startswith("/cartoes/")
+                )
+            if rota_item in (ROTA_ANALISES, ROTA_CALENDARIO):
+                return (
+                    rota_ativa in (ROTA_ANALISES, ROTA_CALENDARIO)
+                    or efetiva.startswith(ROTA_ANALISES)
+                    or efetiva.startswith(ROTA_CALENDARIO)
                 )
             return rota_ativa == rota_item or efetiva.startswith(rota_item + "/")
 
@@ -2288,8 +2319,9 @@ def criar_shell(
             controles_dir_header.append(badge_demo_desktop)
         if seletor_perfil is not None:
             controles_dir_header.append(seletor_perfil)
+        if mostrar_seletor_periodo:
+            controles_dir_header.append(seletor_mes_desktop)
         controles_dir_header.extend([
-            seletor_mes_desktop,
             btn_privacidade,
             btn_tema_desktop,
             btn_sininho,
@@ -2326,6 +2358,18 @@ def criar_shell(
         area_conteudo.bgcolor = tk["surface"]
         area_conteudo.padding = pad(h=24, v=20)
 
+        corpo_desktop: ft.Control = area_conteudo
+        if overlay_conteudo is not None:
+            area_conteudo.expand = None
+            area_conteudo.left = 0
+            area_conteudo.right = 0
+            area_conteudo.top = 0
+            area_conteudo.bottom = 0
+            corpo_desktop = ft.Stack(
+                expand=True,
+                controls=[area_conteudo, overlay_conteudo],
+            )
+
         return ft.View(
             route=rota_efetiva,
             can_pop=pode_voltar,
@@ -2342,7 +2386,7 @@ def criar_shell(
                             spacing=0,
                             controls=[
                                 header,
-                                area_conteudo,
+                                corpo_desktop,
                             ],
                         ),
                     ],

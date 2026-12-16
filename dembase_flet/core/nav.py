@@ -255,3 +255,50 @@ def ir_contas_cartoes(
     if conta_id:
         q["conta"] = str(conta_id)
     navegar(page, montar_url(ROTA_CONTAS_CARTOES, q))
+
+
+def ir_analises(
+    page: ft.Page,
+    mes: int | None = None,
+    ano: int | None = None,
+) -> None:
+    """Navega para a tela unificada Análises (`/analises`), opcionalmente fixando mês/ano."""
+    q: dict[str, str] = {}
+    if mes is not None:
+        try:
+            q["mes"] = str(max(1, min(12, int(mes))))
+        except (TypeError, ValueError):
+            pass
+    if ano is not None:
+        try:
+            q["ano"] = str(int(ano))
+        except (TypeError, ValueError):
+            pass
+    navegar(page, montar_url("/analises", q))
+
+
+def ir_relatorios_drilldown(
+    page: ft.Page,
+    url_ou_origem: str,
+    mes_principal: tuple[int, int] | None = None,
+    **kwargs,
+) -> None:
+    """
+    Navega para um drill-down de `Relatórios & Auditoria`.
+    Aceita tanto uma URL pronta (`/relatorios?...`) quanto `(origem_acao, mes_principal, **kwargs)`
+    delegando para `core.analises_engine.construir_drilldown_relatorios`.
+    """
+    destino = str(url_ou_origem or "").strip()
+    if destino.startswith("/"):
+        navegar(page, destino)
+        return
+
+    from core.analises_engine import construir_drilldown_relatorios
+
+    if mes_principal is None:
+        est = obter_estado_periodo_atual(page)
+        d_ini = est["data_inicio"]
+        mes_principal = (d_ini.year, d_ini.month)
+
+    url, _ = construir_drilldown_relatorios(destino, mes_principal, **kwargs)
+    navegar(page, url)

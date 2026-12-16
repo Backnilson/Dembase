@@ -34405,3 +34405,329 @@ def obter_balanco_ultimos_meses(
             pass
         return [mapa[k] for k in slots]
 
+
+# =============================================================================
+# RELATÓRIOS & AUDITORIA — CONSULTA UNIFICADA E AÇÕES EM LOTE (FASE 1)
+# =============================================================================
+def _iso_data_relatorio(valor: Any) -> str:
+    if hasattr(valor, "isoformat"):
+        return str(valor.isoformat())[:10]
+    return str(valor or "").strip()[:10]
+
+
+def obter_lancamentos_auditoria_periodo(
+    data_inicio: Any,
+    data_fim: Any,
+    filtros: dict | None = None,
+    incluir_transferencias_demboxes: bool = False,
+    limite: int = 500,
+) -> list[dict]:
+    """
+    Consulta lançamentos do período para a tela Relatórios & Auditoria reutilizando
+    `obter_relatorio_lancamentos` (preserva joins, competência de fatura e contexto
+    de `membro_id` / `fn_membro_visivel`).
+
+    Quando `incluir_transferencias_demboxes=False`:
+      - Oculta consumos internos neutros de DemBox (`tratamento_box='ocultar_neutros'`)
+      - Retorna apenas Receitas e Despesas (a menos que `filtros['tipo']` peça outro tipo).
+    Quando `incluir_transferencias_demboxes=True`:
+      - Remove `tratamento_box='ocultar_neutros'` para trazer também consumos de DemBox
+      - Faz segunda passagem mesclada para `tipo='Transferência'` (quando `filtros['tipo']`
+        não restringir explicitamente a Receita/Despesa), deduplicada por `id`.
+    """
+    dt_ini = _iso_data_relatorio(data_inicio)
+    dt_fim = _iso_data_relatorio(data_fim)
+    lim = max(1, min(2000, int(limite or 500)))
+
+    f_base: dict[str, Any] = dict(filtros or {})
+    trat_atual = str(f_base.get("tratamento_box") or "").strip().lower()
+
+    if incluir_transferencias_demboxes:
+        if trat_atual in ("ocultar_neutros", "mostrar_todos", ""):
+            f_base.pop("tratamento_box", None)
+    else:
+        if not trat_atual:
+            f_base["tratamento_box"] = "ocultar_neutros"
+
+    res_principal = obter_relatorio_lancamentos(
+        dt_ini,
+        dt_fim,
+        filtros=f_base,
+        limite=lim,
+        offset=0,
+    )
+    itens_principais = list((res_principal or {}).get("lancamentos") or [])
+
+    tipo_solicitado = str(f_base.get("tipo") or "").strip().lower()
+    deve_buscar_transf = bool(
+        incluir_transferencias_demboxes
+        and not tipo_solicitado
+    )
+
+    if not deve_buscar_transf:
+        return itens_principais
+
+    f_transf = dict(f_base)
+    f_transf["tipo"] = "Transferência"
+    f_transf.pop("tratamento_box", None)
+    res_transf = obter_relatorio_lancamentos(
+        dt_ini,
+        dt_fim,
+        filtros=f_transf,
+        limite=lim,
+        offset=0,
+    )
+    itens_transf = list((res_transf or {}).get("lancamentos") or [])
+
+    mesclados: list[dict] = []
+    vistos: set[str] = set()
+    for item in (*itens_principais, *itens_transf):
+        if not isinstance(item, dict):
+            continue
+        lid = str(item.get("id") or "").strip()
+        if lid:
+            if lid in vistos:
+                continue
+            vistos.add(lid)
+        mesclados.append(item)
+
+    def _chave_ordem(it: dict) -> tuple[str, str, int]:
+        dt_comp = str(
+            (it.get("competencia_mes") if str(it.get("tipo") or "").lower().startswith("desp") else None)
+            or it.get("data_vencimento")
+            or it.get("data")
+            or ""
+        )[:10]
+        dt_raw = str(it.get("data") or "")[:10]
+        try:
+            hr = int(it.get("hora") or 0)
+        except (TypeError, ValueError):
+            hr = 0
+        return (dt_comp, dt_raw, hr)
+
+    mesclados.sort(key=_chave_ordem, reverse=True)
+    return mesclados[:lim]
+
+
+async def obter_lancamentos_auditoria_periodo_async(
+    data_inicio: Any,
+    data_fim: Any,
+    filtros: dict | None = None,
+    incluir_transferencias_demboxes: bool = False,
+    limite: int = 500,
+) -> list[dict]:
+    return await asyncio.to_thread(
+        obter_lancamentos_auditoria_periodo,
+        data_inicio,
+        data_fim,
+        filtros,
+        incluir_transferencias_demboxes,
+        limite,
+    )
+
+
+def atualizar_status_lancamentos_lote(
+    lancamento_ids: list[str],
+    novo_status: str = "Pago",
+    lancamentos_contexto: list[dict] | None = None,
+) -> dict:
+    """
+    Atualiza em lote o status (`'Pago'` | `'Pendente'`) dos lançamentos elegíveis.
+
+    TRAVA CONTÁBIL OBRIGATÓRIA:
+      - Compras vinculadas a cartão de crédito / fatura (`cartao_id` ou `fatura_id`)
+        NUNCA são marcadas como `Pago` individualmente — são filtradas e devolvidas
+        em `ignorados_cartao` (liquidação ocorre exclusivamente pela fatura).
+    """
+    st_norm = str(novo_status or "Pago").strip().lower()
+    if st_norm in ("pago", "pagos"):
+        status_canon = "Pago"
+    elif st_norm in ("pendente", "pendentes"):
+        status_canon = "Pendente"
+    else:
+        raise ValueError(f"Status inválido para atualização em lote: {novo_status!r}")
+
+    ids_unicos: list[str] = []
+    vistos: set[str] = set()
+    for raw_id in lancamento_ids or []:
+        sid = str(raw_id or "").strip()
+        if sid and sid not in vistos:
+            vistos.add(sid)
+            ids_unicos.append(sid)
+
+    if not ids_unicos:
+        return {
+            "sucesso": True,
+            "novo_status": status_canon,
+            "atualizados": 0,
+            "ids_atualizados": [],
+            "ignorados_cartao": [],
+            "mensagem": "Nenhum lançamento selecionado.",
+        }
+
+    mapa_ctx: dict[str, dict] = {}
+    for it in lancamentos_contexto or []:
+        if isinstance(it, dict):
+            iid = str(it.get("id") or "").strip()
+            if iid:
+                mapa_ctx[iid] = it
+
+    ids_faltantes = [sid for sid in ids_unicos if sid not in mapa_ctx]
+    if ids_faltantes:
+        try:
+            q_chk = (
+                supabase.table("lancamentos")
+                .select("id, cartao_id, fatura_id, status")
+                .in_("id", ids_faltantes)
+            )
+            rows_chk = (_aplicar_filtro_dono(q_chk).execute().data) or []
+            for r in rows_chk:
+                if isinstance(r, dict) and r.get("id"):
+                    mapa_ctx[str(r["id"])] = r
+        except Exception:
+            pass
+
+    elegiveis: list[str] = []
+    ignorados_cartao: list[str] = []
+    for sid in ids_unicos:
+        info = mapa_ctx.get(sid) or {}
+        if str(info.get("cartao_id") or "").strip() or str(info.get("fatura_id") or "").strip():
+            ignorados_cartao.append(sid)
+        else:
+            elegiveis.append(sid)
+
+    if not elegiveis:
+        return {
+            "sucesso": True,
+            "novo_status": status_canon,
+            "atualizados": 0,
+            "ids_atualizados": [],
+            "ignorados_cartao": ignorados_cartao,
+            "mensagem": "Compras no cartão só mudam para Pago quando a fatura for liquidada.",
+        }
+
+    payload_upd = _sanitizar_payload_update({"status": status_canon})
+    q_upd = supabase.table("lancamentos").update(payload_upd).in_("id", elegiveis)
+    _aplicar_filtro_dono(q_upd).execute()
+
+    for tipo_cache in (
+        "lancamentos",
+        "cartoes",
+        "faturas",
+        "contas",
+        "caixinhas",
+        "resumo_caixinhas",
+        "potes_resumo",
+        "dashboard",
+        "calendario",
+    ):
+        invalidar_cache(tipo_cache)
+
+    msg = f"{len(elegiveis)} lançamento(s) atualizado(s) para {status_canon}."
+    if ignorados_cartao:
+        msg += f" {len(ignorados_cartao)} item(ns) de cartão ignorado(s) (liquide pela fatura)."
+
+    return {
+        "sucesso": True,
+        "novo_status": status_canon,
+        "atualizados": len(elegiveis),
+        "ids_atualizados": elegiveis,
+        "ignorados_cartao": ignorados_cartao,
+        "mensagem": msg,
+    }
+
+
+async def atualizar_status_lancamentos_lote_async(
+    lancamento_ids: list[str],
+    novo_status: str = "Pago",
+    lancamentos_contexto: list[dict] | None = None,
+) -> dict:
+    return await asyncio.to_thread(
+        atualizar_status_lancamentos_lote,
+        lancamento_ids,
+        novo_status,
+        lancamentos_contexto,
+    )
+
+
+def atualizar_pote_lancamentos_lote(
+    lancamento_ids: list[str],
+    pote_id: str | None,
+    potes: list[dict] | None = None,
+) -> dict:
+    """
+    Reclassifica em lote o Pote Financeiro de múltiplos lançamentos,
+    sincronizando obrigatoriamente a coluna `regra` via `core.potes.obter_regra_pote`.
+    """
+    ids_unicos: list[str] = []
+    vistos: set[str] = set()
+    for raw_id in lancamento_ids or []:
+        sid = str(raw_id or "").strip()
+        if sid and sid not in vistos:
+            vistos.add(sid)
+            ids_unicos.append(sid)
+
+    pid_norm = str(pote_id).strip() if pote_id is not None and str(pote_id).strip() else None
+
+    if not ids_unicos:
+        return {
+            "sucesso": True,
+            "pote_id": pid_norm,
+            "regra": None,
+            "atualizados": 0,
+            "ids_atualizados": [],
+            "mensagem": "Nenhum lançamento selecionado.",
+        }
+
+    regra_resolvida: str | None = None
+    if pid_norm:
+        from core.potes import obter_regra_pote
+
+        potes_ref = potes
+        if potes_ref is None:
+            try:
+                potes_ref = listar_potes() or []
+            except Exception:
+                potes_ref = []
+        regra_resolvida = obter_regra_pote(pid_norm, potes_ref)
+
+    payload_in: dict[str, Any] = {"pote_id": pid_norm, "regra": regra_resolvida}
+    _sanitizar_regra_lancamento(payload_in)
+    payload_upd = _sanitizar_payload_update(payload_in)
+
+    q_upd = supabase.table("lancamentos").update(payload_upd).in_("id", ids_unicos)
+    _aplicar_filtro_dono(q_upd).execute()
+
+    for tipo_cache in (
+        "lancamentos",
+        "potes_resumo",
+        "dashboard",
+        "calendario",
+        "caixinhas",
+        "resumo_caixinhas",
+    ):
+        invalidar_cache(tipo_cache)
+
+    return {
+        "sucesso": True,
+        "pote_id": pid_norm,
+        "regra": payload_upd.get("regra"),
+        "atualizados": len(ids_unicos),
+        "ids_atualizados": ids_unicos,
+        "mensagem": f"Pote atualizado em {len(ids_unicos)} lançamento(s).",
+    }
+
+
+async def atualizar_pote_lancamentos_lote_async(
+    lancamento_ids: list[str],
+    pote_id: str | None,
+    potes: list[dict] | None = None,
+) -> dict:
+    return await asyncio.to_thread(
+        atualizar_pote_lancamentos_lote,
+        lancamento_ids,
+        pote_id,
+        potes,
+    )
+
+
