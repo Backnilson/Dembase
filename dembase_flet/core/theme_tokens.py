@@ -503,3 +503,13 @@ def get_theme_tokens(page_or_dark=None) -> dict:
     """Alias para `get_desktop_tokens(page_or_dark)`."""
     return T.get_theme_tokens(page_or_dark)
 
+
+def blend_hex(surface_hex: str, accent_hex: str, ratio: float) -> str:
+    """Re-export do helper puro `core.theme.blend_hex`."""
+    return T.blend_hex(surface_hex, accent_hex, ratio)
+
+
+def build_kpi_subtle_gradient(accent_hex: str, is_dark: bool):
+    """Re-export do helper centralizado `core.theme.build_kpi_subtle_gradient`."""
+    return T.build_kpi_subtle_gradient(accent_hex, is_dark)
+

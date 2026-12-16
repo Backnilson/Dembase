@@ -54,6 +54,8 @@ from core.demboxes_mobile_logic import (
     build_demboxes_mobile_snapshot,
     clamp_ratio,
     normalize_tab,
+    resolve_safe_accent_color,
+    resolve_safe_chip_colors,
 )
 from core.theme import (
     RADIUS_FULL,
@@ -144,8 +146,6 @@ def _obter_paleta_demboxes(is_dark: bool) -> dict[str, Any]:
             "tab_active_fg": "#052E1E",
             "btn_primary_bg": "#10B981",
             "btn_primary_fg": "#052E1E",
-            "hero_grad_top": T.cor_com_opacidade("#10B981", 0.08),
-            "hero_grad_end": T.cor_com_opacidade("#141B26", 0.0),
             "card_tint_alpha": 0.08,
             "icon_bg_alpha": 0.16,
             "chip_bg_alpha": 0.15,
@@ -181,8 +181,6 @@ def _obter_paleta_demboxes(is_dark: bool) -> dict[str, Any]:
         "tab_active_fg": "#FFFFFF",
         "btn_primary_bg": "#047857",
         "btn_primary_fg": "#FFFFFF",
-        "hero_grad_top": T.cor_com_opacidade("#059669", 0.07),
-        "hero_grad_end": T.cor_com_opacidade("#FFFFFF", 0.0),
         "card_tint_alpha": 0.07,
         "icon_bg_alpha": 0.12,
         "chip_bg_alpha": 0.11,
@@ -437,27 +435,20 @@ def build_hero_card(
         data="demboxes_mobile_hero_card",
         border_radius=RADIUS_XL,
         bgcolor=p["card_bg"],
+        gradient=T.build_kpi_subtle_gradient("#10B981" if is_dark else "#059669", is_dark),
         border=borda(1, p["border"]),
         shadow=T.card_shadow(is_dark),
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        content=ft.Container(
-            padding=pad(all_=16),
-            gradient=ft.LinearGradient(
-                begin=ft.Alignment(0, -1),
-                end=ft.Alignment(0, 1),
-                colors=[p["hero_grad_top"], p["hero_grad_end"]],
-                stops=[0.0, 0.48],
-            ),
-            content=ft.Column(
-                spacing=14,
-                tight=True,
-                controls=[
-                    linha_topo,
-                    linha_destaque,
-                    barra_seg,
-                    rodape_3_cols,
-                ],
-            ),
+        padding=pad(all_=16),
+        content=ft.Column(
+            spacing=14,
+            tight=True,
+            controls=[
+                linha_topo,
+                linha_destaque,
+                barra_seg,
+                rodape_3_cols,
+            ],
         ),
     )
 
@@ -534,7 +525,7 @@ def build_section_header(
 
     return ft.Container(
         data=f"demboxes_mobile_section_header_{section.key}",
-        padding=pad(top=max(0, int(top_padding))),
+        padding=pad(left=4, right=4, top=max(0, int(top_padding))),
         content=ft.Row(
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -580,6 +571,7 @@ def build_section_header(
                     weight=ft.FontWeight.W_600,
                     color=cor_sub,
                     max_lines=1,
+                    no_wrap=True,
                 ),
             ],
         ),
@@ -594,23 +586,22 @@ def build_eligible_fatura_strip(
 ) -> ft.Container:
     """
     Tirinha compacta de 1 única linha 'Criar p/ fatura:' com Row horizontal
-    rolável de altura finita (height=36) para blindagem Anti-Gray-Box.
+    rolável de altura finita (height=36) para blindagem Anti-Gray-Box e
+    contraste WCAG seguro por luminância (evita chips escuros invisíveis).
     """
     p = _obter_paleta_demboxes(is_dark)
     chips: list[ft.Control] = []
 
     for idx, card in enumerate(eligible_cards):
-        cor_base = card.cor or "#8B5CF6"
-        chip_bg = T.cor_com_opacidade(cor_base, p["chip_bg_alpha"])
-        chip_fg = cor_base
+        chip_pal = resolve_safe_chip_colors(card.cor, is_dark=is_dark)
         chips.append(
             ft.Container(
                 data=f"demboxes_mobile_eligible_chip_{card.cartao_id or idx}",
                 height=26,
-                padding=pad(h=9, v=0),
+                padding=pad(h=10, v=0),
                 border_radius=RADIUS_FULL,
-                bgcolor=chip_bg,
-                border=borda(1, T.cor_com_opacidade(cor_base, 0.28)),
+                bgcolor=chip_pal["bg"],
+                border=borda(1, chip_pal["border"]),
                 alignment=ft.Alignment(0, 0),
                 ink=True,
                 tooltip=f"Criar DemBox Fatura para {card.nome}",
@@ -619,11 +610,15 @@ def build_eligible_fatura_strip(
                     card.chip_label,
                     size=11,
                     weight=ft.FontWeight.W_600,
-                    color=chip_fg,
+                    color=chip_pal["fg"],
                     max_lines=1,
+                    no_wrap=True,
                 ),
             )
         )
+    # Respiro direito interno para que o último chip nunca encoste/corte na borda
+    if chips:
+        chips.append(ft.Container(width=8))
 
     scroll_chips = ft.Row(
         data="demboxes_mobile_eligible_scroll_row",
@@ -639,7 +634,7 @@ def build_eligible_fatura_strip(
         border_radius=RADIUS_MD,
         bgcolor=p["card_bg"],
         border=borda(1, p["border_variant"]),
-        padding=pad(h=12, v=4),
+        padding=pad(left=12, right=4, top=4, bottom=4),
         content=ft.Row(
             spacing=8,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -650,6 +645,7 @@ def build_eligible_fatura_strip(
                     weight=ft.FontWeight.W_600,
                     color=p["text_muted"],
                     max_lines=1,
+                    no_wrap=True,
                 ),
                 ft.Container(
                     expand=True,
@@ -703,13 +699,14 @@ def _build_card_shell(
 
 
 def _build_icon_box(icone: Any, color: str, p: dict[str, Any]) -> ft.Container:
+    safe_cor = resolve_safe_accent_color(color, is_dark=bool(p.get("is_dark", True)))
     return ft.Container(
         width=32,
         height=32,
         border_radius=RADIUS_MD,
-        bgcolor=T.cor_com_opacidade(color, p["icon_bg_alpha"]),
+        bgcolor=T.cor_com_opacidade(safe_cor, p["icon_bg_alpha"]),
         alignment=ft.Alignment(0, 0),
-        content=ft.Icon(icone, size=17, color=color),
+        content=ft.Icon(icone, size=17, color=safe_cor),
     )
 
 
@@ -754,10 +751,16 @@ def _build_popup_menu(
 
     return ft.PopupMenuButton(
         data=data_id,
-        icon=ft.Icons.MORE_HORIZ_ROUNDED,
-        icon_size=18,
-        icon_color=p["text_muted"],
         tooltip=tooltip,
+        padding=0,
+        bgcolor=p["card_bg"],
+        content=ft.Container(
+            width=26,
+            height=26,
+            border_radius=RADIUS_SM,
+            alignment=ft.Alignment(0, 0),
+            content=ft.Icon(ft.Icons.MORE_HORIZ_ROUNDED, size=18, color=p["text_muted"]),
+        ),
         items=items,
     )
 
@@ -974,13 +977,13 @@ def build_fatura_card(
     badge_bg, badge_fg, badge_bd = _tone_colors(vm.status_badge_tone, p)
     badge_status = ft.Container(
         data=f"demboxes_mobile_fatura_badge_{vm.id}",
-        padding=pad(h=8, v=3),
+        padding=pad(h=7, v=2.5),
         border_radius=RADIUS_FULL,
         bgcolor=badge_bg,
         border=borda(1, badge_bd),
         content=ft.Text(
             vm.status_badge_text,
-            size=11,
+            size=10.5,
             weight=ft.FontWeight.W_600,
             color=badge_fg,
             max_lines=1,
@@ -995,21 +998,21 @@ def build_fatura_card(
         on_select=_emit,
     )
 
+    sub_fatura_mobile = vm.mobile_subtitle or vm.subtitle
     linha1 = ft.Row(
-        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        spacing=8,
+        spacing=10,
+        vertical_alignment=ft.CrossAxisAlignment.START,
         controls=[
-            ft.Row(
-                spacing=10,
+            _build_icon_box(_resolver_icone(vm.icone, ft.Icons.CREDIT_CARD_ROUNDED), vm.cor, p),
+            ft.Column(
+                spacing=2,
+                tight=True,
                 expand=True,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
-                    _build_icon_box(_resolver_icone(vm.icone, ft.Icons.CREDIT_CARD_ROUNDED), vm.cor, p),
-                    ft.Column(
-                        spacing=1,
-                        tight=True,
-                        expand=True,
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=4,
                         controls=[
                             ft.Text(
                                 vm.nome,
@@ -1018,23 +1021,25 @@ def build_fatura_card(
                                 color=p["text_primary"],
                                 max_lines=1,
                                 overflow=ft.TextOverflow.ELLIPSIS,
+                                expand=True,
                             ),
-                            ft.Text(
-                                vm.subtitle,
-                                size=12,
-                                color=p["text_muted"],
-                                max_lines=1,
-                                overflow=ft.TextOverflow.ELLIPSIS,
+                            ft.Row(
+                                spacing=2,
+                                tight=True,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[badge_status, menu_btn],
                             ),
                         ],
                     ),
+                    ft.Text(
+                        sub_fatura_mobile,
+                        data=f"demboxes_mobile_fatura_subtitle_{vm.id}",
+                        size=11,
+                        color=p["text_muted"],
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
                 ],
-            ),
-            ft.Row(
-                spacing=2,
-                tight=True,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                controls=[badge_status, menu_btn],
             ),
         ],
     )
@@ -1188,13 +1193,13 @@ def build_mensal_card(
     badge_bg, badge_fg, badge_bd = _tone_colors(vm.badge_tone, p)
     badge_status = ft.Container(
         data=f"demboxes_mobile_mensal_badge_{vm.id}",
-        padding=pad(h=8, v=3),
+        padding=pad(h=7, v=2.5),
         border_radius=RADIUS_FULL,
         bgcolor=badge_bg,
         border=borda(1, badge_bd),
         content=ft.Text(
             vm.badge_text,
-            size=11,
+            size=10.5,
             weight=ft.FontWeight.W_600,
             color=badge_fg,
             max_lines=1,
@@ -1210,20 +1215,19 @@ def build_mensal_card(
     )
 
     linha1 = ft.Row(
-        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        spacing=8,
+        spacing=10,
+        vertical_alignment=ft.CrossAxisAlignment.START,
         controls=[
-            ft.Row(
-                spacing=10,
+            _build_icon_box(_resolver_icone(vm.icone, ft.Icons.INVENTORY_2_ROUNDED), cor_card, p),
+            ft.Column(
+                spacing=2,
+                tight=True,
                 expand=True,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
-                    _build_icon_box(_resolver_icone(vm.icone, ft.Icons.INVENTORY_2_ROUNDED), cor_card, p),
-                    ft.Column(
-                        spacing=1,
-                        tight=True,
-                        expand=True,
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=4,
                         controls=[
                             ft.Text(
                                 vm.nome,
@@ -1232,24 +1236,25 @@ def build_mensal_card(
                                 color=p["text_primary"],
                                 max_lines=2,
                                 overflow=ft.TextOverflow.ELLIPSIS,
+                                expand=True,
                             ),
-                            ft.Text(
-                                vm.metadata_line,
-                                data=f"demboxes_mobile_mensal_meta_{vm.id}",
-                                size=12,
-                                color=p["text_muted"],
-                                max_lines=1,
-                                overflow=ft.TextOverflow.ELLIPSIS,
+                            ft.Row(
+                                spacing=2,
+                                tight=True,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[badge_status, menu_btn],
                             ),
                         ],
                     ),
+                    ft.Text(
+                        vm.metadata_line,
+                        data=f"demboxes_mobile_mensal_meta_{vm.id}",
+                        size=11,
+                        color=p["text_muted"],
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
                 ],
-            ),
-            ft.Row(
-                spacing=2,
-                tight=True,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                controls=[badge_status, menu_btn],
             ),
         ],
     )
@@ -1388,24 +1393,23 @@ def build_meta_divida_card(
     )
 
     linha1 = ft.Row(
-        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        spacing=8,
+        spacing=10,
+        vertical_alignment=ft.CrossAxisAlignment.START,
         controls=[
-            ft.Row(
-                spacing=10,
+            _build_icon_box(
+                _resolver_icone(vm.icone, ft.Icons.PERSON_ROUNDED if vm.is_debt else ft.Icons.FLAG_ROUNDED),
+                cor_card,
+                p,
+            ),
+            ft.Column(
+                spacing=2,
+                tight=True,
                 expand=True,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
-                    _build_icon_box(
-                        _resolver_icone(vm.icone, ft.Icons.PERSON_ROUNDED if vm.is_debt else ft.Icons.FLAG_ROUNDED),
-                        cor_card,
-                        p,
-                    ),
-                    ft.Column(
-                        spacing=1,
-                        tight=True,
-                        expand=True,
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=4,
                         controls=[
                             ft.Text(
                                 vm.nome,
@@ -1414,20 +1418,21 @@ def build_meta_divida_card(
                                 color=p["text_primary"],
                                 max_lines=2,
                                 overflow=ft.TextOverflow.ELLIPSIS,
+                                expand=True,
                             ),
-                            ft.Text(
-                                vm.metadata_line,
-                                data=f"demboxes_mobile_meta_meta_{vm.id}",
-                                size=12,
-                                color=p["text_muted"],
-                                max_lines=1,
-                                overflow=ft.TextOverflow.ELLIPSIS,
-                            ),
+                            menu_btn,
                         ],
+                    ),
+                    ft.Text(
+                        vm.metadata_line,
+                        data=f"demboxes_mobile_meta_meta_{vm.id}",
+                        size=11,
+                        color=p["text_muted"],
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
                     ),
                 ],
             ),
-            menu_btn,
         ],
     )
 

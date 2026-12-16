@@ -1528,12 +1528,142 @@ def test_desktop_width_1024_ou_mais_nao_invoca_redesign_mobile(monkeypatch, is_d
     assert view_d.bottom_appbar is None
     assert getattr(view_d, "_dembase_pull_to_refresh", None) is None
 
-    # Desktop preserva layout próprio (Sidebar + Meus DemBoxes + KPIs) e passa Anti-Gray-Box
+    # Desktop usa o novo controller dedicado Desktop (sem cabeçalho duplicado "Meus DemBoxes")
+    assert getattr(view_d, "_demboxes_desktop_controller", None) is not None
+    assert _encontrar_por_data(view_d, "demboxes_desktop_root") is not None
     textos_d = " | ".join(_extrair_textos(view_d))
-    assert "Meus DemBoxes" in textos_d
+    assert "Meus DemBoxes" not in textos_d
+    assert "DemBoxes" in textos_d
     assert "DemBase" in textos_d
     for rc in view_d.controls:
         _auditar_anti_gray_box(rc, f"view_demboxes_desktop[dark={is_dark}|w={width}]")
+
+
+@pytest.mark.parametrize("is_dark", [True, False])
+def test_mobile_polish_chips_escuros_padding_simetrico_e_datas_sem_truncamento(is_dark):
+    """
+    Valida os 3 micro-ajustes cirúrgicos do DemBoxes Mobile:
+    1) Chip escuro (ex.: Samsung #000000 / #111827) com contraste WCAG >= 4.5 e
+       respiro direito na Row rolável de altura finita 36px.
+    2) Padding horizontal simétrico (left == right > 0) nos 3 cabeçalhos de seção
+       para impedir corte do subtotal `R$ 0` em `Metas & Dívidas`.
+    3) Subtítulo compacto de vencimento (`Vence DD/MM · em Xd`) e metadados em 1 linha
+       com largura total disponível sem corte.
+    """
+    ds = _make_rich_dataset()
+    ds["cartoes_sem_box"] = [
+        {"id": "card-nubank", "nome": "Nubank", "cor": "#8B5CF6", "ativo": True},
+        {"id": "card-samsung", "nome": "Samsung", "cor": "#000000", "ativo": True},
+        {"id": "card-sant-visa", "nome": "Santander Visa", "cor": "#EF4444", "ativo": True},
+    ]
+
+    ctrl = dm.construir_demboxes_mobile(
+        caixinhas=ds["caixinhas"],
+        boxes_fatura=ds["boxes_fatura"],
+        cartoes_sem_box=ds["cartoes_sem_box"],
+        potes=ds["potes"],
+        contas=ds["contas"],
+        is_dark=is_dark,
+        reference_date=_REF_HOJE,
+    )
+
+    # 1) Contraste seguro no chip Samsung (#000000) e respiro direito na trilha horizontal
+    chip_samsung = _encontrar_por_data(ctrl.root, "demboxes_mobile_eligible_chip_card-samsung")
+    assert chip_samsung is not None
+    txt_samsung = next(c for c in _percorrer(chip_samsung) if isinstance(c, ft.Text))
+    superficie = "#141B26" if is_dark else "#FFFFFF"
+    assert dml.contrast_ratio(str(txt_samsung.color), superficie) >= 4.5
+    if is_dark:
+        assert str(txt_samsung.color).upper() != "#000000"
+
+    scroll_row = _encontrar_por_data(ctrl.root, "demboxes_mobile_eligible_scroll_row")
+    assert scroll_row is not None and scroll_row.height == 36
+    assert scroll_row.scroll == ft.ScrollMode.HIDDEN
+    # Último filho é o spacer de respiro direito
+    assert isinstance(scroll_row.controls[-1], ft.Container) and scroll_row.controls[-1].width == 8
+
+    # 2) Padding simétrico idêntico nos 3 cabeçalhos de seção (Faturas, Mensais, Metas)
+    paddings_h = []
+    for sec_key in ("faturas", "mensais", "metas"):
+        hdr = _encontrar_por_data(ctrl.root, f"demboxes_mobile_section_header_{sec_key}")
+        assert hdr is not None
+        assert hdr.padding.left == hdr.padding.right and hdr.padding.right >= 4
+        paddings_h.append((hdr.padding.left, hdr.padding.right))
+    assert len(set(paddings_h)) == 1
+
+    # 3) Formato completo de data sem truncamento em Faturas ("Vence DD/MM · em Xd")
+    sub_mp = _encontrar_por_data(ctrl.root, "demboxes_mobile_fatura_subtitle_bf-mp")
+    assert sub_mp is not None
+    assert sub_mp.value == "Vence 18/12 · em 8d"
+    assert sub_mp.size <= 11.5
+
+    meta_moto = _encontrar_por_data(ctrl.root, "demboxes_mobile_mensal_meta_cx-moto")
+    assert meta_moto is not None
+    assert meta_moto.value == "Mensal · Dia a Dia · Santander"
+    assert meta_moto.size <= 11.5
+
+    _auditar_anti_gray_box(
+        ft.Column(scroll=ft.ScrollMode.AUTO, controls=[ctrl.root]),
+        f"mobile_polish[dark={is_dark}]",
+    )
+
+
+@pytest.mark.parametrize("is_dark", [True, False])
+def test_mobile_scroll_hidden_padding_interno_e_bottom_nav_intacta(monkeypatch, is_dark):
+    """
+    Valida a correção da barra de rolagem sobreposta no DemBoxes Mobile (Dark & Light):
+    - O container rolável principal usa `ft.ScrollMode.HIDDEN` (sem barra cinza por cima
+      dos subtotais `R$ 1.404` / `R$ 0`) com Pull-to-Refresh ainda ativo.
+    - O padding horizontal (`left=16, right=16`) está DENTRO do conteúdo rolável
+      (`demboxes_mobile_scroll_padding`) e não no container externo (`padding=0`).
+    - Os 3 cabeçalhos de seção mantêm respiro lateral simétrico (`horizontal=4`)
+      e a Bottom Nav preserva a ordem exata `["Início", "Cartões", "+", "Calendário", "Mais"]`.
+    """
+    ds = _make_rich_dataset()
+    calls = _mock_db_for_caixinhas(monkeypatch, ds)
+
+    page = _DummyPage(width=390.0, height=844.0, is_dark=is_dark, route=router.ROTA_CAIXINHAS)
+    view = cx_view.criar_view_caixinhas(page)
+
+    # 1) Trava da Bottom Nav intacta
+    assert _extrair_slots_bottom_nav(view) == ["Início", "Cartões", "+", "Calendário", "Mais"]
+
+    # 2) Container rolável principal com ScrollMode.HIDDEN + Pull-to-Refresh intacto
+    col_raiz = view.controls[0]
+    assert isinstance(col_raiz, ft.Column)
+    area_conteudo = col_raiz.controls[-1]
+    assert isinstance(area_conteudo, ft.Container)
+    assert area_conteudo.padding == ft.Padding(0, 0, 0, 0)
+
+    scroll_col = area_conteudo.content
+    assert isinstance(scroll_col, ft.Column)
+    assert scroll_col.scroll == ft.ScrollMode.HIDDEN
+
+    # Padding horizontal (16px) aplicado DENTRO do controle rolável
+    inner_pad = _encontrar_por_data(scroll_col, "demboxes_mobile_scroll_padding")
+    assert isinstance(inner_pad, ft.Container)
+    assert inner_pad.padding.left == 16 and inner_pad.padding.right == 16
+
+    # Pull-to-Refresh continua conectado sem reativar ScrollMode.AUTO
+    ptr = getattr(view, "_dembase_pull_to_refresh", None)
+    assert isinstance(ptr, MobilePullToRefresh)
+    assert scroll_col.on_scroll is not None
+    assert scroll_col.scroll == ft.ScrollMode.HIDDEN
+    assert ptr.handle_scroll(
+        type("SE", (), {"event_type": "overscroll", "pixels": 0.0, "overscroll": -50.0})()
+    ) is True
+    assert "caixinhas" in calls["invalidar"]
+
+    # 3) Respiro lateral simétrico nos 3 cabeçalhos de seção + Anti-Gray-Box completo
+    for sec_key in ("faturas", "mensais", "metas"):
+        hdr = _encontrar_por_data(view, f"demboxes_mobile_section_header_{sec_key}")
+        assert hdr is not None
+        assert hdr.padding.left == 4 and hdr.padding.right == 4
+        sub_txt = _encontrar_por_data(hdr, f"demboxes_mobile_section_subtotal_{sec_key}")
+        assert isinstance(sub_txt, ft.Text) and sub_txt.no_wrap is True
+
+    for rc in view.controls:
+        _auditar_anti_gray_box(rc, f"mobile_scroll_hidden[dark={is_dark}]")
 
 
 def test_mobile_breakpoint_1023px_ativa_redesign_mobile(monkeypatch):

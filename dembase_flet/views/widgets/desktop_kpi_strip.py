@@ -302,6 +302,7 @@ def build_desktop_kpi_strip(
         col=col_kpi,
         height=card_height,
         bgcolor=tk["SURFACE"],
+        gradient=T.build_kpi_subtle_gradient("#10B981" if is_dark else "#059669", is_dark),
         border_radius=RADIUS_LG,
         border=borda(1, T.cor_com_opacidade(tk["PRIMARY"], 0.40)),
         shadow=sombra,
@@ -364,6 +365,7 @@ def build_desktop_kpi_strip(
         icone: Any,
         cor_valor: str,
         cor_icone_bg: str,
+        cor_gradiente: str,
         on_click: Callable | None,
     ) -> ft.Container:
         valor_ctrl: ft.Control = (
@@ -393,6 +395,7 @@ def build_desktop_kpi_strip(
             col=col_kpi,
             height=card_height,
             bgcolor=tk["SURFACE"],
+            gradient=T.build_kpi_subtle_gradient(cor_gradiente, is_dark),
             border_radius=RADIUS_LG,
             border=borda(1, tk["BORDER"]),
             shadow=sombra,
@@ -437,6 +440,7 @@ def build_desktop_kpi_strip(
         icone=ft.Icons.ARROW_UPWARD_ROUNDED,
         cor_valor=tk["PRIMARY"],
         cor_icone_bg=tk["PRIMARY_CONTAINER"],
+        cor_gradiente="#10B981" if is_dark else "#059669",
         on_click=on_click_receitas,
     )
 
@@ -447,6 +451,7 @@ def build_desktop_kpi_strip(
         icone=ft.Icons.ARROW_DOWNWARD_ROUNDED,
         cor_valor=tk["ERROR"],
         cor_icone_bg=tk["ERROR_CONTAINER"],
+        cor_gradiente="#EF4444" if is_dark else "#DC2626",
         on_click=on_click_despesas,
     )
 
@@ -457,6 +462,7 @@ def build_desktop_kpi_strip(
         icone=ft.Icons.CREDIT_CARD_OUTLINED,
         cor_valor=tk["SECONDARY"],
         cor_icone_bg=tk["SECONDARY_CONTAINER"],
+        cor_gradiente="#F59E0B" if is_dark else "#D97706",
         on_click=on_click_faturas,
     )
 

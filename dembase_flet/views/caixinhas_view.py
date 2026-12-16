@@ -4612,6 +4612,9 @@ def montar_aba_caixinhas(
         "parcelas": abrir_modal_cronograma,
         "editar": abrir_modal_caixinha,
         "novo_box": lambda: abrir_modal_caixinha(),
+        "quitar_divida": lambda: abrir_modal_caixinha(modo_inicial="divida"),
+        "nova_mensal": lambda: abrir_modal_caixinha(modo_inicial="provisao_mensal"),
+        "nova_meta_divida": lambda: abrir_modal_caixinha(modo_inicial="divida"),
         "excluir": confirmar_exclusao,
         "cobrir": abrir_modal_cobrir_saldo,
         "ajustar": abrir_modal_ajustar_saldo,
@@ -4644,14 +4647,20 @@ def _invalidar_caches_demboxes(page: ft.Page) -> None:
         pass
 
 
-def _criar_view_caixinhas_mobile(page: ft.Page, match=None) -> ft.View:
+def _criar_view_caixinhas_moderna(
+    page: ft.Page,
+    match=None,
+    *,
+    mobile_mode: bool = True,
+) -> ft.View:
     """
-    Constrói a tela dedicada DemBoxes Mobile (`width < 1024px`, Dark & Light),
-    delegando a UI ao `views.widgets.demboxes_mobile` e a lógica pura ao
-    `core.demboxes_mobile_logic`, preservando 100% do Desktop e todas as ações
+    Constrói a tela DemBoxes (Mobile `<1024px` ou Desktop `>=1024px`, Dark & Light),
+    delegando a UI ao `views.widgets.demboxes_mobile` ou `views.widgets.demboxes_desktop`
+    e a lógica pura ao `core.demboxes_mobile_logic`, preservando 100% de todas as ações
     e modais reais do Supabase com invalidação de cache de sessão.
     """
     from core import dembox_fatura as DF
+    from views.widgets.demboxes_desktop import construir_demboxes_desktop
     from views.widgets.demboxes_mobile import construir_demboxes_mobile
 
     boxes_fatura_cache: list[dict] = []
@@ -5149,16 +5158,46 @@ def _criar_view_caixinhas_mobile(page: ft.Page, match=None) -> ft.View:
         if callable(fn):
             fn()
 
-    ctrl = construir_demboxes_mobile(
-        page=page,
-        privacidade=bool(obter_modo_privacidade(page)),
-        is_dark=(T.obter_tema_sessao(page) == "dark"),
-        on_novo_box=_on_novo_box,
-        on_criar_fatura_cartao=_on_criar_fatura_cartao,
-        on_fatura_action=_on_fatura_action,
-        on_mensal_action=_on_mensal_action,
-        on_meta_action=_on_meta_action,
-    )
+    def _on_quitar_divida() -> None:
+        fn = acoes_legado.get("quitar_divida") or acoes_legado.get("novo_box")
+        if callable(fn):
+            fn()
+
+    def _on_nova_mensal() -> None:
+        fn = acoes_legado.get("nova_mensal") or acoes_legado.get("novo_box")
+        if callable(fn):
+            fn()
+
+    def _on_nova_meta_divida() -> None:
+        fn = acoes_legado.get("nova_meta_divida") or acoes_legado.get("quitar_divida")
+        if callable(fn):
+            fn()
+
+    if mobile_mode:
+        ctrl = construir_demboxes_mobile(
+            page=page,
+            privacidade=bool(obter_modo_privacidade(page)),
+            is_dark=(T.obter_tema_sessao(page) == "dark"),
+            on_novo_box=_on_novo_box,
+            on_criar_fatura_cartao=_on_criar_fatura_cartao,
+            on_fatura_action=_on_fatura_action,
+            on_mensal_action=_on_mensal_action,
+            on_meta_action=_on_meta_action,
+        )
+    else:
+        ctrl = construir_demboxes_desktop(
+            page=page,
+            privacidade=bool(obter_modo_privacidade(page)),
+            is_dark=(T.obter_tema_sessao(page) == "dark"),
+            on_novo_box=_on_novo_box,
+            on_quitar_divida=_on_quitar_divida,
+            on_nova_mensal=_on_nova_mensal,
+            on_nova_meta_divida=_on_nova_meta_divida,
+            on_criar_fatura_cartao=_on_criar_fatura_cartao,
+            on_fatura_action=_on_fatura_action,
+            on_mensal_action=_on_mensal_action,
+            on_meta_action=_on_meta_action,
+        )
 
     def _buscar_dados_mobile_sync(forcar: bool = False) -> dict:
         est_p = obter_estado_periodo_atual(page)
@@ -5283,13 +5322,13 @@ def _criar_view_caixinhas_mobile(page: ft.Page, match=None) -> ft.View:
     _tok_view = nav_guard.capturar(page)
     _prev_on_resize = getattr(page, "on_resize", None)
 
-    def _on_resize_caixinhas_mobile(e=None) -> None:
+    def _on_resize_caixinhas(e=None) -> None:
         if callable(_prev_on_resize):
             try:
                 _prev_on_resize(e)
             except Exception:
                 pass
-        if nav_guard.vigente(page, _tok_view) and not is_mobile_contas_cartoes(page):
+        if nav_guard.vigente(page, _tok_view) and (is_mobile_contas_cartoes(page) != mobile_mode):
             fn_reb = getattr(page, "_reconstruir_rota", None)
             if callable(fn_reb):
                 try:
@@ -5298,52 +5337,44 @@ def _criar_view_caixinhas_mobile(page: ft.Page, match=None) -> ft.View:
                     pass
 
     try:
-        page.on_resize = _on_resize_caixinhas_mobile
+        page.on_resize = _on_resize_caixinhas
     except Exception:
         pass
 
     view._dembase_refresh = lambda: carregar_dados_mobile(inicial=False, forcar=True)
-    view._demboxes_mobile_controller = ctrl
-    view._demboxes_mobile_actions = {
-        "novo_box": _on_novo_box,
-        "criar_fatura_cartao": _on_criar_fatura_cartao,
-        "fatura": _on_fatura_action,
-        "mensal": _on_mensal_action,
-        "meta": _on_meta_action,
-    }
+    if mobile_mode:
+        view._demboxes_mobile_controller = ctrl
+        view._demboxes_mobile_actions = {
+            "novo_box": _on_novo_box,
+            "criar_fatura_cartao": _on_criar_fatura_cartao,
+            "fatura": _on_fatura_action,
+            "mensal": _on_mensal_action,
+            "meta": _on_meta_action,
+        }
+    else:
+        view._demboxes_desktop_controller = ctrl
+        view._demboxes_desktop_actions = {
+            "novo_box": _on_novo_box,
+            "quitar_divida": _on_quitar_divida,
+            "nova_mensal": _on_nova_mensal,
+            "nova_meta_divida": _on_nova_meta_divida,
+            "criar_fatura_cartao": _on_criar_fatura_cartao,
+            "fatura": _on_fatura_action,
+            "mensal": _on_mensal_action,
+            "meta": _on_meta_action,
+        }
     return view
+
+
+def _criar_view_caixinhas_mobile(page: ft.Page, match=None) -> ft.View:
+    return _criar_view_caixinhas_moderna(page, match, mobile_mode=True)
+
+
+def _criar_view_caixinhas_desktop(page: ft.Page, match=None) -> ft.View:
+    return _criar_view_caixinhas_moderna(page, match, mobile_mode=False)
 
 
 def criar_view_caixinhas(page: ft.Page, match=None) -> ft.View:
     if is_mobile_contas_cartoes(page):
         return _criar_view_caixinhas_mobile(page, match)
-
-    conteudo = montar_aba_caixinhas(page, match)
-
-    def _on_pull_refresh_caixinhas():
-        import services.supabase_client as _db_cx
-
-        for tipo_cache in ("caixinhas", "resumo_caixinhas", "caixinhas_opcoes", "faturas", "cartoes", "dashboard"):
-            try:
-                _db_cx.invalidar_cache(tipo_cache)
-            except Exception:
-                pass
-        try:
-            from services.dashboard_service import invalidate_dashboard_cache
-            invalidate_dashboard_cache(page)
-        except Exception:
-            pass
-        recarregar = getattr(conteudo, "_recarregar_caixinhas", None)
-        if callable(recarregar):
-            recarregar()
-
-    return criar_shell(
-        page,
-        rota_ativa=ROTA_CAIXINHAS,
-        conteudo=conteudo,
-        rota_view="/caixinhas",
-        titulo="DemBoxes",
-        mostrar_voltar=False,
-        on_periodo_change=lambda *_: getattr(conteudo, "_recarregar_caixinhas", lambda: None)(),
-        on_refresh=_on_pull_refresh_caixinhas,
-    )
+    return _criar_view_caixinhas_desktop(page, match)

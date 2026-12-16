@@ -540,6 +540,7 @@ def build_contas_cartoes_content(
         cor_valor: str,
         cor_icone: str,
         cor_icone_bg: str,
+        cor_gradiente: str,
         on_click: Callable | None = None,
     ) -> ft.Container:
         valor_widget: ft.Control = (
@@ -570,6 +571,7 @@ def build_contas_cartoes_content(
             col={"xs": 12, "sm": 6, "lg": 3},
             height=118,
             bgcolor=tk["surface_container"],
+            gradient=T.build_kpi_subtle_gradient(cor_gradiente, is_dark),
             border_radius=RADIUS_LG,
             border=borda(1, tk["outline"]),
             shadow=sombra,
@@ -637,6 +639,7 @@ def build_contas_cartoes_content(
                 cor_valor=cor_saldo_kpi,
                 cor_icone=tk["primary"],
                 cor_icone_bg=tk["primary_container"],
+                cor_gradiente="#10B981" if is_dark else "#059669",
                 on_click=on_click_kpi_contas,
             ),
             _build_kpi_card(
@@ -648,6 +651,7 @@ def build_contas_cartoes_content(
                 cor_valor=tk["on_surface"],
                 cor_icone=tk["primary"],
                 cor_icone_bg=tk["primary_container"],
+                cor_gradiente="#14B8A6" if is_dark else "#0D9488",
             ),
             _build_kpi_card(
                 data_id="kpi_faturas_abertas",
@@ -658,6 +662,7 @@ def build_contas_cartoes_content(
                 cor_valor=tk["secondary"],
                 cor_icone=tk["secondary"],
                 cor_icone_bg=tk["secondary_container"],
+                cor_gradiente="#F59E0B" if is_dark else "#D97706",
                 on_click=on_click_kpi_faturas,
             ),
             _build_kpi_card(
@@ -669,6 +674,7 @@ def build_contas_cartoes_content(
                 cor_valor=cor_mov_kpi,
                 cor_icone=tk["pot_blue"],
                 cor_icone_bg=T.cor_com_opacidade(tk["pot_blue"], 0.16),
+                cor_gradiente="#3B82F6" if is_dark else "#2563EB",
                 on_click=on_click_kpi_mov,
             ),
         ],

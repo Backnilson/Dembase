@@ -229,6 +229,7 @@ def construir_card_hero_e_resumo(ctx: dict[str, Any], tokens: dict[str, Any]) ->
     card_hero = ft.Container(
         data="mobile_card_hero_livre_gastar",
         bgcolor=tokens["SURFACE"],
+        gradient=T.build_kpi_subtle_gradient("#10B981" if is_dark_m else "#059669", is_dark_m),
         border_radius=RADIUS_LG,
         border=borda(1, T.cor_com_opacidade(tokens["PRIMARY"], 0.40)),
         padding=pad(all_=GUTTER_LG),
@@ -272,7 +273,13 @@ def construir_card_hero_e_resumo(ctx: dict[str, Any], tokens: dict[str, Any]) ->
         ),
     )
 
-    def _mini_card(titulo: str, valor: float, cor_valor: str, on_click=None) -> ft.Container:
+    def _mini_card(
+        titulo: str,
+        valor: float,
+        cor_valor: str,
+        cor_gradiente: str,
+        on_click=None,
+    ) -> ft.Container:
         val_txt = (
             "—"
             if carregando
@@ -281,6 +288,7 @@ def construir_card_hero_e_resumo(ctx: dict[str, Any], tokens: dict[str, Any]) ->
         return ft.Container(
             expand=1,
             bgcolor=tokens["SURFACE"],
+            gradient=T.build_kpi_subtle_gradient(cor_gradiente, is_dark_m),
             border_radius=RADIUS_LG,
             border=borda(1, tokens["BORDER"]),
             padding=pad(all_=GUTTER_MD),
@@ -312,9 +320,27 @@ def construir_card_hero_e_resumo(ctx: dict[str, Any], tokens: dict[str, Any]) ->
     faixa_mini = ft.Row(
         spacing=GUTTER_SM,
         controls=[
-            _mini_card("Entradas", entradas, tokens["PRIMARY"], on_click=on_tap_entradas),
-            _mini_card("Saídas", saidas, tokens["ERROR"], on_click=on_tap_saidas),
-            _mini_card("Faturas", faturas, tokens["SECONDARY"], on_click=on_tap_faturas),
+            _mini_card(
+                "Entradas",
+                entradas,
+                tokens["PRIMARY"],
+                "#10B981" if is_dark_m else "#059669",
+                on_click=on_tap_entradas,
+            ),
+            _mini_card(
+                "Saídas",
+                saidas,
+                tokens["ERROR"],
+                "#EF4444" if is_dark_m else "#DC2626",
+                on_click=on_tap_saidas,
+            ),
+            _mini_card(
+                "Faturas",
+                faturas,
+                tokens["SECONDARY"],
+                "#F59E0B" if is_dark_m else "#D97706",
+                on_click=on_tap_faturas,
+            ),
         ],
     )
 

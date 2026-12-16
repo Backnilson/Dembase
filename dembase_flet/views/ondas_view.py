@@ -24,9 +24,11 @@ from core.constants import (
     formatar_moeda,
     formatar_moeda_input,
     parse_moeda_seguro,
+    session_get,
 )
 from core.periodo import obter_estado_periodo_atual
 from core.responsive import is_mobile
+from core.storage import obter_modo_privacidade
 from core.theme import (
     GUTTER_LG,
     GUTTER_MD,
@@ -40,7 +42,24 @@ from core.theme import (
     pad,
 )
 from services import supabase_client as db
-from views.shell_view import criar_shell
+from views.shell_view import criar_shell, is_mobile_contas_cartoes
+from views.widgets.ondas_desktop import construir_plano_ondas_desktop
+
+
+def _eh_tema_escuro_ondas(page: ft.Page | None) -> bool:
+    """Resolve Dark/Light Mode de forma segura para a sessão (e mocks com theme_mode)."""
+    if page is not None:
+        pref_sess = session_get(page, "preferencia_tema", None)
+        if pref_sess == "light":
+            return False
+        if pref_sess == "dark":
+            return True
+        tm = getattr(page, "theme_mode", None)
+        if tm == ft.ThemeMode.LIGHT or str(tm).strip().lower() == "light":
+            return False
+        if tm == ft.ThemeMode.DARK or str(tm).strip().lower() == "dark":
+            return True
+    return bool(T.obter_tokens_tema(page).get("IS_DARK", True))
 
 
 def _obter_ondas_service():
@@ -373,7 +392,11 @@ def criar_view_ondas(page: ft.Page, match: Any = None) -> ft.View:
     o período global do Shell e com suporte total a Dark/Light Mode.
     """
     mobile = is_mobile(page)
+    eh_desktop = not is_mobile_contas_cartoes(page)
+    is_dark_inicial = _eh_tema_escuro_ondas(page)
     tk = T.obter_tokens_tema(page)
+    if bool(tk.get("IS_DARK", True)) != is_dark_inicial:
+        tk = T.obter_tokens_tema("dark" if is_dark_inicial else "light")
 
     est_p = obter_estado_periodo_atual(page)
     mes_sel = [int(est_p.get("mes") or date.today().month)]
@@ -521,7 +544,7 @@ def criar_view_ondas(page: ft.Page, match: Any = None) -> ft.View:
 
     # ── Modal: Reservar déficit em DemBox (Opção A direta / Opção B Ponte) ───
     def _abrir_modal_reservar_dembox(onda: dict[str, Any]):
-        deficit = round(float(onda.get("deficit_liquido", 0.0) or 0.0), 2)
+        deficit = round(float(onda.get("deficit_liquido", onda.get("falta_cobrir", 0.0)) or 0.0), 2)
         if deficit <= 0.005:
             return
 
@@ -1543,9 +1566,73 @@ def criar_view_ondas(page: ft.Page, match: Any = None) -> ft.View:
             ),
         )
 
+    # ── Controlador Desktop Dedicado (width >= 1024px) ───────────────────────
+    def _abrir_lancamento_receita_desktop():
+        async def _run_lanc():
+            from views.widgets.lancamento_sheet import abrir_lancamento_async
+            await abrir_lancamento_async(page, on_saved=lambda: _disparar_carregamento())
+
+        try:
+            page.run_task(_run_lanc)
+        except Exception:
+            pass
+
+    def _on_toggle_ponte_desktop(ativa: bool):
+        dias_atuais = int((estado["plano"] or {}).get("ponte_virada_dias") or 3)
+        if isinstance(estado.get("plano"), dict):
+            estado["plano"] = dict(estado["plano"], ponte_virada_ativa=bool(ativa))
+            if desktop_ctrl is not None:
+                desktop_ctrl.set_data(
+                    estado["plano"],
+                    is_dark=_eh_tema_escuro_ondas(page),
+                    ocultar_valores=bool(obter_modo_privacidade(page)),
+                    carregando=False,
+                    atualizar_ui=True,
+                )
+        _salvar_ponte_async(bool(ativa), dias_atuais)
+
+    def _on_select_ponte_dias_desktop(dias: int):
+        if isinstance(estado.get("plano"), dict):
+            estado["plano"] = dict(estado["plano"], ponte_virada_ativa=True, ponte_virada_dias=int(dias))
+            if desktop_ctrl is not None:
+                desktop_ctrl.set_data(
+                    estado["plano"],
+                    is_dark=_eh_tema_escuro_ondas(page),
+                    ocultar_valores=bool(obter_modo_privacidade(page)),
+                    carregando=False,
+                    atualizar_ui=True,
+                )
+        _salvar_ponte_async(True, int(dias))
+
+    desktop_ctrl = (
+        construir_plano_ondas_desktop(
+            page,
+            is_dark=_eh_tema_escuro_ondas(page),
+            ocultar_valores=bool(obter_modo_privacidade(page)),
+            on_toggle_ponte=_on_toggle_ponte_desktop,
+            on_select_ponte_dias=_on_select_ponte_dias_desktop,
+            on_reservar_dembox=_abrir_modal_reservar_dembox,
+            on_mover_item=_mover_item_onda,
+            on_lancar_receita=_abrir_lancamento_receita_desktop,
+            on_ver_calendario=lambda: page.navigate("/calendario"),
+        )
+        if eh_desktop
+        else None
+    )
+
     # ── Renderização Geral da Tela ────────────────────────────────────────────
     def _renderizar_plano():
         plano = estado.get("plano") if isinstance(estado.get("plano"), dict) else {}
+        if eh_desktop and desktop_ctrl is not None:
+            desktop_ctrl.set_data(
+                plano,
+                is_dark=_eh_tema_escuro_ondas(page),
+                ocultar_valores=bool(obter_modo_privacidade(page)),
+                carregando=False,
+                atualizar_ui=False,
+            )
+            return
+
         tem_receitas = bool(plano.get("tem_receitas", False))
         ponte_ativa = bool(plano.get("ponte_virada_ativa", False))
         ponte_dias = int(plano.get("ponte_virada_dias") or 3)
@@ -1586,9 +1673,12 @@ def criar_view_ondas(page: ft.Page, match: Any = None) -> ft.View:
     # ── Carregamento Assíncrono Protegido por nav_guard ───────────────────────
     async def _carregar_async():
         tok = nav_guard.capturar(page)
-        spinner.visible = True
-        txt_periodo_sub.value = f"{MESES_NOMES[mes_sel[0] - 1]} de {ano_sel[0]}"
-        _safe_update(spinner, txt_periodo_sub)
+        if eh_desktop and desktop_ctrl is not None:
+            desktop_ctrl.set_loading(True, atualizar_ui=True)
+        else:
+            spinner.visible = True
+            txt_periodo_sub.value = f"{MESES_NOMES[mes_sel[0] - 1]} de {ano_sel[0]}"
+            _safe_update(spinner, txt_periodo_sub)
 
         try:
             _ondas_svc = _obter_ondas_service()
@@ -1613,11 +1703,23 @@ def criar_view_ondas(page: ft.Page, match: Any = None) -> ft.View:
                 return
             estado["carregando"] = False
             T.mostrar_feedback(page, security.mensagem_erro_amigavel(ex), "erro")
-            container_corpo.controls = [_construir_estado_vazio()]
+            if eh_desktop and desktop_ctrl is not None:
+                desktop_ctrl.set_data(
+                    {},
+                    is_dark=_eh_tema_escuro_ondas(page),
+                    ocultar_valores=bool(obter_modo_privacidade(page)),
+                    carregando=False,
+                    atualizar_ui=False,
+                )
+            else:
+                container_corpo.controls = [_construir_estado_vazio()]
         finally:
             if nav_guard.vigente(page, tok):
-                spinner.visible = False
-                _safe_update(spinner, container_corpo, row_dias_ponte, sw_ponte)
+                if eh_desktop and desktop_ctrl is not None:
+                    _safe_update(desktop_ctrl.root)
+                else:
+                    spinner.visible = False
+                    _safe_update(spinner, container_corpo, row_dias_ponte, sw_ponte)
 
     def _disparar_carregamento():
         try:
@@ -1626,14 +1728,32 @@ def criar_view_ondas(page: ft.Page, match: Any = None) -> ft.View:
             pass
 
     def _on_periodo_change(di: str, df: str, m: int, a: int):
+        if desktop_ctrl is not None:
+            desktop_ctrl.resetar_selecao_competencia(ano_sel[0], mes_sel[0])
         mes_sel[0] = int(m)
         ano_sel[0] = int(a)
         _disparar_carregamento()
 
     def _on_mes_ano_change(m: int, a: int):
+        if desktop_ctrl is not None:
+            desktop_ctrl.resetar_selecao_competencia(ano_sel[0], mes_sel[0])
         mes_sel[0] = int(m)
         ano_sel[0] = int(a)
         _disparar_carregamento()
+
+    def _on_perfil_change(_=None):
+        if desktop_ctrl is not None:
+            desktop_ctrl.resetar_selecao_competencia(ano_sel[0], mes_sel[0])
+        _disparar_carregamento()
+
+    def _on_privacy_change(novo_oculto: bool | None = None):
+        if desktop_ctrl is not None:
+            oculto_val = (
+                bool(obter_modo_privacidade(page))
+                if novo_oculto is None
+                else bool(novo_oculto)
+            )
+            desktop_ctrl.set_privacidade(oculto_val, atualizar_ui=True)
 
     # ── Cabeçalho Interno + Switch Ponte da Virada ────────────────────────────
     cabecalho_pagina = ft.Container(
@@ -1715,13 +1835,17 @@ def criar_view_ondas(page: ft.Page, match: Any = None) -> ft.View:
         ),
     )
 
-    conteudo = ft.Column(
-        spacing=14 if mobile else 16,
-        controls=[
-            cabecalho_pagina,
-            container_corpo,
-            ft.Container(height=24),
-        ],
+    conteudo = (
+        desktop_ctrl.root
+        if (eh_desktop and desktop_ctrl is not None)
+        else ft.Column(
+            spacing=14 if mobile else 16,
+            controls=[
+                cabecalho_pagina,
+                container_corpo,
+                ft.Container(height=24),
+            ],
+        )
     )
 
     _disparar_carregamento()
@@ -1740,14 +1864,49 @@ def criar_view_ondas(page: ft.Page, match: Any = None) -> ft.View:
             pass
         _disparar_carregamento()
 
-    return criar_shell(
+    view = criar_shell(
         page,
         rota_ativa=ROTA_ONDAS,
         conteudo=conteudo,
         on_mes_ano_change=_on_mes_ano_change,
         on_periodo_change=_on_periodo_change,
         on_lancamento_saved=_disparar_carregamento,
-        on_perfil_change=lambda _: _disparar_carregamento(),
+        on_perfil_change=_on_perfil_change,
+        on_privacy_change=_on_privacy_change if eh_desktop else None,
         on_refresh=_on_pull_refresh_ondas,
         titulo="Plano de Ondas",
     )
+
+    # Alternância limpa Mobile (<1024px) <-> Desktop (>=1024px) em resize
+    _tok_view = nav_guard.capturar(page)
+    _prev_on_resize = getattr(page, "on_resize", None)
+
+    def _on_resize_ondas(e=None) -> None:
+        if callable(_prev_on_resize):
+            try:
+                _prev_on_resize(e)
+            except Exception:
+                pass
+        if nav_guard.vigente(page, _tok_view) and ((not is_mobile_contas_cartoes(page)) != eh_desktop):
+            fn_reb = getattr(page, "_reconstruir_rota", None)
+            if callable(fn_reb):
+                try:
+                    fn_reb(forcar_rebuild=True)
+                except Exception:
+                    pass
+
+    try:
+        page.on_resize = _on_resize_ondas
+    except Exception:
+        pass
+
+    if eh_desktop and desktop_ctrl is not None:
+        view._ondas_desktop_controller = desktop_ctrl
+        view._ondas_desktop_actions = {
+            "toggle_ponte": _on_toggle_ponte_desktop,
+            "select_ponte_dias": _on_select_ponte_dias_desktop,
+            "reservar_dembox": _abrir_modal_reservar_dembox,
+            "mover_item": _mover_item_onda,
+            "privacy": _on_privacy_change,
+        }
+    return view

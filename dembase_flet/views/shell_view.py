@@ -1659,7 +1659,22 @@ def criar_shell(
         )
 
         area_conteudo.bgcolor = tokens_m["BG"]
-        area_conteudo.padding = pad(left=16, right=16, top=12, bottom=0)
+        if eh_rota_caixinhas:
+            # DemBoxes Mobile: oculta barra de rolagem visual (padrão app nativo) e mantém
+            # padding horizontal interno ao scroll para jamais sobrepor subtotais à direita.
+            area_conteudo.padding = pad(all_=0)
+            if isinstance(area_conteudo.content, ft.Column):
+                area_conteudo.content.scroll = ft.ScrollMode.HIDDEN
+                area_conteudo.content.controls = [
+                    ft.Container(
+                        data="demboxes_mobile_scroll_padding",
+                        padding=pad(left=16, right=16, top=12, bottom=0),
+                        content=ctrl_filho,
+                    )
+                    for ctrl_filho in area_conteudo.content.controls
+                ]
+        else:
+            area_conteudo.padding = pad(left=16, right=16, top=12, bottom=0)
         ptr_mobile = None
         if isinstance(area_conteudo.content, ft.Column):
             area_conteudo.content.controls.append(

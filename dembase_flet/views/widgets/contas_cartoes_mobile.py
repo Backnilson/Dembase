@@ -952,6 +952,7 @@ def build_contas_cartoes_mobile_content(
         cor_valor: str,
         cor_icone: str,
         cor_icone_bg: str,
+        cor_gradiente: str,
         on_click: Callable | None = None,
     ) -> ft.Container:
         valor_ctrl: ft.Control = (
@@ -971,6 +972,7 @@ def build_contas_cartoes_mobile_content(
             expand=1,
             height=80,
             bgcolor=tk["surface_container"],
+            gradient=T.build_kpi_subtle_gradient(cor_gradiente, dark_mode),
             border_radius=14,
             border=borda(1, tk["outline"]),
             shadow=sombra,
@@ -1037,6 +1039,7 @@ def build_contas_cartoes_mobile_content(
                         cor_valor=cor_saldo_kpi,
                         cor_icone=tk["primary"],
                         cor_icone_bg=tk["primary_container"],
+                        cor_gradiente="#10B981" if dark_mode else "#059669",
                         on_click=on_click_kpi_contas,
                     ),
                     _build_mini_kpi(
@@ -1047,6 +1050,7 @@ def build_contas_cartoes_mobile_content(
                         cor_valor=tk["on_surface"],
                         cor_icone=tk["primary"],
                         cor_icone_bg=tk["primary_container"],
+                        cor_gradiente="#14B8A6" if dark_mode else "#0D9488",
                     ),
                 ],
             ),
@@ -1062,6 +1066,7 @@ def build_contas_cartoes_mobile_content(
                         cor_valor=tk["secondary"],
                         cor_icone=tk["secondary"],
                         cor_icone_bg=tk["secondary_container"],
+                        cor_gradiente="#F59E0B" if dark_mode else "#D97706",
                         on_click=on_click_kpi_faturas,
                     ),
                     _build_mini_kpi(
@@ -1072,6 +1077,7 @@ def build_contas_cartoes_mobile_content(
                         cor_valor=cor_mov_kpi,
                         cor_icone=tk["pot_blue"],
                         cor_icone_bg=T.cor_com_opacidade(tk["pot_blue"], 0.16),
+                        cor_gradiente="#3B82F6" if dark_mode else "#2563EB",
                         on_click=on_click_kpi_mov,
                     ),
                 ],

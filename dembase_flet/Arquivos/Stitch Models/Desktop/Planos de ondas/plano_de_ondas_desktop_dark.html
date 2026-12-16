@@ -1,0 +1,768 @@
+<!DOCTYPE html><html lang="pt-BR" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DemBase — Plano de Ondas (Desktop Dark)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#10B981',
+        'on-primary': '#052E1E',
+        'primary-container': '#0E2923',
+        'on-primary-container': '#34D399',
+        'secondary': '#F59E0B',
+        'on-secondary': '#1F1402',
+        'secondary-container': '#2A1F0D',
+        'on-secondary-container': '#FBBF24',
+        'error': '#EF4444',
+        'on-error': '#1F0505',
+        'error-container': '#2B1418',
+        'on-error-container': '#F87171',
+        'surface': '#0B0F17',
+        'on-surface': '#F3F4F6',
+        'surface-container': '#141B26',
+        'surface-container-high': '#1C2534',
+        'on-surface-variant': '#9CA3AF',
+        'outline': '#222D3D',
+        'outline-variant': '#2E3B4E',
+        'pot-blue': '#3B82F6',
+        'pot-purple': '#A855F7',
+        'pot-cyan': '#06B6D4',
+        'pot-indigo': '#6366F1',
+        'pot-pink': '#EC4899',
+        'light-primary': '#059669',
+        'light-on-primary': '#02211A',
+        'light-primary-container': '#ECFDF5',
+        'light-on-primary-container': '#065F46',
+        'light-secondary': '#D97706',
+        'light-on-secondary': '#271400',
+        'light-secondary-container': '#FEF3C7',
+        'light-on-secondary-container': '#92400E',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-surface': '#F4F6F9',
+        'light-on-surface': '#0F172A',
+        'light-surface-container': '#FFFFFF',
+        'light-surface-container-high': '#F1F5F9',
+        'light-on-surface-variant': '#637289',
+        'light-outline': '#E5E7EB',
+        'light-outline-variant': '#CBD5E1',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '16px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'carousel-slide': '220ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'carousel-slide': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'carousel-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary/20 selection:text-on-surface">
+  <div class="min-h-[1024px] flex bg-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- 1. SIDEBAR ESQUERDA FIXA (224px, recolhível) -->
+    <aside id="desktop-sidebar" aria-label="Navegação principal" class="w-56 shrink-0 bg-surface-container border-r border-outline flex flex-col justify-between p-gutter-lg sticky top-0 min-h-[1024px]" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-gutter-xl">
+        <!-- Logo Oficial DemBase -->
+        <div class="flex items-center gap-gutter-md px-2 pt-1">
+          <div class="w-9 h-9 rounded-md bg-primary flex items-center justify-center shrink-0">
+            <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" aria-hidden="true">
+              <path d="M5 14.5L11.5 8L14.5 11L8 17.5H5V14.5Z" fill="#0B0F17"></path>
+              <path d="M11 17.5L19 9.5V14.5L15.5 18H11V17.5Z" fill="#0B0F17"></path>
+            </svg>
+          </div>
+          <span data-design-text-token="headline-md" class="sidebar-label font-headline text-headline-md text-on-surface">DemBase</span>
+        </div>
+
+        <!-- Menu Principal (Plano de Ondas ATIVO) -->
+        <nav class="flex flex-col gap-1" aria-label="Menu do painel">
+          <a href="../dashboard-desktop/DashboardDesktop.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">home</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Início</span>
+          </a>
+
+          <a href="../demboxes-desktop/DemBoxesDesktop.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">inventory_2</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">DemBoxes</span>
+          </a>
+
+          <a href="#plano-ondas" aria-current="page" class="flex items-center gap-gutter-md rounded-md bg-primary-container text-on-primary-container px-3 py-2.5 transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">waves</span>
+            <span data-design-text-token="label-lg" class="sidebar-label font-label text-label-lg">Plano de Ondas</span>
+          </a>
+
+          <a href="../contas-cartoes-tinted/ContasCartoesTinted.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">credit_card</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Contas &amp; Cartões</span>
+          </a>
+
+          <a href="#calendario" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">calendar_today</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Calendário</span>
+          </a>
+
+          <a href="#relatorios" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">bar_chart</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Relatórios</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Rodapé da Sidebar -->
+      <div class="flex flex-col gap-1 pt-gutter-md border-t border-outline">
+        <a href="#configuracoes" class="flex items-center gap-gutter-md rounded-md px-3 py-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">settings</span>
+          <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Configurações</span>
+        </a>
+
+        <button type="button" class="flex items-center gap-gutter-md rounded-md px-3 py-2 text-error hover:bg-error-container/40 transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">logout</span>
+          <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Sair</span>
+        </button>
+
+        <button id="collapse-sidebar" type="button" class="mt-1 flex items-center gap-gutter-md rounded-md px-3 py-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+          <span id="collapse-icon" class="material-symbols-outlined text-headline-md" aria-hidden="true">chevron_left</span>
+          <span data-design-text-token="label-md" class="sidebar-label font-label text-label-md">Recolher menu</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- ÁREA PRINCIPAL -->
+    <div class="flex-1 min-w-0 flex flex-col">
+
+      <!-- TOP BAR -->
+      <header class="sticky top-0 z-20 bg-surface/95 border-b border-outline px-gutter-xl py-gutter-lg flex items-center justify-between gap-gutter-lg">
+        <div class="flex flex-col">
+          <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Plano de Ondas</h1>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Dezembro de 2026</span>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm">
+          <!-- Seletor de perfil -->
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-1.5 rounded-full bg-surface-container border border-outline px-3 py-1.5 text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">home</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md whitespace-nowrap">Casa (Todos)</span>
+            <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">expand_more</span>
+          </button>
+
+          <!-- Seletor de mês -->
+          <div class="inline-flex items-center rounded-full bg-surface-container border border-outline px-2 py-1">
+            <button type="button" aria-label="Mês anterior" class="w-6 h-6 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">chevron_left</span>
+            </button>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface px-2 whitespace-nowrap tabular-nums">Dezembro 2026</span>
+            <button type="button" aria-label="Próximo mês" class="w-6 h-6 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">chevron_right</span>
+            </button>
+          </div>
+
+          <!-- Olhinho privacidade -->
+          <button id="desktop-privacy-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Ocultar ou exibir valores" class="inline-flex items-center justify-center w-9 h-9 rounded-md bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span id="desktop-privacy-icon" class="material-symbols-outlined text-headline-md" aria-hidden="true">visibility</span>
+          </button>
+
+          <!-- Tema Sol/Lua -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Alternar tema" class="inline-flex items-center justify-center w-9 h-9 rounded-md bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">light_mode</span>
+          </button>
+
+          <!-- Sininho com badge -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notificações, 3 não lidas" class="relative inline-flex items-center justify-center w-9 h-9 rounded-md bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" aria-hidden="true" class="absolute -top-1 -right-1 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-secondary text-on-secondary font-label text-label-sm tabular-nums">
+              <span data-design-text-token="label-sm">3</span>
+            </span>
+          </button>
+
+          <!-- Microfone -->
+          <a href="../lancamento-voz/LancamentoVoz.html" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="Lançamento por voz" class="inline-flex items-center justify-center w-9 h-9 rounded-md bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">mic</span>
+          </a>
+
+          <!-- Botão primário + Novo -->
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center gap-1.5 rounded-md bg-primary text-on-primary px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+            <span data-design-text-token="label-lg">Novo</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- CONTEÚDO PRINCIPAL -->
+      <main class="flex-1 p-gutter-xl flex flex-col gap-gutter-lg max-w-[1220px] w-full mx-auto">
+
+        <!-- 1. BARRA DE SUBTÍTULO + CONTROLE "PONTE DA VIRADA" -->
+        <section aria-label="Configuração do Plano de Ondas" class="flex items-center justify-between gap-gutter-lg flex-wrap">
+          <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">
+            Visualize o sobe e desce do seu caixa semana a semana e mova contas entre ondas
+          </p>
+
+          <button id="ponte-toggle-btn" type="button" role="switch" aria-checked="false" class="inline-flex items-center gap-2.5 rounded-full bg-surface-container border border-outline px-3.5 py-1.5 hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">calendar_month</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface whitespace-nowrap">Ponte da Virada</span>
+            <span id="ponte-track" class="w-9 h-5 rounded-full bg-surface-container-high border border-outline p-0.5 flex items-center transition-colors">
+              <span id="ponte-knob" class="w-3.5 h-3.5 rounded-full bg-on-surface-variant transition-transform"></span>
+            </span>
+          </button>
+        </section>
+
+        <!-- 2. LINHA SUPERIOR — 2 CARDS EXECUTIVOS LADO A LADO (50% / 50%) -->
+        <section aria-label="Resumo executivo do mês" class="grid grid-cols-2 gap-gutter-lg items-stretch">
+
+          <!-- Card Esquerdo: Projeção do Mês (Salário Puro) -->
+          <article class="h-full rounded-xl bg-surface-container border border-outline p-4 flex flex-col justify-between gap-3">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">account_balance_wallet</span>
+                <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Projeção do Mês</h2>
+              </div>
+              <span data-design-text-token="label-sm" class="rounded-full bg-surface-container-high border border-outline px-2.5 py-0.5 font-label text-label-sm text-on-surface-variant">4 ondas</span>
+            </div>
+
+            <span data-privacy-value="R$ 962,27" data-design-text-token="display-lg-mobile" class="font-display text-display-lg-mobile text-primary tabular-nums">R$ 962,27</span>
+
+            <div class="grid grid-cols-4 divide-x divide-outline pt-2 border-t border-outline/70">
+              <div class="pr-2 flex flex-col gap-0.5">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Entradas</span>
+                <span data-privacy-value="R$ 4.057,08" data-design-text-token="label-md" class="font-label text-label-md text-primary tabular-nums whitespace-nowrap">R$ 4.057,08</span>
+              </div>
+              <div class="px-2.5 flex flex-col gap-0.5">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Compromissos</span>
+                <span data-privacy-value="R$ 3.094,81" data-design-text-token="label-md" class="font-label text-label-md text-on-surface tabular-nums whitespace-nowrap">R$ 3.094,81</span>
+              </div>
+              <div class="px-2.5 flex flex-col gap-0.5">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Coberto</span>
+                <span data-privacy-value="R$ 3.076,74" data-design-text-token="label-md" class="font-label text-label-md text-primary tabular-nums whitespace-nowrap">R$ 3.076,74</span>
+              </div>
+              <div class="pl-2.5 flex flex-col gap-0.5">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Pendente</span>
+                <span data-privacy-value="R$ 18,07" data-design-text-token="label-md" class="font-label text-label-md text-secondary tabular-nums whitespace-nowrap">R$ 18,07</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card Direito: Veredito de Hoje -->
+          <article style="background-image: linear-gradient(180deg, rgba(16, 185, 129, 0.08) 0%, rgba(20, 27, 38, 0) 58%); border-color: rgba(16, 185, 129, 0.35);" class="h-full rounded-xl bg-surface-container border p-4 flex flex-col justify-between gap-3">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">verified_user</span>
+                <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Veredito de Hoje</h2>
+                <span data-design-text-token="label-sm" class="rounded-full bg-primary-container border border-primary/30 px-2.5 py-0.5 font-label text-label-sm text-on-primary-container whitespace-nowrap">✓ Próximas ondas cobertas</span>
+              </div>
+              <span data-privacy-value="Livre hoje: R$ 496,34" data-design-text-token="title-sm" class="font-title text-title-sm text-primary tabular-nums whitespace-nowrap">Livre hoje: R$ 496,34</span>
+            </div>
+
+            <div class="flex flex-col gap-2">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Sugestão para a sobra de hoje:</span>
+              <div class="grid grid-cols-2 gap-2.5">
+                <div class="rounded-lg bg-primary-container/70 border border-primary/25 px-3 py-2 flex items-center justify-between gap-2">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-primary-container">Liberdade (25%):</span>
+                  <span data-privacy-value="R$ 124,08" data-design-text-token="label-lg" class="font-label text-label-lg text-primary tabular-nums whitespace-nowrap">R$ 124,08</span>
+                </div>
+                <div class="rounded-lg bg-surface-container-high border border-outline px-3 py-2 flex items-center justify-between gap-2">
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Prazeres sem culpa (75%):</span>
+                  <span data-privacy-value="R$ 372,26" data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface tabular-nums whitespace-nowrap">R$ 372,26</span>
+                </div>
+              </div>
+            </div>
+          </article>
+
+        </section>
+
+        <!-- 3. PEÇA CENTRAL ASSINATURA — CURVA DAS 4 ONDAS -->
+        <section aria-label="Curva das 4 Ondas" class="rounded-xl bg-surface-container border border-outline p-5 flex flex-col gap-3">
+          <!-- Cabeçalho do gráfico -->
+          <header class="flex items-center justify-between gap-gutter-md flex-wrap">
+            <div class="flex items-baseline gap-2.5 flex-wrap">
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Curva das 4 Ondas</h2>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Clique em uma onda para detalhar ou mover contas</span>
+            </div>
+
+            <div class="flex items-center gap-4 shrink-0">
+              <span data-design-text-token="label-sm" class="inline-flex items-center gap-1.5 font-label text-label-sm text-on-surface-variant">
+                <span class="w-2 h-2 rounded-full bg-primary" aria-hidden="true"></span>
+                Acima de R$ 0 (No azul)
+              </span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center gap-1.5 font-label text-label-sm text-on-surface-variant">
+                <span class="w-2 h-2 rounded-full bg-error" aria-hidden="true"></span>
+                Abaixo de R$ 0 (Atenção)
+              </span>
+            </div>
+          </header>
+
+          <!-- Área do Gráfico de Onda (~220px) -->
+          <div class="relative h-[220px] rounded-lg bg-surface/60 border border-outline/60 overflow-hidden">
+            <!-- Linha horizontal tracejada de referência R$ 0 (y = 110px / 50%) -->
+            <div class="absolute inset-x-0 top-1/2 border-t border-dashed border-outline-variant/80 pointer-events-none z-10">
+              <span data-design-text-token="label-sm" class="absolute left-2.5 -top-5 px-1.5 py-0.5 rounded bg-surface-container/90 font-label text-label-sm text-on-surface-variant tabular-nums">R$ 0</span>
+            </div>
+
+            <!-- SVG Spline Orgânica com preenchimentos degradê coral abaixo do zero e esmeralda acima do zero -->
+            <svg viewBox="0 0 1000 220" preserveAspectRatio="none" class="absolute inset-0 w-full h-full pointer-events-none z-10" aria-hidden="true">
+              <defs>
+                <!-- Gradiente de preenchimento abaixo de R$ 0 (coral) -->
+                <linearGradient id="wave-fill-neg" x1="0" y1="110" x2="0" y2="200" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#EF4444" stop-opacity="0.06"></stop>
+                  <stop offset="100%" stop-color="#EF4444" stop-opacity="0.30"></stop>
+                </linearGradient>
+                <!-- Gradiente de preenchimento acima de R$ 0 (esmeralda) -->
+                <linearGradient id="wave-fill-pos" x1="0" y1="20" x2="0" y2="110" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#10B981" stop-opacity="0.32"></stop>
+                  <stop offset="100%" stop-color="#10B981" stop-opacity="0.04"></stop>
+                </linearGradient>
+                <!-- Gradiente do traço da curva cruzando o zero no ponto x=509 -->
+                <linearGradient id="wave-stroke" x1="0" y1="0" x2="1000" y2="0" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#EF4444"></stop>
+                  <stop offset="47%" stop-color="#EF4444"></stop>
+                  <stop offset="53%" stop-color="#10B981"></stop>
+                  <stop offset="100%" stop-color="#10B981"></stop>
+                </linearGradient>
+                <clipPath id="clip-below-zero">
+                  <rect x="0" y="110" width="1000" height="110"></rect>
+                </clipPath>
+                <clipPath id="clip-above-zero">
+                  <rect x="0" y="0" width="1000" height="110"></rect>
+                </clipPath>
+              </defs>
+
+              <!-- Preenchimento abaixo da linha zero -->
+              <path d="M 0 132 C 55 138, 85 148, 125 148 C 210 148, 290 166, 375 166 C 460 166, 540 62, 625 62 C 710 62, 790 30, 875 30 C 925 30, 965 26, 1000 24 L 1000 110 L 0 110 Z" fill="url(#wave-fill-neg)" clip-path="url(#clip-below-zero)"></path>
+
+              <!-- Preenchimento acima da linha zero -->
+              <path d="M 0 132 C 55 138, 85 148, 125 148 C 210 148, 290 166, 375 166 C 460 166, 540 62, 625 62 C 710 62, 790 30, 875 30 C 925 30, 965 26, 1000 24 L 1000 110 L 0 110 Z" fill="url(#wave-fill-pos)" clip-path="url(#clip-above-zero)"></path>
+
+              <!-- Brilho sutil da spline -->
+              <path d="M 0 132 C 55 138, 85 148, 125 148 C 210 148, 290 166, 375 166 C 460 166, 540 62, 625 62 C 710 62, 790 30, 875 30 C 925 30, 965 26, 1000 24" fill="none" stroke="url(#wave-stroke)" stroke-width="6" stroke-opacity="0.20" stroke-linecap="round"></path>
+
+              <!-- Traço principal da spline -->
+              <path d="M 0 132 C 55 138, 85 148, 125 148 C 210 148, 290 166, 375 166 C 460 166, 540 62, 625 62 C 710 62, 790 30, 875 30 C 925 30, 965 26, 1000 24" fill="none" stroke="url(#wave-stroke)" stroke-width="3" stroke-linecap="round"></path>
+            </svg>
+
+            <!-- 4 Colunas Verticais Clicáveis sobre o gráfico -->
+            <div class="relative z-20 grid grid-cols-4 h-full">
+              <!-- Coluna 1: Onda 1 (-R$ 129,65, y=148 => 67.3%) -->
+              <button type="button" data-wave-col="1" aria-label="Selecionar Onda 1, saldo -R$ 129,65" class="wave-col relative h-full border-r border-outline/40 hover:bg-surface-container-high/30 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="wave-col-badge hidden absolute top-2.5 left-1/2 -translate-x-1/2 rounded-full bg-primary-container border border-primary/40 px-2.5 py-0.5 font-label text-label-sm text-on-primary-container whitespace-nowrap">
+                  ● Selecionada
+                </span>
+                <!-- Nó + Pílula em y=67.3% -->
+                <div style="top: 67.3%;" class="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
+                  <span class="w-3.5 h-3.5 rounded-full bg-error ring-4 ring-error/25 shadow-sm"></span>
+                  <span data-privacy-value="-R$ 129,65" data-design-text-token="label-sm" class="mt-2 rounded-full bg-surface-container border border-error/40 px-2.5 py-0.5 font-label text-label-sm text-error tabular-nums whitespace-nowrap shadow-sm">
+                    -R$ 129,65
+                  </span>
+                </div>
+              </button>
+
+              <!-- Coluna 2: Onda 2 (-R$ 195,66, y=166 => 75.5%) -->
+              <button type="button" data-wave-col="2" aria-label="Selecionar Onda 2, saldo -R$ 195,66" class="wave-col relative h-full border-r border-outline/40 hover:bg-surface-container-high/30 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="wave-col-badge hidden absolute top-2.5 left-1/2 -translate-x-1/2 rounded-full bg-primary-container border border-primary/40 px-2.5 py-0.5 font-label text-label-sm text-on-primary-container whitespace-nowrap">
+                  ● Selecionada
+                </span>
+                <div style="top: 75.5%;" class="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
+                  <span class="w-3.5 h-3.5 rounded-full bg-error ring-4 ring-error/25 shadow-sm"></span>
+                  <span data-privacy-value="-R$ 195,66" data-design-text-token="label-sm" class="mt-2 rounded-full bg-surface-container border border-error/40 px-2.5 py-0.5 font-label text-label-sm text-error tabular-nums whitespace-nowrap shadow-sm">
+                    -R$ 195,66
+                  </span>
+                </div>
+              </button>
+
+              <!-- Coluna 3: Onda 3 (+R$ 496,34, y=62 => 28.2%) — ATIVA POR PADRÃO -->
+              <button type="button" data-wave-col="3" aria-label="Selecionar Onda 3, saldo +R$ 496,34" style="background-color: rgba(16, 185, 129, 0.08); border-color: rgba(16, 185, 129, 0.35);" class="wave-col relative h-full border-x transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="wave-col-badge rounded-full bg-primary-container border border-primary/40 px-2.5 py-0.5 font-label text-label-sm text-on-primary-container whitespace-nowrap absolute top-2.5 left-1/2 -translate-x-1/2">
+                  ● Onda Atual
+                </span>
+                <div style="top: 28.2%;" class="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
+                  <span data-privacy-value="+R$ 496,34" data-design-text-token="label-md" class="mb-2 rounded-full bg-primary text-on-primary px-3 py-0.5 font-label text-label-md tabular-nums whitespace-nowrap shadow-md">
+                    +R$ 496,34
+                  </span>
+                  <span class="w-4 h-4 rounded-full bg-primary ring-4 ring-primary/35 shadow-md"></span>
+                </div>
+              </button>
+
+              <!-- Coluna 4: Onda 4 (+R$ 962,27, y=30 => 13.6%) -->
+              <button type="button" data-wave-col="4" aria-label="Selecionar Onda 4, saldo +R$ 962,27" class="wave-col relative h-full hover:bg-surface-container-high/30 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <span class="wave-col-badge hidden absolute top-2.5 left-1/2 -translate-x-1/2 rounded-full bg-primary-container border border-primary/40 px-2.5 py-0.5 font-label text-label-sm text-on-primary-container whitespace-nowrap">
+                  ● Selecionada
+                </span>
+                <div style="top: 13.6%;" class="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 flex flex-col items-center">
+                  <span class="w-3.5 h-3.5 rounded-full bg-primary ring-4 ring-primary/25 shadow-sm"></span>
+                  <span data-privacy-value="+R$ 962,27" data-design-text-token="label-sm" class="mt-2 rounded-full bg-surface-container border border-primary/40 px-2.5 py-0.5 font-label text-label-sm text-primary tabular-nums whitespace-nowrap shadow-sm">
+                    +R$ 962,27
+                  </span>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <!-- Barra Seletora Integrada na Base das 4 Colunas -->
+          <div class="grid grid-cols-4 gap-3">
+            <!-- Tab 1 -->
+            <button type="button" data-wave-tab="1" class="wave-tab text-left rounded-lg bg-surface border border-outline p-3 flex flex-col gap-1.5 hover:border-outline-variant transition-colors">
+              <div class="flex items-center justify-between gap-2">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Onda 1 · 01–07</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Recebida</span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span data-privacy-value="Falta R$ 129,65" data-design-text-token="label-sm" class="rounded-full bg-error-container/70 border border-error/30 px-2 py-0.5 font-label text-label-sm text-on-error-container tabular-nums whitespace-nowrap">Falta R$ 129,65</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">9 itens</span>
+              </div>
+            </button>
+
+            <!-- Tab 2 -->
+            <button type="button" data-wave-tab="2" class="wave-tab text-left rounded-lg bg-surface border border-outline p-3 flex flex-col gap-1.5 hover:border-outline-variant transition-colors">
+              <div class="flex items-center justify-between gap-2">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Onda 2 · 08–14</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Recebida</span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span data-privacy-value="Falta R$ 195,66" data-design-text-token="label-sm" class="rounded-full bg-error-container/70 border border-error/30 px-2 py-0.5 font-label text-label-sm text-on-error-container tabular-nums whitespace-nowrap">Falta R$ 195,66</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">7 itens</span>
+              </div>
+            </button>
+
+            <!-- Tab 3 (ATIVA) -->
+            <button type="button" data-wave-tab="3" style="background-color: rgba(16, 185, 129, 0.12); border-color: #10B981;" class="wave-tab text-left rounded-lg border p-3 flex flex-col gap-1.5 transition-colors">
+              <div class="flex items-center justify-between gap-2">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Onda 3 · 15–21</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary">Atual</span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary whitespace-nowrap">Semana atual · No azul</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">1 item</span>
+              </div>
+            </button>
+
+            <!-- Tab 4 -->
+            <button type="button" data-wave-tab="4" class="wave-tab text-left rounded-lg bg-surface border border-outline p-3 flex flex-col gap-1.5 hover:border-outline-variant transition-colors">
+              <div class="flex items-center justify-between gap-2">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Onda 4 · 22–31</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Prevista</span>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span data-privacy-value="No azul · Pend. R$ 18" data-design-text-token="label-sm" class="rounded-full bg-primary-container border border-primary/30 px-2 py-0.5 font-label text-label-sm text-on-primary-container tabular-nums whitespace-nowrap">No azul · Pend. R$ 18</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">3 itens</span>
+              </div>
+            </button>
+          </div>
+        </section>
+
+        <!-- 4. PAINEL INFERIOR CONTEXTUAL — DETALHES DA ONDA SELECIONADA (46% / 54%) -->
+        <section aria-label="Detalhes da onda selecionada" class="grid grid-cols-12 gap-gutter-lg items-stretch pb-gutter-md">
+
+          <!-- Coluna Esquerda (46% -> 5 cols): Card Raio-X -->
+          <article class="col-span-5 h-full rounded-xl bg-surface-container border border-outline p-4 flex flex-col justify-between gap-3">
+            <div class="flex flex-col gap-3">
+              <header class="flex items-center justify-between gap-2 flex-wrap">
+                <h2 id="rx-title" data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Onda 3 · 15 a 21 Dez</h2>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span id="rx-badge-1" data-design-text-token="label-sm" class="rounded-full bg-primary-container border border-primary/30 px-2.5 py-0.5 font-label text-label-sm text-on-primary-container">Semana atual</span>
+                  <span id="rx-badge-2" data-design-text-token="label-sm" class="rounded-full bg-primary-container border border-primary/30 px-2.5 py-0.5 font-label text-label-sm text-on-primary-container">Coberta · No azul</span>
+                </div>
+              </header>
+
+              <div class="flex flex-col divide-y divide-outline/60">
+                <div class="py-2 flex items-center justify-between gap-2">
+                  <span id="rx-prev-label" data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Saldo trazido da Onda 2</span>
+                  <span id="rx-prev-val" data-privacy-value="-R$ 195,66" data-design-text-token="label-md" class="font-label text-label-md text-error tabular-nums">-R$ 195,66</span>
+                </div>
+                <div class="py-2 flex items-center justify-between gap-2">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Entradas da semana</span>
+                  <span id="rx-in-val" data-privacy-value="+R$ 692,00" data-design-text-token="label-md" class="font-label text-label-md text-primary tabular-nums">+R$ 692,00</span>
+                </div>
+                <div class="py-2 flex items-center justify-between gap-2">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Já coberto / Alocado</span>
+                  <span id="rx-cov-val" data-privacy-value="R$ 0,00" data-design-text-token="label-md" class="font-label text-label-md text-on-surface tabular-nums">R$ 0,00</span>
+                </div>
+                <div class="py-2 flex items-center justify-between gap-2">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Pendente nesta onda</span>
+                  <span id="rx-pen-val" data-privacy-value="R$ 0,00" data-design-text-token="label-md" class="font-label text-label-md text-on-surface tabular-nums">R$ 0,00</span>
+                </div>
+                <div class="pt-3 pb-1 flex items-center justify-between gap-2">
+                  <span id="rx-final-label" data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Saldo final da Onda 3</span>
+                  <span id="rx-final-val" data-privacy-value="+R$ 496,34" data-design-text-token="headline-md" class="font-headline text-headline-md text-primary tabular-nums">+R$ 496,34</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Faixa discreta de ação no rodapé -->
+            <button type="button" onclick="selectWave(1)" class="rounded-lg bg-secondary-container/40 border border-secondary/30 px-3 py-2 flex items-center justify-between gap-2 text-left hover:bg-secondary-container/60 transition-colors">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-secondary-container">
+                Ondas 1 e 2 com déficit · Clique nelas acima para reservar em DemBox ›
+              </span>
+            </button>
+          </article>
+
+          <!-- Coluna Direita (54% -> 7 cols): Card Itens da Onda -->
+          <article class="col-span-7 h-full rounded-xl bg-surface-container border border-outline p-4 flex flex-col gap-3">
+            <header class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Contas &amp; Lançamentos da Onda</h2>
+                <span id="items-count-badge" data-design-text-token="label-sm" class="rounded-full bg-surface-container-high border border-outline px-2.5 py-0.5 font-label text-label-sm text-on-surface-variant tabular-nums">1 item</span>
+              </div>
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Use ⇄ para mover entre ondas</span>
+            </header>
+
+            <div id="wave-items-list" class="flex flex-col gap-2.5">
+              <!-- Item 1: Receita / Salário -->
+              <div class="rounded-lg bg-surface border border-outline px-3.5 py-3 flex items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <span data-design-text-token="label-sm" class="rounded-full bg-primary-container border border-primary/30 px-2.5 py-0.5 font-label text-label-sm text-on-primary-container tabular-nums shrink-0">20/12</span>
+                  <div class="w-8 h-8 rounded-md bg-primary-container flex items-center justify-center shrink-0">
+                    <span class="material-symbols-outlined text-title-sm text-primary" aria-hidden="true">arrow_upward</span>
+                  </div>
+                  <div class="flex flex-col min-w-0">
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Receita / Salário</span>
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Entrada prevista · Santander</span>
+                  </div>
+                </div>
+                <span data-privacy-value="+R$ 692,00" data-design-text-token="title-sm" class="font-title text-title-sm text-primary tabular-nums whitespace-nowrap shrink-0">+R$ 692,00</span>
+              </div>
+
+              <!-- Exemplo visual de conta/fatura na onda -->
+              <div class="rounded-lg bg-surface border border-outline px-3.5 py-3 flex items-center justify-between gap-3">
+                <div class="flex items-center gap-3 min-w-0">
+                  <span data-design-text-token="label-sm" class="rounded-full bg-secondary-container border border-secondary/30 px-2.5 py-0.5 font-label text-label-sm text-on-secondary-container tabular-nums shrink-0">19/12</span>
+                  <div style="background-color: rgba(59, 130, 246, 0.16);" class="w-8 h-8 rounded-md flex items-center justify-center shrink-0">
+                    <span style="color: #60A5FA;" class="material-symbols-outlined text-title-sm" aria-hidden="true">credit_card</span>
+                  </div>
+                  <div class="flex flex-col min-w-0">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Fatura MercadoPago</span>
+                      <span data-design-text-token="label-sm" class="rounded-full bg-primary-container border border-primary/30 px-2 py-0.5 font-label text-label-sm text-on-primary-container whitespace-nowrap">Coberta no DemBox</span>
+                    </div>
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Cartão · Vence em 19/12</span>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-3 shrink-0">
+                  <span data-privacy-value="-R$ 110,16" data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums whitespace-nowrap">-R$ 110,16</span>
+                  <button type="button" class="h-8 px-2.5 rounded-md bg-surface-container-high border border-outline text-on-surface font-label text-label-sm inline-flex items-center gap-1 hover:border-outline-variant transition-colors whitespace-nowrap">
+                    <span>⇄ Mover</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </article>
+
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var sidebar = document.getElementById('desktop-sidebar');
+      var collapseBtn = document.getElementById('collapse-sidebar');
+      var collapseIcon = document.getElementById('collapse-icon');
+      var collapsed = false;
+      if (collapseBtn && sidebar) {
+        collapseBtn.addEventListener('click', function () {
+          collapsed = !collapsed;
+          sidebar.classList.toggle('w-56', !collapsed);
+          sidebar.classList.toggle('w-20', collapsed);
+          collapseIcon.textContent = collapsed ? 'chevron_right' : 'chevron_left';
+          document.querySelectorAll('.sidebar-label').forEach(function (el) {
+            el.classList.toggle('hidden', collapsed);
+          });
+        });
+      }
+
+      var privBtn = document.getElementById('desktop-privacy-btn');
+      var privIcon = document.getElementById('desktop-privacy-icon');
+      var hiddenMode = false;
+      if (privBtn) {
+        privBtn.addEventListener('click', function () {
+          hiddenMode = !hiddenMode;
+          privIcon.textContent = hiddenMode ? 'visibility_off' : 'visibility';
+          document.querySelectorAll('[data-privacy-value]').forEach(function (el) {
+            el.textContent = hiddenMode ? 'R$ ••••' : el.dataset.privacyValue;
+          });
+        });
+      }
+
+      var ponteBtn = document.getElementById('ponte-toggle-btn');
+      var ponteTrack = document.getElementById('ponte-track');
+      var ponteKnob = document.getElementById('ponte-knob');
+      var ponteOn = false;
+      if (ponteBtn) {
+        ponteBtn.addEventListener('click', function () {
+          ponteOn = !ponteOn;
+          ponteBtn.setAttribute('aria-checked', ponteOn ? 'true' : 'false');
+          ponteTrack.classList.toggle('bg-primary', ponteOn);
+          ponteTrack.classList.toggle('bg-surface-container-high', !ponteOn);
+          ponteKnob.classList.toggle('translate-x-4', ponteOn);
+          ponteKnob.classList.toggle('bg-on-primary', ponteOn);
+          ponteKnob.classList.toggle('bg-on-surface-variant', !ponteOn);
+        });
+      }
+
+      var waveData = {
+        1: {
+          title: 'Onda 1 · 01 a 07 Dez',
+          b1: 'Recebida',
+          b2: 'Falta R$ 129,65',
+          neg: true,
+          prevLabel: 'Saldo trazido do mês anterior',
+          prevVal: 'R$ 0,00',
+          inVal: '+R$ 2.691,08',
+          covVal: 'R$ 2.820,73',
+          penVal: 'R$ 0,00',
+          finalLabel: 'Saldo final da Onda 1',
+          finalVal: '-R$ 129,65',
+          count: '9 itens'
+        },
+        2: {
+          title: 'Onda 2 · 08 a 14 Dez',
+          b1: 'Recebida',
+          b2: 'Falta R$ 195,66',
+          neg: true,
+          prevLabel: 'Saldo trazido da Onda 1',
+          prevVal: '-R$ 129,65',
+          inVal: '+R$ 190,00',
+          covVal: 'R$ 256,01',
+          penVal: 'R$ 0,00',
+          finalLabel: 'Saldo final da Onda 2',
+          finalVal: '-R$ 195,66',
+          count: '7 itens'
+        },
+        3: {
+          title: 'Onda 3 · 15 a 21 Dez',
+          b1: 'Semana atual',
+          b2: 'Coberta · No azul',
+          neg: false,
+          prevLabel: 'Saldo trazido da Onda 2',
+          prevVal: '-R$ 195,66',
+          inVal: '+R$ 692,00',
+          covVal: 'R$ 0,00',
+          penVal: 'R$ 0,00',
+          finalLabel: 'Saldo final da Onda 3',
+          finalVal: '+R$ 496,34',
+          count: '1 item'
+        },
+        4: {
+          title: 'Onda 4 · 22 a 31 Dez',
+          b1: 'Prevista',
+          b2: 'No azul · Pend. R$ 18',
+          neg: false,
+          prevLabel: 'Saldo trazido da Onda 3',
+          prevVal: '+R$ 496,34',
+          inVal: '+R$ 484,00',
+          covVal: 'R$ 0,00',
+          penVal: 'R$ 18,07',
+          finalLabel: 'Saldo final da Onda 4',
+          finalVal: '+R$ 962,27',
+          count: '3 itens'
+        }
+      };
+
+      window.selectWave = function (id) {
+        document.querySelectorAll('.wave-col').forEach(function (col) {
+          var isMatch = Number(col.dataset.waveCol) === id;
+          col.style.backgroundColor = isMatch ? 'rgba(16, 185, 129, 0.08)' : '';
+          col.style.borderColor = isMatch ? 'rgba(16, 185, 129, 0.35)' : '';
+          var badge = col.querySelector('.wave-col-badge');
+          if (badge) badge.classList.toggle('hidden', !isMatch);
+        });
+        document.querySelectorAll('.wave-tab').forEach(function (tab) {
+          var isMatch = Number(tab.dataset.waveTab) === id;
+          tab.style.backgroundColor = isMatch ? 'rgba(16, 185, 129, 0.12)' : '';
+          tab.style.borderColor = isMatch ? '#10B981' : '';
+        });
+
+        var d = waveData[id];
+        if (!d) return;
+        document.getElementById('rx-title').textContent = d.title;
+        document.getElementById('rx-badge-1').textContent = d.b1;
+        document.getElementById('rx-badge-2').textContent = d.b2;
+        document.getElementById('rx-prev-label').textContent = d.prevLabel;
+        document.getElementById('rx-prev-val').textContent = d.prevVal;
+        document.getElementById('rx-in-val').textContent = d.inVal;
+        document.getElementById('rx-cov-val').textContent = d.covVal;
+        document.getElementById('rx-pen-val').textContent = d.penVal;
+        document.getElementById('rx-final-label').textContent = d.finalLabel;
+        var fEl = document.getElementById('rx-final-val');
+        fEl.textContent = d.finalVal;
+        fEl.classList.toggle('text-error', d.neg);
+        fEl.classList.toggle('text-primary', !d.neg);
+        document.getElementById('items-count-badge').textContent = d.count;
+      };
+
+      document.querySelectorAll('[data-wave-col]').forEach(function (el) {
+        el.addEventListener('click', function () { selectWave(Number(el.dataset.waveCol)); });
+      });
+      document.querySelectorAll('[data-wave-tab]').forEach(function (el) {
+        el.addEventListener('click', function () { selectWave(Number(el.dataset.waveTab)); });
+      });
+    })();
+  </script>
+
+
+</body></html>

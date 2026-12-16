@@ -21,6 +21,17 @@ try:
 except Exception:  # pragma: no cover - fallback caso importado isoladamente
     _DF = None
 
+try:
+    from core.card_styles import (
+        blend_hex as _blend_hex,
+        normalize_hex_color as _normalize_hex_color,
+        relative_luminance as _relative_luminance,
+    )
+except Exception:  # pragma: no cover - fallback isolado
+    _blend_hex = None
+    _normalize_hex_color = None
+    _relative_luminance = None
+
 
 # =============================================================================
 # CONSTANTES CANÔNICAS E TOKENS DE DOMÍNIO
@@ -34,6 +45,12 @@ TAB_LABELS: dict[str, str] = {
     "faturas": "Faturas",
     "mensais": "Mensais",
     "metas": "Metas",
+}
+DESKTOP_TAB_LABELS: dict[str, str] = {
+    "todos": "Todos",
+    "faturas": "Faturas",
+    "mensais": "Mensais",
+    "metas": "Metas & Dívidas",
 }
 
 SECTIONS_ORDEM: tuple[str, ...] = ("faturas", "mensais", "metas")
@@ -139,6 +156,16 @@ class DemBoxesHeroVM:
     ratio_metas: float
     eh_negativo: bool
     eh_zerado: bool
+    # Campos completos para KPIs Desktop (sem truncamento)
+    subtotal_faturas_full_text: str = "R$ 0,00"
+    subtotal_mensais_full_text: str = "R$ 0,00"
+    subtotal_metas_full_text: str = "R$ 0,00"
+    falta_faturas_total: float = 0.0
+    kpi_faturas_subtitle: str = "Sem faturas ativas"
+    total_previsto_mensais: float = 0.0
+    kpi_mensais_subtitle: str = "Previsto R$ 0,00"
+    total_meta_metas: float = 0.0
+    kpi_metas_subtitle: str = "Meta total R$ 0,00"
 
 
 @dataclass(frozen=True)
@@ -175,6 +202,7 @@ class FaturaCardVM:
     reembolso_pendente: float
     reembolso_label: str | None
     raw: dict[str, Any]
+    mobile_subtitle: str = ""
 
 
 @dataclass(frozen=True)
@@ -258,6 +286,7 @@ class DemBoxSectionVM:
     eligible_cards: tuple[EligibleFaturaCardVM, ...] = ()
     show_eligible_strip: bool = False
     is_empty: bool = False
+    subtotal_full_text: str = "R$ 0,00"
 
 
 @dataclass(frozen=True)
@@ -392,6 +421,167 @@ def _format_brl_smart(valor: float, *, privacidade: bool = False) -> str:
 def mask_currency(texto: str, privacidade: bool) -> str:
     """Substitui texto monetário por `R$ •••` quando `privacidade=True`."""
     return PRIVACY_MASK if privacidade else texto
+
+
+# =============================================================================
+# HELPERS DE CONTRASTE SEGURO POR LUMINÂNCIA (CHIPS "CRIAR P/ FATURA" E ÍCONES)
+# =============================================================================
+_DARK_CHIP_SURFACE = "#141B26"
+_LIGHT_CHIP_SURFACE = "#FFFFFF"
+
+
+def _hex_to_rgb_safe(hex_color: str) -> tuple[int, int, int]:
+    norm = _normalize_hex_color(hex_color) if callable(_normalize_hex_color) else None
+    if not norm:
+        s = str(hex_color or "").strip()
+        if s.startswith("#") and len(s) == 7:
+            try:
+                return int(s[1:3], 16), int(s[3:5], 16), int(s[5:7], 16)
+            except ValueError:
+                pass
+        return (139, 92, 246)
+    return int(norm[1:3], 16), int(norm[3:5], 16), int(norm[5:7], 16)
+
+
+def _norm_hex_fallback(cor_hex: str | None, fallback: str = "#8B5CF6") -> str:
+    if callable(_normalize_hex_color):
+        norm = _normalize_hex_color(cor_hex)
+        if norm:
+            return norm
+    s = str(cor_hex or "").strip()
+    if s.startswith("#") and len(s) == 7:
+        try:
+            int(s[1:], 16)
+            return s.upper()
+        except ValueError:
+            pass
+    return fallback
+
+
+def _luminance_safe(hex_color: str) -> float:
+    if callable(_relative_luminance):
+        return float(_relative_luminance(hex_color))
+    r, g, b = _hex_to_rgb_safe(hex_color)
+    def _lin(v: int) -> float:
+        c = max(0.0, min(1.0, v / 255.0))
+        return c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    return 0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b)
+
+
+def _blend_safe(hex_a: str, hex_b: str, weight_b: float) -> str:
+    if callable(_blend_hex):
+        return str(_blend_hex(hex_a, hex_b, weight_b))
+    ra, ga, ba = _hex_to_rgb_safe(hex_a)
+    rb, gb, bb = _hex_to_rgb_safe(hex_b)
+    wb = max(0.0, min(1.0, float(weight_b)))
+    wa = 1.0 - wb
+    return (
+        f"#{int(round(ra * wa + rb * wb)):02X}"
+        f"{int(round(ga * wa + gb * wb)):02X}"
+        f"{int(round(ba * wa + bb * wb)):02X}"
+    )
+
+
+def contrast_ratio(hex_a: str, hex_b: str) -> float:
+    """Calcula a razão de contraste WCAG 2.1 entre duas cores hex (1.0 a 21.0)."""
+    la = _luminance_safe(_norm_hex_fallback(hex_a))
+    lb = _luminance_safe(_norm_hex_fallback(hex_b))
+    hi, lo = (la, lb) if la >= lb else (lb, la)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def resolve_safe_chip_colors(
+    cor_hex: str | None,
+    *,
+    is_dark: bool = True,
+) -> dict[str, str]:
+    """
+    Calcula cores garantidamente legíveis (WCAG AA >= 4.5:1) para chips
+    'Criar p/ fatura:' e badges coloridos em Dark Mode e Light Mode.
+
+    Retorna dict no formato oficial Flet 1.0.1 (`#RRGGBB` e `#RRGGBB,0.xx`):
+      - `fg`: cor do texto/ícone com contraste seguro contra a superfície
+      - `bg`: fundo translúcido suave
+      - `border`: borda sutil visível
+      - `accent`: cor base segura para uso em tint/ícone
+    """
+    base = _norm_hex_fallback(cor_hex, fallback="#8B5CF6")
+    r, g, b = _hex_to_rgb_safe(base)
+    lum = _luminance_safe(base)
+    spread = max(r, g, b) - min(r, g, b)
+    eh_acromatico = spread < 26
+
+    if is_dark:
+        # Cartões pretos / grafite muito escuros (ex.: Samsung #000000 / #111827)
+        if eh_acromatico and max(r, g, b) < 95:
+            fg = "#CBD5E1"
+            accent = "#94A3B8"
+            return {
+                "fg": fg,
+                "bg": f"{accent},0.18",
+                "border": f"{accent},0.36",
+                "accent": fg,
+            }
+
+        fg = base
+        for step in (0.18, 0.32, 0.46, 0.60, 0.72, 0.82):
+            if contrast_ratio(fg, _DARK_CHIP_SURFACE) >= 5.2:
+                break
+            fg = _blend_safe(base, "#FFFFFF", step)
+        if contrast_ratio(fg, _DARK_CHIP_SURFACE) < 5.0:
+            fg = "#CBD5E1"
+
+        accent_bg = fg if lum < 0.08 else base
+        return {
+            "fg": fg,
+            "bg": f"{accent_bg},0.16",
+            "border": f"{accent_bg},0.34",
+            "accent": fg if lum < 0.08 else base,
+        }
+
+    # Light Mode (superfície #FFFFFF)
+    if eh_acromatico and min(r, g, b) > 195:
+        # Cores brancas / cinza quase invisíveis no claro
+        fg = "#334155"
+        accent = "#64748B"
+        return {
+            "fg": fg,
+            "bg": f"{accent},0.12",
+            "border": f"{accent},0.28",
+            "accent": fg,
+        }
+
+    if eh_acromatico and max(r, g, b) < 95:
+        # Cartões pretos / grafite escuros no Light Mode -> chip cinza-ardósia elegante
+        fg = "#1E293B"
+        accent = "#475569"
+        return {
+            "fg": fg,
+            "bg": f"{accent},0.10",
+            "border": f"{accent},0.26",
+            "accent": fg,
+        }
+
+    fg = base
+    for step in (0.18, 0.32, 0.46, 0.60, 0.72, 0.82):
+        if contrast_ratio(fg, _LIGHT_CHIP_SURFACE) >= 4.8:
+            break
+        fg = _blend_safe(base, "#0F172A", step)
+    if contrast_ratio(fg, _LIGHT_CHIP_SURFACE) < 4.5:
+        fg = "#1E293B"
+
+    accent_bg = fg if lum > 0.55 else base
+    return {
+        "fg": fg,
+        "bg": f"{accent_bg},0.11",
+        "border": f"{accent_bg},0.26",
+        "accent": fg if lum > 0.55 else base,
+    }
+
+
+def resolve_safe_accent_color(cor_hex: str | None, *, is_dark: bool = True) -> str:
+    """Retorna uma cor hex (#RRGGBB) segura para ícone/gradiente sem desaparecer no fundo."""
+    return resolve_safe_chip_colors(cor_hex, is_dark=is_dark)["accent"]
 
 
 # =============================================================================
@@ -789,6 +979,28 @@ def _format_fatura_subtitle(vencimento: date | None, dias: int | None, fatura_pa
     return "Fatura · Sem vencimento"
 
 
+def _format_fatura_mobile_subtitle(vencimento: date | None, dias: int | None, fatura_paga: bool) -> str:
+    """Formato compacto para Mobile garantindo 100% da data visível sem truncamento."""
+    if vencimento is not None:
+        dd_mm = f"{vencimento.day:02d}/{vencimento.month:02d}"
+        if dias is None:
+            return f"Vence {dd_mm}"
+        if dias > 0:
+            return f"Vence {dd_mm} · em {dias}d"
+        if dias == 0:
+            return f"Vence {dd_mm} · hoje"
+        return f"Venceu {dd_mm} · há {abs(dias)}d"
+    if dias is not None:
+        if dias > 0:
+            return f"Vence em {dias}d"
+        if dias == 0:
+            return "Vence hoje"
+        return f"Venceu há {abs(dias)}d"
+    if fatura_paga:
+        return "Fatura quitada"
+    return "Sem vencimento"
+
+
 def build_fatura_card_vm(
     box: dict[str, Any],
     *,
@@ -913,6 +1125,7 @@ def build_fatura_card_vm(
         reembolso_pendente=reemb_val,
         reembolso_label=reemb_label,
         raw=box,
+        mobile_subtitle=_format_fatura_mobile_subtitle(venc, dias, fatura_paga),
     )
 
 
@@ -1280,6 +1493,31 @@ def compute_hero_metrics(
         ratio_men = 0.0
         ratio_met = 0.0
 
+    # Subtítulos ricos para KPIs Desktop (sem truncamento)
+    falta_faturas_total = round(
+        sum(max(0.0, _safe_float(c.falta, 0.0)) for c in fats if not c.is_neutral),
+        2,
+    )
+    if faturas_total_count == 0:
+        kpi_faturas_subtitle = "Sem faturas ativas"
+    elif faturas_cobertas_count == faturas_total_count:
+        suf = "fatura coberta" if faturas_total_count == 1 else "faturas cobertas"
+        kpi_faturas_subtitle = f"{faturas_cobertas_count} de {faturas_total_count} {suf} ✓"
+    else:
+        kpi_faturas_subtitle = f"Falta {format_brl_full(falta_faturas_total, privacidade=privacidade)}"
+
+    total_previsto_mensais = round(
+        sum(
+            (c.previsto if c.previsto > CENT else (c.provisionado if c.provisionado > CENT else c.meta))
+            for c in mens
+        ),
+        2,
+    )
+    kpi_mensais_subtitle = f"Previsto {format_brl_full(total_previsto_mensais, privacidade=privacidade)}"
+
+    total_meta_metas = round(sum(max(0.0, _safe_float(c.meta, 0.0)) for c in mets), 2)
+    kpi_metas_subtitle = f"Meta total {format_brl_full(total_meta_metas, privacidade=privacidade)}"
+
     return DemBoxesHeroVM(
         total_guardado=total_guardado,
         total_guardado_text=format_brl_full(total_guardado, privacidade=privacidade),
@@ -1301,6 +1539,15 @@ def compute_hero_metrics(
         ratio_metas=ratio_met,
         eh_negativo=(total_guardado < -CENT),
         eh_zerado=(abs(total_guardado) < CENT),
+        subtotal_faturas_full_text=format_brl_full(sub_faturas, privacidade=privacidade),
+        subtotal_mensais_full_text=format_brl_full(sub_mensais, privacidade=privacidade),
+        subtotal_metas_full_text=format_brl_full(sub_metas, privacidade=privacidade),
+        falta_faturas_total=falta_faturas_total,
+        kpi_faturas_subtitle=kpi_faturas_subtitle,
+        total_previsto_mensais=total_previsto_mensais,
+        kpi_mensais_subtitle=kpi_mensais_subtitle,
+        total_meta_metas=total_meta_metas,
+        kpi_metas_subtitle=kpi_metas_subtitle,
     )
 
 
@@ -1438,6 +1685,7 @@ def build_demboxes_mobile_snapshot(
         eligible_cards=eligible_cards,
         show_eligible_strip=(len(eligible_cards) > 0),
         is_empty=(len(fatura_cards) == 0 and len(eligible_cards) == 0),
+        subtotal_full_text=hero.subtotal_faturas_full_text,
     )
     sec_mensais = DemBoxSectionVM(
         key="mensais",
@@ -1451,6 +1699,7 @@ def build_demboxes_mobile_snapshot(
         eligible_cards=(),
         show_eligible_strip=False,
         is_empty=(len(mensal_cards) == 0),
+        subtotal_full_text=hero.subtotal_mensais_full_text,
     )
     sec_metas = DemBoxSectionVM(
         key="metas",
@@ -1464,6 +1713,7 @@ def build_demboxes_mobile_snapshot(
         eligible_cards=(),
         show_eligible_strip=False,
         is_empty=(len(meta_cards) == 0),
+        subtotal_full_text=hero.subtotal_metas_full_text,
     )
 
     sections_by_key: dict[str, DemBoxSectionVM] = {

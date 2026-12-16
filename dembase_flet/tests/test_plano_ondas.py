@@ -974,9 +974,18 @@ class TestBlindagemAntiGrayBox:
 
                     if nome_cen == "livre_positivo":
                         txts = " | ".join(_extrair_textos(view))
-                        assert "Semana 1 (01–07)" in txts
-                        assert "Semana 4 (22–31)" in txts
-                        assert "Semana atual" in txts
-                        assert "Saldo anterior" in txts
-                        assert "Saldo final da semana" in txts
-                        assert "⇄" in txts
+                        if largura >= 1024:
+                            assert "Onda 1 · 01–07" in txts
+                            assert "Onda 4 · 22–31" in txts
+                            assert "Curva das 4 Ondas" in txts
+                            assert "Semana atual" in txts
+                            assert "Saldo anterior" in txts
+                            assert "Saldo final da Onda 1" in txts
+                            assert "Use ⇄ para mover entre ondas" in txts
+                        else:
+                            assert "Semana 1 (01–07)" in txts
+                            assert "Semana 4 (22–31)" in txts
+                            assert "Semana atual" in txts
+                            assert "Saldo anterior" in txts
+                            assert "Saldo final da semana" in txts
+                            assert "⇄" in txts

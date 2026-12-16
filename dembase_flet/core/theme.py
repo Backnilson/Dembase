@@ -202,6 +202,85 @@ def card_shadow(is_dark: bool) -> list[ft.BoxShadow] | None:
     ]
 
 
+# Calibração centralizada do degradê ultra-suave no topo dos cards KPI
+# Usa mistura linear RGB 100% opaca (#RRGGBB, alpha=1.0) para eliminar
+# qualquer vazamento de sombra ou fundo através do gradiente.
+KPI_GRADIENT_RATIO_LIGHT: float = 0.055  # 5.5% sólido sobre #FFFFFF -> termina em 36%
+KPI_GRADIENT_RATIO_DARK: float = 0.05    # 5.0% sólido sobre #141B26 -> termina em 36%
+KPI_GRADIENT_STOPS: tuple[float, float, float] = (0.0, 0.36, 1.0)
+
+
+def _parse_hex_rgb(hex_color: str, fallback: tuple[int, int, int]) -> tuple[int, int, int]:
+    """Converte '#RGB' ou '#RRGGBB' (descartando eventual ',alpha') para (r, g, b)."""
+    s = str(hex_color or "").strip()
+    if "," in s:
+        s = s.split(",", 1)[0].strip()
+    if s.startswith("#"):
+        s = s[1:]
+    if len(s) == 3 and all(c in "0123456789abcdefABCDEF" for c in s):
+        s = "".join(c * 2 for c in s)
+    if len(s) == 6 and all(c in "0123456789abcdefABCDEF" for c in s):
+        return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+    return fallback
+
+
+def blend_hex(surface_hex: str, accent_hex: str, ratio: float) -> str:
+    """
+    Mistura linearmente `surface_hex` e `accent_hex` no espaço RGB e retorna
+    uma cor hexadecimal 100% opaca (`#RRGGBB`, 7 caracteres, alpha = 1.0):
+        channel = round(surface * (1 - ratio) + accent * ratio)
+    """
+    try:
+        r_ratio = float(ratio)
+    except (TypeError, ValueError):
+        r_ratio = 0.0
+    r_ratio = max(0.0, min(1.0, r_ratio))
+
+    sr, sg, sb = _parse_hex_rgb(surface_hex, (255, 255, 255))
+    ar, ag, ab = _parse_hex_rgb(accent_hex, (sr, sg, sb))
+
+    inv = 1.0 - r_ratio
+    nr = max(0, min(255, int(round(sr * inv + ar * r_ratio))))
+    ng = max(0, min(255, int(round(sg * inv + ag * r_ratio))))
+    nb = max(0, min(255, int(round(sb * inv + ab * r_ratio))))
+    return f"#{nr:02X}{ng:02X}{nb:02X}"
+
+
+def build_kpi_subtle_gradient(accent_hex: str, is_dark: bool) -> ft.LinearGradient:
+    """
+    Constrói o degradê vertical ultra-suave concentrado no topo dos cards KPI
+    (Início, DemBoxes e Contas & Cartões — Desktop & Mobile, Light & Dark),
+    com cores 100% opacas (`#RRGGBB`) para evitar vazamento de sombra/fundo.
+
+    - Light Mode (`is_dark=False`): `blend_hex("#FFFFFF", accent_hex, 0.055)`
+      no topo, fundindo-se 100% em `#FFFFFF` a partir de 36% da altura.
+    - Dark Mode (`is_dark=True`): `blend_hex("#141B26", accent_hex, 0.05)`
+      no topo, fundindo-se 100% em `#141B26` a partir de 36% da altura.
+    """
+    escuro = bool(is_dark)
+    base_surface = PALETA_DARK["SURFACE"] if escuro else PALETA_LIGHT["SURFACE"]
+    ratio = KPI_GRADIENT_RATIO_DARK if escuro else KPI_GRADIENT_RATIO_LIGHT
+
+    cor_limpa = str(accent_hex or "").strip()
+    if "," in cor_limpa:
+        cor_limpa = cor_limpa.split(",", 1)[0].strip()
+    if not cor_limpa:
+        cor_limpa = PALETA_DARK["PRIMARY"] if escuro else PALETA_LIGHT["PRIMARY"]
+
+    top_color = blend_hex(base_surface, cor_limpa, ratio)
+
+    return ft.LinearGradient(
+        begin=ft.Alignment.TOP_CENTER,
+        end=ft.Alignment.BOTTOM_CENTER,
+        colors=[
+            top_color,
+            base_surface,
+            base_surface,
+        ],
+        stops=list(KPI_GRADIENT_STOPS),
+    )
+
+
 def get_desktop_tokens(is_dark_or_page: bool | ft.Page | str | None = None) -> dict:
     """
     Retorna o dicionário completo e isolado de Design Tokens Stitch (Dark & Light Mode)
