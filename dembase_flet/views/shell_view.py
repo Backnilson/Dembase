@@ -1090,6 +1090,10 @@ def criar_shell(
                     return
             navegar(page, rota_destino)
 
+        def _abrir_seletor_perfil_drawer():
+            if seletor_perfil_mobile is not None and callable(getattr(seletor_perfil_mobile, "on_click", None)):
+                seletor_perfil_mobile.on_click(None)
+
         drawer = criar_drawer_mobile_stitch(
             page=page,
             nome_usuario=nome_completo,
@@ -1100,6 +1104,9 @@ def criar_shell(
             on_logout=_fazer_logout_mobile,
             tokens=tokens_m,
             obter_subtitulo_perfil=_obter_subtitulo_perfil_drawer,
+            rota_ativa=rota_efetiva,
+            obter_perfil_ativo=lambda: obter_visao_membro_atual(page),
+            on_trocar_perfil=_abrir_seletor_perfil_drawer,
         )
         page._dembase_mobile_drawer = drawer
 

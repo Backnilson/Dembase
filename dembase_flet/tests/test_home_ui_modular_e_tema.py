@@ -631,22 +631,19 @@ def test_drawer_mobile_overlay_abrir_fechar_dark_light_e_todos_os_itens():
 
     textos = " | ".join(_extrair_textos(drawer))
     for esperado in (
+        "DemBase",
         "Denilson",
-        "Perfil: Casa (Todos)",
-        "Organização",
-        "Minhas Contas",
-        "Seus 6 Potes",
-        "DemBoxes (Caixinhas)",
+        "Casa (Todos)",
+        "FINANÇAS",
+        "DemBoxes",
         "Investimentos",
-        "Plano de Dívidas",
-        "Perfil Trabalho / Entregas",
-        "Avançado",
-        "Sistema",
-        "Recursos do DemBase (Modo Essencial)",
-        "Ativo",
-        "Categorias & Regras",
+        "Plano de Ondas",
+        "Relatórios",
+        "SISTEMA",
         "Configurações",
+        "6 Potes · Categorias · Aparência · Conta",
         "Sair da conta",
+        "DemBase · v2.0",
     ):
         assert esperado in textos, f"Texto ausente no Drawer: {esperado}"
 
@@ -676,16 +673,12 @@ def test_drawer_mobile_overlay_abrir_fechar_dark_light_e_todos_os_itens():
     assert T.obter_tema_sessao(page) == "light"
     assert "tema:light" in eventos
 
-    # 5) Todos os itens de Organização, Sistema e Logout fecham Drawer e executam ação real
+    # 5) Todos os itens de FINANÇAS, SISTEMA e Logout fecham Drawer e executam ação real
     esperados_itens = {
-        "contas": "rota:/contas",
-        "potes": "rota:/configuracoes?aba=potes",
         "demboxes": "rota:/caixinhas",
         "investimentos": "rota:/investimentos",
-        "dividas": "rota:/caixinhas",
-        "trabalho": "rota:/trabalho",
-        "recursos_home": "gerenciar",
-        "categorias": "rota:/configuracoes?aba=categorias",
+        "ondas": "rota:/ondas",
+        "relatorios": "rota:/relatorios",
         "configuracoes": "rota:/configuracoes",
         "logout": "logout",
     }
