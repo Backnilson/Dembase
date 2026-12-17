@@ -166,6 +166,11 @@ def obter_tema_sessao(page: ft.Page | None = None) -> str:
         pref = storage.obter_preferencia_tema_memoria(page)
         if pref == "light":
             return "light"
+        if pref == "system":
+            pb = getattr(page, "platform_brightness", None)
+            if pb == ft.Brightness.LIGHT:
+                return "light"
+            return "dark"
         return "dark"
     return "dark" if IS_DARK else "light"
 
@@ -373,6 +378,10 @@ def aplicar_tema_app(page: ft.Page, preferencia: str = None) -> bool:
     if pref == "light":
         escuro = False
         page.theme_mode = ft.ThemeMode.LIGHT
+    elif pref == "system":
+        pb = getattr(page, "platform_brightness", None)
+        escuro = (pb != ft.Brightness.LIGHT)
+        page.theme_mode = ft.ThemeMode.SYSTEM
     else:  # "dark" ou qualquer fallback
         escuro = True
         pref = "dark"
@@ -381,7 +390,7 @@ def aplicar_tema_app(page: ft.Page, preferencia: str = None) -> bool:
     globals()["PREFERENCIA_TEMA"] = pref
 
     aplicar_paleta(escuro)
-    tokens = obter_tokens_tema(pref)
+    tokens = obter_tokens_tema("dark" if escuro else "light")
     page.bgcolor = tokens["BG"]
     page.theme = ft.Theme(font_family="Plus Jakarta Sans", color_scheme_seed=tokens["PRIMARY"])
     page.dark_theme = ft.Theme(font_family="Plus Jakarta Sans", color_scheme_seed=PALETA_DARK["PRIMARY"])

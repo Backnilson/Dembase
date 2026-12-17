@@ -171,7 +171,7 @@ async def salvar_preferencia_tema(page: ft.Page, tema: str) -> None:
     Salva a preferência de tema do usuário: 'system', 'dark' ou 'light'.
     Persiste em SharedPreferences e em arquivo local.
     """
-    tema_valido = tema if tema in ("dark", "light") else "dark"
+    tema_valido = tema if tema in ("system", "dark", "light") else "dark"
     sp = _obter_sp(page)
     if sp:
         try:
@@ -1390,31 +1390,21 @@ def alternar_modo_privacidade(page: Optional[ft.Page]) -> bool:
 def obter_sidebar_recolhida(page: Optional[ft.Page]) -> bool:
     """
     Retorna True se a sidebar desktop está recolhida (~72px), False se expandida (~224px).
-    Isolado por sessão (`page.session`), com default False (expandida).
+    Isolado por sessão (`page.session`), sempre iniciando expandido (`False`) ao abrir o app.
     """
     if page is None:
         return False
     val_sess = session_get(page, KEY_SIDEBAR_COLLAPSED, None)
     if isinstance(val_sess, bool):
         return val_sess
-    if _permitir_arquivo_local(page):
-        local = _ler_local_json(page)
-        val_local = local.get(KEY_SIDEBAR_COLLAPSED)
-        if isinstance(val_local, bool):
-            session_set(page, KEY_SIDEBAR_COLLAPSED, val_local)
-            return val_local
     return False
 
 
 def salvar_sidebar_recolhida_sync(page: Optional[ft.Page], recolhida: bool) -> bool:
-    """Persiste o estado recolhido da sidebar isoladamente na sessão (e JSON local no Desktop)."""
+    """Persiste o estado recolhido da sidebar isoladamente na sessão ativa."""
     val = bool(recolhida)
     if page is not None:
         session_set(page, KEY_SIDEBAR_COLLAPSED, val)
-        if _permitir_arquivo_local(page):
-            dados = _ler_local_json(page)
-            dados[KEY_SIDEBAR_COLLAPSED] = val
-            _salvar_local_json(dados, page)
     return val
 
 

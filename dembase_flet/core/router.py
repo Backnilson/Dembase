@@ -205,6 +205,18 @@ def navegar(page: ft.Page, rota: str):
 
     """Navega para uma rota no Flet 1.0.1 usando page.navigate."""
 
+    try:
+        from core import storage
+        rota_atual_base = str(getattr(page, "route", "") or "").split("?", 1)[0].rstrip("/") or "/"
+        rota_dest_base = str(rota or "").split("?", 1)[0].rstrip("/") or "/"
+        if rota_dest_base != rota_atual_base:
+            if rota_dest_base in (ROTA_DASHBOARD, "/"):
+                storage.salvar_sidebar_recolhida_sync(page, False)
+            elif rota_dest_base not in (ROTA_AUTH, ROTA_LANCAMENTO):
+                storage.salvar_sidebar_recolhida_sync(page, True)
+    except Exception:
+        pass
+
     page.navigate(rota)
 
 

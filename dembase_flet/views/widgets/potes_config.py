@@ -46,6 +46,7 @@ from core.theme import pad, borda, mostrar_feedback
 from core.constants import formatar_moeda, formatar_data_br, MESES_NOMES
 from core import potes as P
 from core import storage
+from core import theme_tokens as TT
 from services import potes_service as svc
 from views.shell_view import obter_estado_periodo_atual
 
@@ -603,7 +604,7 @@ def montar_aba_potes(
         donut.sections = [
             fch.PieChartSection(
                 value=max(0.01, float(por_pos[pos]["percentual"])) if soma_pct > 0 else 1,
-                color=linhas_ctrl[pos]["pote"].cor,
+                color=TT.cor_pote_adaptativa(pos, linhas_ctrl[pos]["nome"].value or por_pos[pos]["nome"], linhas_ctrl[pos]["pote"].cor),
                 radius=30,
                 title="",
             )
@@ -620,7 +621,12 @@ def montar_aba_potes(
                             spacing=6,
                             expand=True,
                             controls=[
-                                ft.Container(width=8, height=8, bgcolor=linhas_ctrl[pos]["pote"].cor, border_radius=4),
+                                ft.Container(
+                                    width=8,
+                                    height=8,
+                                    bgcolor=TT.cor_pote_adaptativa(pos, linhas_ctrl[pos]["nome"].value or por_pos[pos]["nome"], linhas_ctrl[pos]["pote"].cor),
+                                    border_radius=4,
+                                ),
                                 ft.Text(
                                     linhas_ctrl[pos]["nome"].value or por_pos[pos]["nome"],
                                     size=11.5,
@@ -790,6 +796,11 @@ def montar_aba_potes(
                 for pos in range(1, 7)
             ]
             svc.salvar_configuracao(itens_salvar, mes=m_alvo, ano=a_alvo)
+            try:
+                from services.dashboard_service import invalidate_dashboard_cache
+                invalidate_dashboard_cache(page)
+            except Exception:
+                pass
 
             btn_salvar.disabled = False
             _atualizar_cabecalho_mes()

@@ -230,6 +230,20 @@ def is_mobile_contas_cartoes(page: ft.Page | None) -> bool:
         return False
 
 
+def aplicar_regra_sidebar_para_rota(page: ft.Page, rota_destino: str) -> bool:
+    """
+    Regra da Sidebar Principal Desktop:
+      - Início (`/dashboard` ou `/`): expande automaticamente (`recolhida = False`)
+      - Demais telas do menu: recolhe automaticamente (`recolhida = True`)
+    """
+    rota_limpa = str(rota_destino or "").split("?", 1)[0].rstrip("/") or ROTA_DASHBOARD
+    if rota_limpa in (ROTA_DASHBOARD, "/"):
+        return storage.salvar_sidebar_recolhida_sync(page, False)
+    if rota_limpa in (ROTA_AUTH, ROTA_LANCAMENTO):
+        return storage.obter_sidebar_recolhida(page)
+    return storage.salvar_sidebar_recolhida_sync(page, True)
+
+
 def criar_shell(
 
     page: ft.Page,
@@ -1767,7 +1781,7 @@ def criar_shell(
             if rota_item == ROTA_POTES:
                 return "aba=potes" in efetiva
             if rota_item == ROTA_CONFIG:
-                return rota_ativa == ROTA_CONFIG and "aba=potes" not in efetiva
+                return rota_ativa == ROTA_CONFIG or efetiva.startswith(ROTA_CONFIG)
             if rota_item == ROTA_DASHBOARD:
                 return rota_ativa == ROTA_DASHBOARD
             if rota_item == ROTA_CONTAS_CARTOES:
@@ -1822,6 +1836,7 @@ def criar_shell(
                 if rota == ROTA_LANCAMENTO:
                     await _abrir_novo_lancamento()
                     return
+                aplicar_regra_sidebar_para_rota(page, rota)
                 navegar(page, rota)
 
             txt_item = ft.Text(
@@ -1913,7 +1928,10 @@ def criar_shell(
             border_radius=T.RADIUS_SUBCARD,
             ink=True,
             tooltip="DemBase" if recolhida_init else None,
-            on_click=lambda _: navegar(page, ROTA_DASHBOARD) if rota_ativa != ROTA_DASHBOARD else None,
+            on_click=lambda _: (
+                aplicar_regra_sidebar_para_rota(page, ROTA_DASHBOARD),
+                navegar(page, ROTA_DASHBOARD),
+            ) if rota_ativa != ROTA_DASHBOARD else None,
             content=row_brand_sidebar,
         )
         nav_containers.append((brand_sidebar, "DemBase"))
