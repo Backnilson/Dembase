@@ -337,9 +337,10 @@ def test_rotas_unificadas_e_sidebar_desktop():
     assert "Cartões" not in labels_sidebar
     assert labels_sidebar == [
         "Início",
-        "DemBoxes",
-        "Plano de Ondas",
         "Contas & Cartões",
+        "DemBoxes",
+        "Investimentos",
+        "Plano de Ondas",
         "Análises",
         "Relatórios",
     ]

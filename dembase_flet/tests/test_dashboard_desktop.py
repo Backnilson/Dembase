@@ -1067,9 +1067,10 @@ def test_sidebar_desktop_sem_6_potes_e_topbar_dinamica(monkeypatch):
     assert "6 Potes" not in labels_sidebar
     assert labels_sidebar == [
         "Início",
-        "DemBoxes",
-        "Plano de Ondas",
         "Contas & Cartões",
+        "DemBoxes",
+        "Investimentos",
+        "Plano de Ondas",
         "Análises",
         "Relatórios",
     ]

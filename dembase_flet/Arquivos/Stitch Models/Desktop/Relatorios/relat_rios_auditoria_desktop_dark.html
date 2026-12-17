@@ -1,0 +1,717 @@
+<!DOCTYPE html><html lang="pt-BR" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DemBase Finanças — Relatórios &amp; Auditoria (Desktop Dark)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#10B981',
+        'on-primary': '#052E1E',
+        'primary-container': '#0E2923',
+        'on-primary-container': '#34D399',
+        'secondary': '#F59E0B',
+        'on-secondary': '#1F1402',
+        'secondary-container': '#2A1F0D',
+        'on-secondary-container': '#FBBF24',
+        'error': '#EF4444',
+        'on-error': '#1F0505',
+        'error-container': '#2B1418',
+        'on-error-container': '#F87171',
+        'surface': '#0B0F17',
+        'on-surface': '#F3F4F6',
+        'surface-container': '#141B26',
+        'surface-container-high': '#1C2534',
+        'on-surface-variant': '#9CA3AF',
+        'outline': '#222D3D',
+        'outline-variant': '#2E3B4E',
+        'pot-blue': '#3B82F6',
+        'pot-purple': '#A855F7',
+        'pot-cyan': '#06B6D4',
+        'pot-indigo': '#6366F1',
+        'pot-pink': '#EC4899',
+        'light-primary': '#059669',
+        'light-on-primary': '#02211A',
+        'light-primary-container': '#ECFDF5',
+        'light-on-primary-container': '#065F46',
+        'light-secondary': '#D97706',
+        'light-on-secondary': '#271400',
+        'light-secondary-container': '#FEF3C7',
+        'light-on-secondary-container': '#92400E',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-surface': '#F4F6F9',
+        'light-on-surface': '#0F172A',
+        'light-surface-container': '#FFFFFF',
+        'light-surface-container-high': '#F1F5F9',
+        'light-on-surface-variant': '#637289',
+        'light-outline': '#E5E7EB',
+        'light-outline-variant': '#CBD5E1',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '16px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'carousel-slide': '220ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'carousel-slide': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'carousel-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary/20 selection:text-on-surface">
+  <div class="min-h-[1024px] flex bg-surface" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- 1. SIDEBAR ESQUERDA FIXA -->
+    <aside id="desktop-sidebar" aria-label="Navegação principal" class="w-56 shrink-0 bg-surface-container border-r border-outline flex flex-col justify-between p-gutter-lg sticky top-0 min-h-[1024px]" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-gutter-xl">
+        <!-- Logo Oficial DemBase -->
+        <div class="flex items-center gap-gutter-md px-2 pt-1">
+          <div class="w-9 h-9 rounded-md bg-primary flex items-center justify-center shrink-0">
+            <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" aria-hidden="true">
+              <path d="M5 14.5L11.5 8L14.5 11L8 17.5H5V14.5Z" fill="#0B0F17"></path>
+              <path d="M11 17.5L19 9.5V14.5L15.5 18H11V17.5Z" fill="#0B0F17"></path>
+            </svg>
+          </div>
+          <span data-design-text-token="headline-md" class="sidebar-label font-headline text-headline-md text-on-surface">DemBase</span>
+        </div>
+
+        <!-- Menu Principal (Relatórios ATIVO) -->
+        <nav class="flex flex-col gap-1" aria-label="Menu do painel">
+          <a href="../dashboard-desktop/DashboardDesktop.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">home</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Início</span>
+          </a>
+
+          <a href="../demboxes-desktop/DemBoxesDesktop.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">inventory_2</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">DemBoxes</span>
+          </a>
+
+          <a href="../plano-ondas-desktop/PlanoOndasDesktop.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">waves</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Plano de Ondas</span>
+          </a>
+
+          <a href="../contas-cartoes-tinted/ContasCartoesTinted.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">credit_card</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Contas &amp; Cartões</span>
+          </a>
+
+          <a href="../analises-desktop/AnalisesDesktop.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">calendar_today</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Análises</span>
+          </a>
+
+          <a href="#relatorios" aria-current="page" class="flex items-center gap-gutter-md rounded-md bg-primary-container text-on-primary-container px-3 py-2.5 transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">bar_chart</span>
+            <span data-design-text-token="label-lg" class="sidebar-label font-label text-label-lg">Relatórios</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Rodapé da Sidebar -->
+      <div class="flex flex-col gap-1 pt-gutter-md border-t border-outline">
+        <a href="#configuracoes" class="flex items-center gap-gutter-md rounded-md px-3 py-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">settings</span>
+          <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Configurações</span>
+        </a>
+
+        <button type="button" class="flex items-center gap-gutter-md rounded-md px-3 py-2 text-error hover:bg-error-container/40 transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">logout</span>
+          <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Sair</span>
+        </button>
+
+        <button id="collapse-sidebar" type="button" class="mt-1 flex items-center gap-gutter-md rounded-md px-3 py-2 text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+          <span id="collapse-icon" class="material-symbols-outlined text-headline-md" aria-hidden="true">chevron_left</span>
+          <span data-design-text-token="label-md" class="sidebar-label font-label text-label-md">Recolher menu</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- ÁREA PRINCIPAL -->
+    <div class="flex-1 min-w-0 flex flex-col">
+
+      <!-- 2. TOP HEADER BAR -->
+      <header class="sticky top-0 z-20 bg-surface/95 border-b border-outline px-gutter-xl py-gutter-lg flex items-center justify-between gap-gutter-lg">
+        <div class="flex flex-col">
+          <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Relatórios &amp; Auditoria</h1>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Filtros avançados, extratos detalhados e auditoria</span>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm">
+          <!-- Workspace dropdown -->
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-1.5 rounded-full bg-surface-container border border-outline px-3 py-1.5 text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">home</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md whitespace-nowrap">Casa (Todos)</span>
+            <span class="material-symbols-outlined text-title-md text-on-surface-variant" aria-hidden="true">expand_more</span>
+          </button>
+
+          <!-- Olhinho privacidade -->
+          <button id="desktop-privacy-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Ocultar ou exibir valores" class="inline-flex items-center justify-center w-9 h-9 rounded-md bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span id="desktop-privacy-icon" class="material-symbols-outlined text-headline-md" aria-hidden="true">visibility</span>
+          </button>
+
+          <!-- Tema Sol/Lua -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Alternar tema" class="inline-flex items-center justify-center w-9 h-9 rounded-md bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">light_mode</span>
+          </button>
+
+          <!-- Sininho com badge "1" -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notificações, 1 não lida" class="relative inline-flex items-center justify-center w-9 h-9 rounded-md bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" aria-hidden="true" class="absolute -top-1 -right-1 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-secondary text-on-secondary font-label text-label-sm tabular-nums">
+              <span data-design-text-token="label-sm">1</span>
+            </span>
+          </button>
+
+          <!-- Microfone -->
+          <a href="../lancamento-voz/LancamentoVoz.html" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="Lançamento por voz" class="inline-flex items-center justify-center w-9 h-9 rounded-md bg-surface-container border border-outline text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">mic</span>
+          </a>
+
+          <!-- Botão primário + Novo -->
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center gap-1.5 rounded-md bg-primary text-on-primary px-4 py-2.5 font-label text-label-lg hover:opacity-90 transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+            <span data-design-text-token="label-lg">Novo</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- CONTEÚDO PRINCIPAL -->
+      <main class="flex-1 p-gutter-xl flex flex-col gap-gutter-lg max-w-[1260px] w-full mx-auto">
+
+        <!-- 3. UNIFIED COMMAND CARD (SEARCH, RAILS & INTEGRATED FOOTER) -->
+        <section aria-label="Filtros e atalhos rápidos" class="rounded-xl bg-surface-container border border-outline overflow-hidden flex flex-col">
+          <!-- Layer 1: Top Row (Search & Export) -->
+          <div class="p-4 pb-3 flex items-center gap-2.5">
+            <div class="relative flex-1 flex items-center">
+              <span class="material-symbols-outlined text-title-md text-on-surface-variant absolute left-3.5 pointer-events-none" aria-hidden="true">search</span>
+              <input type="search" placeholder="Buscar por descrição, tag ou observação..." aria-label="Buscar por descrição, tag ou observação" class="w-full rounded-md bg-surface border border-outline pl-10 pr-4 py-2 font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:ring-1 focus:ring-primary">
+            </div>
+
+            <button type="button" class="inline-flex items-center gap-1.5 rounded-md bg-surface border border-outline px-3 py-2 font-label text-label-sm text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0">
+              <span class="material-symbols-outlined text-title-sm text-primary" aria-hidden="true">download</span>
+              <span>Exportar CSV</span>
+            </button>
+            <button type="button" class="inline-flex items-center gap-1.5 rounded-md bg-surface border border-outline px-3 py-2 font-label text-label-sm text-on-surface hover:bg-surface-container-high transition-colors whitespace-nowrap shrink-0">
+              <span class="material-symbols-outlined text-title-sm text-error" aria-hidden="true">picture_as_pdf</span>
+              <span>Exportar PDF</span>
+            </button>
+          </div>
+
+          <!-- Layer 2: Two Vertically-Aligned Quick Filter Rails -->
+          <div class="px-4 pb-3.5 flex flex-col gap-2">
+            <!-- Row A: BANCOS -->
+            <div class="flex items-center gap-2">
+              <span class="w-[72px] shrink-0 font-label text-[11px] tracking-wider uppercase text-on-surface-variant">Bancos</span>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button type="button" data-bank-pill class="rounded-full bg-primary text-on-primary px-2.5 py-1 font-label text-label-sm transition-colors whitespace-nowrap">Todos</button>
+                <button type="button" data-bank-pill class="rounded-full bg-transparent border border-outline/80 px-2.5 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface hover:border-outline-variant transition-colors whitespace-nowrap">Santander</button>
+                <button type="button" data-bank-pill class="rounded-full bg-transparent border border-outline/80 px-2.5 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface hover:border-outline-variant transition-colors whitespace-nowrap">Itaú</button>
+                <button type="button" data-bank-pill class="rounded-full bg-transparent border border-outline/80 px-2.5 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface hover:border-outline-variant transition-colors whitespace-nowrap">Nubank</button>
+                <button type="button" data-bank-pill class="rounded-full bg-transparent border border-outline/80 px-2.5 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface hover:border-outline-variant transition-colors whitespace-nowrap">Inter</button>
+                <button type="button" data-bank-pill class="rounded-full bg-transparent border border-outline/80 px-2.5 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface hover:border-outline-variant transition-colors whitespace-nowrap">MercadoPago</button>
+              </div>
+            </div>
+
+            <!-- Row B: ATALHOS (Views + Hairline Divider + Presets) -->
+            <div class="flex items-center gap-2">
+              <span class="w-[72px] shrink-0 font-label text-[11px] tracking-wider uppercase text-on-surface-variant">Atalhos</span>
+              <div class="flex items-center gap-1 flex-nowrap">
+                <!-- Left group: Views -->
+                <button type="button" data-shortcut-pill class="inline-flex items-center gap-1 rounded-md bg-primary-container/30 border border-primary/60 px-2 py-1 font-label text-label-sm text-on-surface transition-colors whitespace-nowrap">
+                  <span class="material-symbols-outlined text-[14px] text-primary" aria-hidden="true">description</span>
+                  <span>Extrato Geral</span>
+                </button>
+
+                <button type="button" data-shortcut-pill class="inline-flex items-center gap-1 rounded-md bg-transparent border border-outline/80 hover:border-outline-variant px-2 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap">
+                  <span class="material-symbols-outlined text-[14px]" style="color: #22D3EE;" aria-hidden="true">account_balance</span>
+                  <span>Saldo por Banco</span>
+                </button>
+
+                <button type="button" data-shortcut-pill class="inline-flex items-center gap-1 rounded-md bg-transparent border border-outline/80 hover:border-outline-variant px-2 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap">
+                  <span class="material-symbols-outlined text-[14px] text-secondary" aria-hidden="true">credit_card</span>
+                  <span>Cartões &amp; Parcelas</span>
+                </button>
+
+                <!-- Subtle vertical hairline divider -->
+                <div class="h-4 w-px bg-outline mx-0.5 shrink-0" aria-hidden="true"></div>
+
+                <!-- Right group: 1-click Presets -->
+                <button type="button" data-shortcut-pill class="inline-flex items-center gap-1 rounded-md bg-transparent border border-outline/80 hover:border-outline-variant px-2 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap">
+                  <span class="material-symbols-outlined text-[14px] text-primary" aria-hidden="true">arrow_upward</span>
+                  <span>Só Receitas</span>
+                </button>
+
+                <button type="button" data-shortcut-pill class="inline-flex items-center gap-1 rounded-md bg-transparent border border-outline/80 hover:border-outline-variant px-2 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap">
+                  <span class="material-symbols-outlined text-[14px]" style="color: #F87171;" aria-hidden="true">arrow_downward</span>
+                  <span>Só Despesas</span>
+                </button>
+
+                <button type="button" data-shortcut-pill class="inline-flex items-center gap-1 rounded-md bg-transparent border border-outline/80 hover:border-outline-variant px-2 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap">
+                  <span class="material-symbols-outlined text-[14px] text-secondary" aria-hidden="true">schedule</span>
+                  <span>Pendentes</span>
+                  <span class="inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-secondary text-on-secondary font-label text-[11px] tabular-nums">3</span>
+                </button>
+
+                <button type="button" data-shortcut-pill class="inline-flex items-center gap-1 rounded-md bg-transparent border border-outline/80 hover:border-outline-variant px-2 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap">
+                  <span class="material-symbols-outlined text-[14px]" style="color: #F87171;" aria-hidden="true">local_fire_department</span>
+                  <span>Maiores Gastos</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Layer 3: Integrated Footer Bar -->
+          <div class="border-t border-outline bg-surface/70 px-4 py-2.5 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5">
+              <div class="inline-flex items-center gap-1.5 rounded-md bg-surface-container border border-outline px-2.5 py-1">
+                <span class="material-symbols-outlined text-body-md text-primary" aria-hidden="true">date_range</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface tabular-nums whitespace-nowrap">Período: 01/12 a 31/12</span>
+              </div>
+
+              <div class="inline-flex items-center gap-0.5 rounded-md bg-surface-container border border-outline p-0.5">
+                <button type="button" class="rounded-sm bg-primary px-2 py-0.5 font-label text-label-sm text-on-primary whitespace-nowrap">Mês</button>
+                <button type="button" class="rounded-sm px-2 py-0.5 font-label text-label-sm text-on-surface-variant hover:text-on-surface whitespace-nowrap">30d</button>
+                <button type="button" class="rounded-sm px-2 py-0.5 font-label text-label-sm text-on-surface-variant hover:text-on-surface whitespace-nowrap">6m</button>
+              </div>
+
+              <button type="button" class="inline-flex items-center gap-0.5 rounded-md border border-transparent hover:border-outline px-2 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap">
+                <span>Categoria: Todas</span>
+                <span class="material-symbols-outlined text-body-md" aria-hidden="true">expand_more</span>
+              </button>
+
+              <button type="button" class="inline-flex items-center gap-0.5 rounded-md border border-transparent hover:border-outline px-2 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap">
+                <span>Pote: Todos</span>
+                <span class="material-symbols-outlined text-body-md" aria-hidden="true">expand_more</span>
+              </button>
+
+              <button type="button" class="inline-flex items-center gap-0.5 rounded-md border border-transparent hover:border-outline px-2 py-1 font-label text-label-sm text-on-surface-variant hover:text-on-surface transition-colors whitespace-nowrap">
+                <span>Status: Todos</span>
+                <span class="material-symbols-outlined text-body-md" aria-hidden="true">expand_more</span>
+              </button>
+            </div>
+
+            <div class="flex items-center gap-3 shrink-0">
+              <button id="toggle-transfers-btn" type="button" role="switch" aria-checked="false" class="inline-flex items-center gap-2 group whitespace-nowrap">
+                <span id="toggle-transfers-track" class="relative inline-flex h-4 w-8 shrink-0 items-center rounded-full bg-surface-container border border-outline transition-colors">
+                  <span id="toggle-transfers-knob" class="inline-block h-3 w-3 translate-x-0.5 rounded-full bg-on-surface-variant transition-transform"></span>
+                </span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant group-hover:text-on-surface transition-colors">Transferências / DemBoxes</span>
+              </button>
+
+              <button type="button" class="font-label text-label-sm text-on-surface-variant hover:text-on-surface whitespace-nowrap">Limpar</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. FILTERED METRICS STRIP (4 COMPACT HORIZONTAL CARDS) -->
+        <section aria-label="Métricas filtradas" class="grid grid-cols-4 gap-gutter-md items-stretch">
+          <div class="rounded-md bg-surface-container border border-outline px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Lançamentos Filtrados</span>
+            <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums">24</span>
+          </div>
+
+          <button type="button" class="group rounded-md bg-surface-container border border-outline hover:border-outline-variant px-3.5 py-2.5 flex items-center justify-between gap-2 transition-colors text-left">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant group-hover:text-on-surface transition-colors">Total Entradas</span>
+            <span class="inline-flex items-center gap-1 shrink-0">
+              <span data-privacy-value="+R$ 4.057,08" data-design-text-token="title-sm" class="font-title text-title-sm text-primary tabular-nums whitespace-nowrap">+R$ 4.057,08</span>
+              <span class="material-symbols-outlined text-body-md text-on-surface-variant group-hover:text-primary transition-colors" aria-hidden="true">chevron_right</span>
+            </span>
+          </button>
+
+          <button type="button" class="group rounded-md bg-surface-container border border-outline hover:border-outline-variant px-3.5 py-2.5 flex items-center justify-between gap-2 transition-colors text-left">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant group-hover:text-on-surface transition-colors">Total Saídas</span>
+            <span class="inline-flex items-center gap-1 shrink-0">
+              <span data-privacy-value="-R$ 2.794,81" data-design-text-token="title-sm" class="font-title text-title-sm text-error tabular-nums whitespace-nowrap">-R$ 2.794,81</span>
+              <span class="material-symbols-outlined text-body-md text-on-surface-variant group-hover:text-error transition-colors" aria-hidden="true">chevron_right</span>
+            </span>
+          </button>
+
+          <div class="rounded-md bg-surface-container border border-primary/35 px-3 py-2.5 flex items-center justify-between gap-2">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Saldo do Recorte</span>
+            <span data-privacy-value="+R$ 1.262,27" data-design-text-token="title-sm" class="font-title text-title-sm text-primary tabular-nums whitespace-nowrap shrink-0">+R$ 1.262,27</span>
+          </div>
+        </section>
+
+        <!-- 6. MAIN CONTENT AREA: EXTRATO DETALHADO (FULL VERTICAL SPACE) -->
+        <section aria-label="Extrato Detalhado" class="rounded-lg bg-surface-container border border-outline overflow-hidden flex flex-col">
+          <header class="px-4 py-3.5 border-b border-outline flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-title-md text-primary" aria-hidden="true">receipt_long</span>
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Extrato Detalhado</h2>
+            </div>
+            <button type="button" class="inline-flex items-center gap-1.5 rounded-full bg-surface border border-outline px-3 py-1.5 font-label text-label-sm text-on-surface hover:border-outline-variant transition-colors whitespace-nowrap">
+              <span class="material-symbols-outlined text-title-sm text-primary" aria-hidden="true">swap_vert</span>
+              <span>Ordenar: Data ↓</span>
+              <span class="material-symbols-outlined text-title-sm text-on-surface-variant" aria-hidden="true">expand_more</span>
+            </button>
+          </header>
+
+          <!-- Table Header -->
+          <div class="flex items-center gap-3 px-4 py-2.5 bg-surface border-b border-outline text-on-surface-variant">
+            <div class="w-5 shrink-0 flex items-center justify-center">
+              <input id="select-all-rows" type="checkbox" aria-label="Selecionar todos os lançamentos" class="w-4 h-4 rounded-sm bg-surface-container border-outline text-primary focus:ring-primary">
+            </div>
+            <span data-design-text-token="label-sm" class="w-12 shrink-0 font-label text-label-sm uppercase">Data</span>
+            <span data-design-text-token="label-sm" class="flex-1 min-w-0 font-label text-label-sm uppercase">Descrição &amp; Subcategoria</span>
+            <span data-design-text-token="label-sm" class="w-28 shrink-0 font-label text-label-sm uppercase">Conta / Cartão</span>
+            <span data-design-text-token="label-sm" class="w-28 shrink-0 font-label text-label-sm uppercase">Pote Financeiro</span>
+            <span data-design-text-token="label-sm" class="w-20 shrink-0 font-label text-label-sm uppercase">Status</span>
+            <span data-design-text-token="label-sm" class="w-28 shrink-0 text-right font-label text-label-sm uppercase">Valor</span>
+            <span data-design-text-token="label-sm" class="w-20 shrink-0 text-right font-label text-label-sm uppercase">Ações</span>
+          </div>
+
+          <!-- Date Group: 12 de Dezembro, 2026 -->
+          <div class="px-4 py-2 bg-surface-container-high/50 border-b border-outline flex items-center justify-between">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface">12 de Dezembro, 2026</span>
+            <span data-privacy-value="Saldo do dia: -R$ 244,02" data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">Saldo do dia: -R$ 244,02</span>
+          </div>
+
+          <div class="divide-y divide-outline">
+            <div class="group flex items-center gap-3 px-4 py-3 bg-primary-container/10 hover:bg-surface-container-high/40 transition-colors">
+              <div class="w-5 shrink-0 flex items-center justify-center">
+                <input type="checkbox" checked data-row-checkbox data-amount="-57.00" aria-label="Selecionar Manutenção Carro" class="w-4 h-4 rounded-sm bg-surface border-outline text-primary focus:ring-primary">
+              </div>
+              <span data-design-text-token="body-sm" class="w-12 shrink-0 font-body text-body-sm text-on-surface-variant tabular-nums">12/12</span>
+              <div class="flex-1 flex items-center gap-2.5 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full bg-pot-pink shrink-0"></span>
+                <div class="flex flex-col min-w-0">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Manutenção Carro</span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Transporte · Revisão</span>
+                </div>
+              </div>
+              <div class="w-28 shrink-0">
+                <span data-design-text-token="label-sm" class="inline-flex rounded-md bg-surface border border-outline px-2 py-0.5 font-label text-label-sm text-on-surface">Santander</span>
+              </div>
+              <div class="w-28 shrink-0">
+                <span data-design-text-token="label-sm" style="color: #F472B6;" class="inline-flex rounded-full bg-pot-pink/15 border border-pot-pink/30 px-2.5 py-0.5 font-label text-label-sm">Dia a Dia</span>
+              </div>
+              <div class="w-20 shrink-0">
+                <span data-design-text-token="label-sm" class="inline-flex rounded-full bg-primary-container border border-primary/30 px-2 py-0.5 font-label text-label-sm text-on-primary-container">Pago</span>
+              </div>
+              <span data-privacy-value="-R$ 57,00" data-design-text-token="label-lg" class="w-28 shrink-0 text-right font-label text-label-lg text-error tabular-nums">-R$ 57,00</span>
+              <div class="w-20 shrink-0 flex items-center justify-end gap-1 opacity-55 group-hover:opacity-100 transition-opacity">
+                <button type="button" aria-label="Marcar como pago" class="w-6 h-6 rounded-sm flex items-center justify-center text-primary hover:bg-primary/15 transition-colors">
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">check_circle</span>
+                </button>
+                <button type="button" aria-label="Editar lançamento" class="w-6 h-6 rounded-sm flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors">
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">edit</span>
+                </button>
+                <button type="button" aria-label="Excluir lançamento" class="w-6 h-6 rounded-sm flex items-center justify-center text-on-surface-variant hover:text-error hover:bg-error/15 transition-colors">
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">delete</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="group flex items-center gap-3 px-4 py-3 bg-primary-container/10 hover:bg-surface-container-high/40 transition-colors">
+              <div class="w-5 shrink-0 flex items-center justify-center">
+                <input type="checkbox" checked data-row-checkbox data-amount="-187.02" aria-label="Selecionar Mercado &amp; Feira da Semana" class="w-4 h-4 rounded-sm bg-surface border-outline text-primary focus:ring-primary">
+              </div>
+              <span data-design-text-token="body-sm" class="w-12 shrink-0 font-body text-body-sm text-on-surface-variant tabular-nums">12/12</span>
+              <div class="flex-1 flex items-center gap-2.5 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full bg-secondary shrink-0"></span>
+                <div class="flex flex-col min-w-0">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Mercado &amp; Feira da Semana</span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Alimentação · Compras</span>
+                </div>
+              </div>
+              <div class="w-28 shrink-0">
+                <span data-design-text-token="label-sm" class="inline-flex rounded-md bg-surface border border-outline px-2 py-0.5 font-label text-label-sm text-on-surface">Nubank</span>
+              </div>
+              <div class="w-28 shrink-0">
+                <span data-design-text-token="label-sm" style="color: #F472B6;" class="inline-flex rounded-full bg-pot-pink/15 border border-pot-pink/30 px-2.5 py-0.5 font-label text-label-sm">Dia a Dia</span>
+              </div>
+              <div class="w-20 shrink-0">
+                <span data-design-text-token="label-sm" class="inline-flex rounded-full bg-primary-container border border-primary/30 px-2 py-0.5 font-label text-label-sm text-on-primary-container">Pago</span>
+              </div>
+              <span data-privacy-value="-R$ 187,02" data-design-text-token="label-lg" class="w-28 shrink-0 text-right font-label text-label-lg text-error tabular-nums">-R$ 187,02</span>
+              <div class="w-20 shrink-0 flex items-center justify-end gap-1 opacity-55 group-hover:opacity-100 transition-opacity">
+                <button type="button" aria-label="Marcar como pago" class="w-6 h-6 rounded-sm flex items-center justify-center text-primary hover:bg-primary/15 transition-colors">
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">check_circle</span>
+                </button>
+                <button type="button" aria-label="Editar lançamento" class="w-6 h-6 rounded-sm flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors">
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">edit</span>
+                </button>
+                <button type="button" aria-label="Excluir lançamento" class="w-6 h-6 rounded-sm flex items-center justify-center text-on-surface-variant hover:text-error hover:bg-error/15 transition-colors">
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">delete</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Date Group: 07 de Dezembro, 2026 -->
+          <div class="px-4 py-2 bg-surface-container-high/50 border-y border-outline flex items-center justify-between">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface">07 de Dezembro, 2026</span>
+            <span data-privacy-value="Movimento: -R$ 333,89" data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">Movimento: -R$ 333,89</span>
+          </div>
+
+          <div class="divide-y divide-outline">
+            <div class="group flex items-center gap-3 px-4 py-3 hover:bg-surface-container-high/40 transition-colors">
+              <div class="w-5 shrink-0 flex items-center justify-center">
+                <input type="checkbox" data-row-checkbox data-amount="50.00" aria-label="Selecionar Dinheiro Para Gasolina" class="w-4 h-4 rounded-sm bg-surface border-outline text-primary focus:ring-primary">
+              </div>
+              <span data-design-text-token="body-sm" class="w-12 shrink-0 font-body text-body-sm text-on-surface-variant tabular-nums">07/12</span>
+              <div class="flex-1 flex items-center gap-2.5 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full bg-primary shrink-0"></span>
+                <div class="flex flex-col min-w-0">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Dinheiro Para Gasolina</span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Reembolso · Transporte</span>
+                </div>
+              </div>
+              <div class="w-28 shrink-0">
+                <span data-design-text-token="label-sm" class="inline-flex rounded-md bg-surface border border-outline px-2 py-0.5 font-label text-label-sm text-on-surface">Santander</span>
+              </div>
+              <div class="w-28 shrink-0">
+                <span data-design-text-token="label-sm" class="inline-flex rounded-full bg-primary-container border border-primary/30 px-2.5 py-0.5 font-label text-label-sm text-on-primary-container">Entrada</span>
+              </div>
+              <div class="w-20 shrink-0">
+                <span data-design-text-token="label-sm" class="inline-flex rounded-full bg-primary-container border border-primary/30 px-2 py-0.5 font-label text-label-sm text-on-primary-container">Pago</span>
+              </div>
+              <span data-privacy-value="+R$ 50,00" data-design-text-token="label-lg" class="w-28 shrink-0 text-right font-label text-label-lg text-primary tabular-nums">+R$ 50,00</span>
+              <div class="w-20 shrink-0 flex items-center justify-end gap-1 opacity-55 group-hover:opacity-100 transition-opacity">
+                <button type="button" aria-label="Marcar como pago" class="w-6 h-6 rounded-sm flex items-center justify-center text-primary hover:bg-primary/15 transition-colors">
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">check_circle</span>
+                </button>
+                <button type="button" aria-label="Editar lançamento" class="w-6 h-6 rounded-sm flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors">
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">edit</span>
+                </button>
+                <button type="button" aria-label="Excluir lançamento" class="w-6 h-6 rounded-sm flex items-center justify-center text-on-surface-variant hover:text-error hover:bg-error/15 transition-colors">
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">delete</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Row highlighted on hover to demonstrate quick inline editing -->
+            <div class="group flex items-center gap-3 px-4 py-3 bg-surface-container-high/55 transition-colors">
+              <div class="w-5 shrink-0 flex items-center justify-center">
+                <input type="checkbox" data-row-checkbox data-amount="-383.89" aria-label="Selecionar Fatura Itaú · Cartão" class="w-4 h-4 rounded-sm bg-surface border-outline text-primary focus:ring-primary">
+              </div>
+              <span data-design-text-token="body-sm" class="w-12 shrink-0 font-body text-body-sm text-on-surface-variant tabular-nums">07/12</span>
+              <div class="flex-1 flex items-center gap-2.5 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full bg-secondary shrink-0"></span>
+                <div class="flex flex-col min-w-0">
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Fatura Itaú · Cartão</span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Cartão de Crédito · Venc. 23/12</span>
+                </div>
+              </div>
+              <div class="w-28 shrink-0">
+                <span data-design-text-token="label-sm" class="inline-flex rounded-md bg-secondary-container border border-secondary/30 px-2 py-0.5 font-label text-label-sm text-on-secondary-container">Itaú Card</span>
+              </div>
+              <div class="w-28 shrink-0">
+                <span data-design-text-token="label-sm" style="color: #60A5FA;" class="inline-flex rounded-full bg-pot-blue/15 border border-pot-blue/30 px-2.5 py-0.5 font-label text-label-sm">Contas Fixas</span>
+              </div>
+              <div class="w-20 shrink-0">
+                <span data-design-text-token="label-sm" class="inline-flex rounded-full bg-secondary-container border border-secondary/30 px-2 py-0.5 font-label text-label-sm text-on-secondary-container">Pendente</span>
+              </div>
+              <span data-privacy-value="-R$ 383,89" data-design-text-token="label-lg" style="color: #F87171;" class="w-28 shrink-0 text-right font-label text-label-lg tabular-nums">-R$ 383,89</span>
+              <div class="w-20 shrink-0 flex items-center justify-end gap-1 opacity-100">
+                <button type="button" aria-label="Marcar como pago" class="w-6 h-6 rounded-sm flex items-center justify-center text-primary bg-primary/15 hover:bg-primary/25 transition-colors">
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">check_circle</span>
+                </button>
+                <button type="button" aria-label="Editar lançamento" class="w-6 h-6 rounded-sm flex items-center justify-center text-on-surface bg-surface border border-outline hover:border-outline-variant transition-colors">
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">edit</span>
+                </button>
+                <button type="button" aria-label="Excluir lançamento" class="w-6 h-6 rounded-sm flex items-center justify-center text-error hover:bg-error/15 transition-colors">
+                  <span class="material-symbols-outlined text-body-md" aria-hidden="true">delete</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. FLOATING BULK SELECTION ACTION BAR PREVIEW -->
+        <div id="bulk-action-bar" class="mx-auto mb-gutter-md inline-flex items-center gap-4 rounded-full bg-surface-container-high border border-primary/40 px-5 py-2.5 shadow-lg">
+          <div class="flex items-center gap-2.5">
+            <span class="inline-flex items-center justify-center w-5 h-5 rounded-full bg-primary text-on-primary font-label text-label-sm tabular-nums" id="bulk-count">2</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface whitespace-nowrap">
+              <span id="bulk-count-text">2 selecionados</span>
+              <span class="text-on-surface-variant mx-1.5">·</span>
+              <span>Soma: <strong id="bulk-sum" data-privacy-value="-R$ 244,02" style="color: #F87171;" class="tabular-nums">-R$ 244,02</strong></span>
+            </span>
+          </div>
+          <div class="h-4 w-px bg-outline"></div>
+          <div class="flex items-center gap-2">
+            <button type="button" class="inline-flex items-center gap-1.5 rounded-full bg-primary text-on-primary px-3.5 py-1.5 font-label text-label-sm hover:opacity-90 transition-opacity whitespace-nowrap">
+              <span class="material-symbols-outlined text-body-md" aria-hidden="true">check_circle</span>
+              <span>Marcar como Pago</span>
+            </button>
+            <button type="button" class="inline-flex items-center gap-1.5 rounded-full bg-surface border border-outline px-3.5 py-1.5 font-label text-label-sm text-on-surface hover:border-outline-variant transition-colors whitespace-nowrap">
+              <span class="material-symbols-outlined text-body-md text-primary" aria-hidden="true">workspaces</span>
+              <span>Alterar Pote</span>
+            </button>
+          </div>
+        </div>
+
+      </main>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var sidebar = document.getElementById('desktop-sidebar');
+      var collapseBtn = document.getElementById('collapse-sidebar');
+      var collapseIcon = document.getElementById('collapse-icon');
+      var collapsed = false;
+      if (collapseBtn && sidebar) {
+        collapseBtn.addEventListener('click', function () {
+          collapsed = !collapsed;
+          sidebar.classList.toggle('w-56', !collapsed);
+          sidebar.classList.toggle('w-20', collapsed);
+          collapseIcon.textContent = collapsed ? 'chevron_right' : 'chevron_left';
+          document.querySelectorAll('.sidebar-label').forEach(function (el) {
+            el.classList.toggle('hidden', collapsed);
+          });
+        });
+      }
+
+      var privBtn = document.getElementById('desktop-privacy-btn');
+      var privIcon = document.getElementById('desktop-privacy-icon');
+      var hiddenMode = false;
+      if (privBtn) {
+        privBtn.addEventListener('click', function () {
+          hiddenMode = !hiddenMode;
+          privIcon.textContent = hiddenMode ? 'visibility_off' : 'visibility';
+          document.querySelectorAll('[data-privacy-value]').forEach(function (el) {
+            el.textContent = hiddenMode ? 'R$ ••••' : el.dataset.privacyValue;
+          });
+        });
+      }
+
+      var transfersBtn = document.getElementById('toggle-transfers-btn');
+      var transfersTrack = document.getElementById('toggle-transfers-track');
+      var transfersKnob = document.getElementById('toggle-transfers-knob');
+      var includeTransfers = false;
+      if (transfersBtn && transfersTrack && transfersKnob) {
+        transfersBtn.addEventListener('click', function () {
+          includeTransfers = !includeTransfers;
+          transfersBtn.setAttribute('aria-checked', includeTransfers ? 'true' : 'false');
+          transfersTrack.classList.toggle('bg-primary', includeTransfers);
+          transfersTrack.classList.toggle('border-primary', includeTransfers);
+          transfersTrack.classList.toggle('bg-surface', !includeTransfers);
+          transfersTrack.classList.toggle('border-outline', !includeTransfers);
+          transfersKnob.classList.toggle('translate-x-4', includeTransfers);
+          transfersKnob.classList.toggle('bg-on-primary', includeTransfers);
+          transfersKnob.classList.toggle('translate-x-0.5', !includeTransfers);
+          transfersKnob.classList.toggle('bg-on-surface-variant', !includeTransfers);
+        });
+      }
+
+      document.querySelectorAll('[data-shortcut-pill]').forEach(function (pill) {
+        pill.addEventListener('click', function () {
+          document.querySelectorAll('[data-shortcut-pill]').forEach(function (p) {
+            p.classList.remove('bg-primary-container/30', 'border-primary/60', 'text-on-surface');
+            p.classList.add('bg-transparent', 'border-outline/80', 'text-on-surface-variant');
+          });
+          pill.classList.remove('bg-transparent', 'border-outline/80', 'text-on-surface-variant');
+          pill.classList.add('bg-primary-container/30', 'border-primary/60', 'text-on-surface');
+        });
+      });
+
+      document.querySelectorAll('[data-bank-pill]').forEach(function (pill) {
+        pill.addEventListener('click', function () {
+          document.querySelectorAll('[data-bank-pill]').forEach(function (p) {
+            p.classList.remove('bg-primary', 'text-on-primary');
+            p.classList.add('bg-transparent', 'border', 'border-outline/80', 'text-on-surface-variant');
+          });
+          pill.classList.remove('bg-transparent', 'border', 'border-outline/80', 'text-on-surface-variant');
+          pill.classList.add('bg-primary', 'text-on-primary');
+        });
+      });
+
+      var rowChecks = document.querySelectorAll('[data-row-checkbox]');
+      var bulkBar = document.getElementById('bulk-action-bar');
+      var bulkCount = document.getElementById('bulk-count');
+      var bulkCountText = document.getElementById('bulk-count-text');
+      var bulkSum = document.getElementById('bulk-sum');
+      function updateBulk() {
+        var count = 0;
+        var sum = 0;
+        rowChecks.forEach(function (cb) {
+          if (cb.checked) {
+            count++;
+            sum += parseFloat(cb.dataset.amount || '0');
+          }
+        });
+        if (bulkBar) bulkBar.classList.toggle('hidden', count === 0);
+        if (bulkCount) bulkCount.textContent = count;
+        if (bulkCountText) bulkCountText.textContent = count === 1 ? '1 selecionado' : count + ' selecionados';
+        if (bulkSum) {
+          var formatted = (sum < 0 ? '-R$ ' : '+R$ ') + Math.abs(sum).toFixed(2).replace('.', ',');
+          bulkSum.dataset.privacyValue = formatted;
+          bulkSum.textContent = hiddenMode ? 'R$ ••••' : formatted;
+          bulkSum.style.color = sum < 0 ? '#F87171' : '#10B981';
+        }
+      }
+      rowChecks.forEach(function (cb) { cb.addEventListener('change', updateBulk); });
+    })();
+  </script>
+
+
+</body></html>

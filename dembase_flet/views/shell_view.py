@@ -95,9 +95,10 @@ ROTA_ONDAS       = "/ondas"
 _NAV_ITEMS = [
 
     {"rota": ROTA_DASHBOARD,      "icone": ft.Icons.HOME_OUTLINED,            "icone_ativo": ft.Icons.HOME_ROUNDED,            "label": "Início"},
-    {"rota": ROTA_CAIXINHAS,      "icone": ft.Icons.INVENTORY_2_OUTLINED,     "icone_ativo": ft.Icons.INVENTORY_2_ROUNDED,     "label": "DemBoxes"},
-    {"rota": ROTA_ONDAS,          "icone": ft.Icons.WAVES_ROUNDED,            "icone_ativo": ft.Icons.WAVES_ROUNDED,           "label": "Plano de Ondas"},
     {"rota": ROTA_CONTAS_CARTOES, "icone": ft.Icons.CREDIT_CARD_OUTLINED,     "icone_ativo": ft.Icons.CREDIT_CARD_ROUNDED,     "label": "Contas & Cartões"},
+    {"rota": ROTA_CAIXINHAS,      "icone": ft.Icons.INVENTORY_2_OUTLINED,     "icone_ativo": ft.Icons.INVENTORY_2_ROUNDED,     "label": "DemBoxes"},
+    {"rota": ROTA_INVESTIMENTOS,  "icone": ft.Icons.TRENDING_UP_ROUNDED,      "icone_ativo": ft.Icons.TRENDING_UP_ROUNDED,     "label": "Investimentos"},
+    {"rota": ROTA_ONDAS,          "icone": ft.Icons.WAVES_ROUNDED,            "icone_ativo": ft.Icons.WAVES_ROUNDED,           "label": "Plano de Ondas"},
     {"rota": ROTA_ANALISES,       "icone": ft.Icons.CALENDAR_TODAY_OUTLINED,  "icone_ativo": ft.Icons.CALENDAR_TODAY_ROUNDED,  "label": "Análises"},
     {"rota": ROTA_RELATORIOS,     "icone": ft.Icons.BAR_CHART_ROUNDED,        "icone_ativo": ft.Icons.BAR_CHART_ROUNDED,       "label": "Relatórios"},
 
@@ -115,7 +116,8 @@ _TITULOS_ROTAS_DESKTOP: dict[str, str] = {
     ROTA_RELATORIOS:     "Relatórios & Auditoria",
     ROTA_CONFIG:         "Configurações",
     ROTA_CATEGORIAS:     "Categorias",
-    ROTA_INVESTIMENTOS:  "Meu Cofre",
+    ROTA_INVESTIMENTOS:  "Investimentos",
+    "/cofre":            "Investimentos",
     "/notificacoes":     "Notificações",
     "/voz":              "Lançamento por Voz",
 }
@@ -1796,6 +1798,12 @@ def criar_shell(
                     rota_ativa in (ROTA_ANALISES, ROTA_CALENDARIO)
                     or efetiva.startswith(ROTA_ANALISES)
                     or efetiva.startswith(ROTA_CALENDARIO)
+                )
+            if rota_item == ROTA_INVESTIMENTOS:
+                return (
+                    rota_ativa in (ROTA_INVESTIMENTOS, "/cofre")
+                    or efetiva in (ROTA_INVESTIMENTOS, "/cofre")
+                    or efetiva.startswith(ROTA_INVESTIMENTOS + "/")
                 )
             return rota_ativa == rota_item or efetiva.startswith(rota_item + "/")
 

@@ -1,0 +1,550 @@
+<!DOCTYPE html><html lang="pt-BR"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DemBase Finanças — Configurações — Aparência &amp; Início (Light)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#10B981',
+        'on-primary': '#052E1E',
+        'primary-container': '#0E2923',
+        'on-primary-container': '#34D399',
+        'secondary': '#F59E0B',
+        'on-secondary': '#1F1402',
+        'secondary-container': '#2A1F0D',
+        'on-secondary-container': '#FBBF24',
+        'error': '#EF4444',
+        'on-error': '#1F0505',
+        'error-container': '#2B1418',
+        'on-error-container': '#F87171',
+        'surface': '#0B0F17',
+        'on-surface': '#F3F4F6',
+        'surface-container': '#141B26',
+        'surface-container-high': '#1C2534',
+        'on-surface-variant': '#9CA3AF',
+        'outline': '#222D3D',
+        'outline-variant': '#2E3B4E',
+        'pot-blue': '#3B82F6',
+        'pot-purple': '#A855F7',
+        'pot-cyan': '#06B6D4',
+        'pot-indigo': '#6366F1',
+        'pot-pink': '#EC4899',
+        'light-primary': '#059669',
+        'light-on-primary': '#02211A',
+        'light-primary-container': '#ECFDF5',
+        'light-on-primary-container': '#065F46',
+        'light-secondary': '#D97706',
+        'light-on-secondary': '#271400',
+        'light-secondary-container': '#FEF3C7',
+        'light-on-secondary-container': '#92400E',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-surface': '#F4F6F9',
+        'light-on-surface': '#0F172A',
+        'light-surface-container': '#FFFFFF',
+        'light-surface-container-high': '#F1F5F9',
+        'light-on-surface-variant': '#637289',
+        'light-outline': '#E5E7EB',
+        'light-outline-variant': '#CBD5E1',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '16px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'carousel-slide': '220ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'carousel-slide': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'carousel-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-[#F4F6F9] text-[#0F172A] font-body antialiased selection:bg-[#10B981]/20 selection:text-[#0F172A]">
+  <div class="min-h-[1024px] flex bg-[#F4F6F9]" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- 1. SIDEBAR ESQUERDA FIXA -->
+    <aside id="desktop-sidebar" aria-label="Navegação principal" class="w-56 shrink-0 bg-[#FFFFFF] border-r border-[#E2E8F0] flex flex-col justify-between p-gutter-lg sticky top-0 min-h-[1024px]" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col gap-gutter-xl">
+        <!-- Logo Oficial DemBase -->
+        <div class="flex items-center gap-gutter-md px-2 pt-1">
+          <div class="w-9 h-9 rounded-md bg-[#10B981] flex items-center justify-center shrink-0">
+            <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" aria-hidden="true">
+              <path d="M5 14.5L11.5 8L14.5 11L8 17.5H5V14.5Z" fill="#FFFFFF"></path>
+              <path d="M11 17.5L19 9.5V14.5L15.5 18H11V17.5Z" fill="#FFFFFF"></path>
+            </svg>
+          </div>
+          <span data-design-text-token="headline-md" class="sidebar-label font-headline text-headline-md text-[#0F172A]">DemBase</span>
+        </div>
+
+        <!-- Menu Principal -->
+        <nav class="flex flex-col gap-1" aria-label="Menu do painel">
+          <a href="../dashboard-desktop-light/DashboardDesktopLight.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">home</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Início</span>
+          </a>
+
+          <a href="../demboxes-desktop-light/DemBoxesDesktopLight.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">inventory_2</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">DemBoxes</span>
+          </a>
+
+          <a href="../plano-ondas-desktop-light/PlanoOndasDesktopLight.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">waves</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Plano de Ondas</span>
+          </a>
+
+          <a href="../contas-cartoes-tinted-light/ContasCartoesTintedLight.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">credit_card</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Contas &amp; Cartões</span>
+          </a>
+
+          <a href="../analises-desktop-light/AnalisesDesktopLight.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">calendar_today</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Análises</span>
+          </a>
+
+          <a href="../relatorios-desktop-light/RelatoriosDesktopLight.html" class="flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">bar_chart</span>
+            <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Relatórios</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Rodapé da Sidebar (Configurações ATIVO) -->
+      <div class="flex flex-col gap-1 pt-gutter-md border-t border-[#E2E8F0]">
+        <a href="#configuracoes" aria-current="page" class="flex items-center gap-gutter-md rounded-md bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] px-3 py-2 transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">settings</span>
+          <span data-design-text-token="label-lg" class="sidebar-label font-label text-label-lg">Configurações</span>
+        </a>
+
+        <button type="button" class="flex items-center gap-gutter-md rounded-md px-3 py-2 text-[#B91C1C] hover:bg-[#FEF2F2] transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">logout</span>
+          <span data-design-text-token="body-md" class="sidebar-label font-body text-body-md">Sair</span>
+        </button>
+
+        <button id="collapse-sidebar" type="button" class="mt-1 flex items-center gap-gutter-md rounded-md px-3 py-2 text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+          <span id="collapse-icon" class="material-symbols-outlined text-headline-md" aria-hidden="true">chevron_left</span>
+          <span data-design-text-token="label-md" class="sidebar-label font-label text-label-md">Recolher menu</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- ÁREA PRINCIPAL -->
+    <div class="flex-1 min-w-0 flex flex-col">
+
+      <!-- 2. TOP HEADER BAR (Sem seletor de mês global) -->
+      <header class="sticky top-0 z-20 bg-[#FFFFFF]/95 border-b border-[#E2E8F0] px-gutter-xl py-gutter-lg flex items-center justify-between gap-gutter-lg">
+        <div class="flex flex-col">
+          <h1 data-design-text-token="headline-md" class="font-headline text-headline-md text-[#0F172A]">Configurações</h1>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569]">Metas dos 6 potes, categorias, aparência e preferências da conta</span>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm">
+          <!-- Workspace dropdown -->
+          <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-1.5 rounded-full bg-[#FFFFFF] shadow-[0_1px_2px_rgba(15,23,42,0.04)] border border-[#E2E8F0] px-3 py-1.5 text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md text-[#047857]" aria-hidden="true">home</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md whitespace-nowrap">Casa (Todos)</span>
+            <span class="material-symbols-outlined text-title-md text-[#475569]" aria-hidden="true">expand_more</span>
+          </button>
+
+          <!-- Olhinho privacidade -->
+          <button id="desktop-privacy-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Ocultar ou exibir valores" class="inline-flex items-center justify-center w-9 h-9 rounded-md bg-[#FFFFFF] shadow-[0_1px_2px_rgba(15,23,42,0.04)] border border-[#E2E8F0] text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span id="desktop-privacy-icon" class="material-symbols-outlined text-headline-md" aria-hidden="true">visibility</span>
+          </button>
+
+          <!-- Tema Lua (Light Mode ativo) -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Alternar para modo escuro" class="inline-flex items-center justify-center w-9 h-9 rounded-md bg-[#FFFFFF] shadow-[0_1px_2px_rgba(15,23,42,0.04)] border border-[#E2E8F0] text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">dark_mode</span>
+          </button>
+
+          <!-- Sininho com badge "2" -->
+          <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Notificações, 2 não lidas" class="relative inline-flex items-center justify-center w-9 h-9 rounded-md bg-[#FFFFFF] shadow-[0_1px_2px_rgba(15,23,42,0.04)] border border-[#E2E8F0] text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">notifications</span>
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" aria-hidden="true" class="absolute -top-1 -right-1 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-[#F59E0B] text-[#0F172A] font-label text-label-sm tabular-nums">
+              <span data-design-text-token="label-sm">2</span>
+            </span>
+          </button>
+
+          <!-- Microfone -->
+          <a href="../lancamento-voz/LancamentoVoz.html" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" aria-label="Lançamento por voz" class="inline-flex items-center justify-center w-9 h-9 rounded-md bg-[#FFFFFF] shadow-[0_1px_2px_rgba(15,23,42,0.04)] border border-[#E2E8F0] text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-headline-md" aria-hidden="true">mic</span>
+          </a>
+
+          <!-- Botão primário + Novo -->
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center gap-1.5 rounded-md bg-[#047857] hover:bg-[#065F46] text-[#FFFFFF] px-4 py-2 transition-colors duration-state-change ease-state-change whitespace-nowrap shadow-[0_1px_2px_rgba(4,120,87,0.2)]">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">add</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Novo</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- CONTEÚDO PRINCIPAL: RAIL INTERNO + APARÊNCIA & INÍCIO -->
+      <main class="flex-1 px-gutter-xl py-gutter-xl">
+        <div class="grid grid-cols-12 gap-gutter-xl items-start">
+
+          <!-- RAIL INTERNO DE CONFIGURAÇÕES (Aparência & Início ATIVO) -->
+          <aside class="col-span-3 flex flex-col gap-gutter-lg sticky top-24">
+            <nav aria-label="Seções de configurações" class="bg-[#FFFFFF] border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-lg p-gutter-md flex flex-col gap-1.5">
+              <a href="../configuracoes-metas-light/ConfiguracoesMetasLight.html" class="w-full flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-left text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] border border-transparent transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-title-md shrink-0" aria-hidden="true">donut_large</span>
+                <div class="flex flex-col min-w-0">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg whitespace-nowrap">Metas (6 Potes)</span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#64748B] truncate">Motor dinâmico mensal</span>
+                </div>
+              </a>
+
+              <a href="../configuracoes-categorias-light/ConfiguracoesCategoriasLight.html" class="w-full flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-left text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] border border-transparent transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-title-md shrink-0" aria-hidden="true">account_tree</span>
+                <div class="flex flex-col min-w-0">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg whitespace-nowrap">Categorias</span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#64748B] truncate">Árvore e subcategorias</span>
+                </div>
+              </a>
+
+              <a href="#aparencia" aria-current="page" class="w-full flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-left bg-[#ECFDF5] text-[#047857] border border-[#A7F3D0] transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-title-md shrink-0" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">palette</span>
+                <div class="flex flex-col min-w-0">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg whitespace-nowrap">Aparência &amp; Início</span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#047857] truncate">Tema e gráficos da Home</span>
+                </div>
+              </a>
+
+              <button type="button" class="w-full flex items-center gap-gutter-md rounded-md px-3 py-2.5 text-left text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] border border-transparent transition-colors duration-state-change ease-state-change">
+                <span class="material-symbols-outlined text-title-md shrink-0" aria-hidden="true">manage_accounts</span>
+                <div class="flex flex-col min-w-0">
+                  <span data-design-text-token="label-lg" class="font-label text-label-lg whitespace-nowrap">Conta &amp; Sistema</span>
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#64748B] truncate">Perfil e modo vitrine</span>
+                </div>
+              </button>
+            </nav>
+
+            <!-- Resumo Rápido no Rail -->
+            <div class="bg-[#FFFFFF] border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-lg p-gutter-lg flex flex-col gap-gutter-md">
+              <div class="flex items-center justify-between gap-2">
+                <span data-design-text-token="label-md" class="font-label text-label-md text-[#475569]">Resumo · Dez/2026</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-[#047857] bg-[#ECFDF5] border border-[#A7F3D0] px-2 py-0.5 rounded-full whitespace-nowrap">Motor Ativo</span>
+              </div>
+              <div class="flex flex-col gap-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569]">Receita base</span>
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-[#0F172A] tabular-nums whitespace-nowrap">R$ 4.057,08</span>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569]">Compromissos</span>
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-[#0F172A] tabular-nums whitespace-nowrap">67,9%</span>
+                </div>
+                <div class="flex items-center justify-between gap-2">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569]">Caixa Livre</span>
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-[#0E7490] tabular-nums whitespace-nowrap">R$ 1.300,77</span>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          <!-- ÁREA PRINCIPAL: APARÊNCIA & INÍCIO (2 CARDS EMPILHADOS) -->
+          <div class="col-span-9 flex flex-col gap-gutter-xl min-w-0">
+
+            <!-- CARD 1: APARÊNCIA & TEMA -->
+            <section class="bg-[#FFFFFF] border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-lg p-gutter-xl flex flex-col gap-gutter-lg">
+              <div class="flex items-center justify-between gap-gutter-md flex-wrap">
+                <div class="flex items-center gap-gutter-md">
+                  <div class="w-10 h-10 rounded-md bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] flex items-center justify-center shrink-0">
+                    <span class="material-symbols-outlined text-headline-md" aria-hidden="true">palette</span>
+                  </div>
+                  <div class="flex flex-col">
+                    <h2 data-design-text-token="title-md" class="font-title text-title-md text-[#0F172A]">Aparência &amp; Tema</h2>
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569]">Escolha como o DemBase deve se apresentar</span>
+                  </div>
+                </div>
+                <span id="theme-status-badge" data-design-text-token="label-sm" class="font-label text-label-sm bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] px-3 py-1 rounded-full whitespace-nowrap">Modo Claro ativo</span>
+              </div>
+
+              <div class="grid grid-cols-3 gap-gutter-md">
+                <!-- Acompanhar Sistema -->
+                <button type="button" data-theme-card="sistema" data-status-label="Acompanhar Sistema ativo" class="theme-card rounded-md bg-[#F8FAFC] border border-[#E2E8F0] p-gutter-lg text-left flex flex-col gap-3 hover:border-[#CBD5E1] transition-colors">
+                  <div class="flex items-center justify-between w-full">
+                    <span class="theme-icon-box w-9 h-9 rounded-sm bg-[#FFFFFF] border border-[#E2E8F0] flex items-center justify-center text-[#475569]">
+                      <span class="material-symbols-outlined text-title-md" aria-hidden="true">brightness_auto</span>
+                    </span>
+                    <span class="theme-check w-5 h-5 rounded-full border border-[#CBD5E1] bg-[#FFFFFF] flex items-center justify-center"></span>
+                  </div>
+                  <div class="flex flex-col gap-0.5">
+                    <span data-design-text-token="title-sm" class="font-title text-title-sm text-[#0F172A]">Acompanhar Sistema</span>
+                    <span data-design-text-token="body-sm" class="theme-subtitle font-body text-body-sm text-[#64748B]">Ajusta ao aparelho</span>
+                  </div>
+                </button>
+
+                <!-- Modo Escuro -->
+                <button type="button" data-theme-card="escuro" data-status-label="Modo Escuro ativo" class="theme-card rounded-md bg-[#F8FAFC] border border-[#E2E8F0] p-gutter-lg text-left flex flex-col gap-3 hover:border-[#CBD5E1] transition-colors">
+                  <div class="flex items-center justify-between w-full">
+                    <span class="theme-icon-box w-9 h-9 rounded-sm bg-[#FFFFFF] border border-[#E2E8F0] flex items-center justify-center text-[#475569]">
+                      <span class="material-symbols-outlined text-title-md" aria-hidden="true">dark_mode</span>
+                    </span>
+                    <span class="theme-check w-5 h-5 rounded-full border border-[#CBD5E1] bg-[#FFFFFF] flex items-center justify-center"></span>
+                  </div>
+                  <div class="flex flex-col gap-0.5">
+                    <span data-design-text-token="title-sm" class="font-title text-title-sm text-[#0F172A]">Modo Escuro</span>
+                    <span data-design-text-token="body-sm" class="theme-subtitle font-body text-body-sm text-[#64748B]">Visual noturno confortável</span>
+                  </div>
+                </button>
+
+                <!-- Modo Claro (SELECIONADO) -->
+                <button type="button" data-theme-card="claro" data-status-label="Modo Claro ativo" class="theme-card rounded-md bg-[#ECFDF5] border border-[#10B981] p-gutter-lg text-left flex flex-col gap-3 transition-colors">
+                  <div class="flex items-center justify-between w-full">
+                    <span class="theme-icon-box w-9 h-9 rounded-sm bg-[#D1FAE5] flex items-center justify-center text-[#047857]">
+                      <span class="material-symbols-outlined text-title-md" aria-hidden="true">light_mode</span>
+                    </span>
+                    <span class="theme-check w-5 h-5 rounded-full bg-[#047857] text-[#FFFFFF] flex items-center justify-center">
+                      <span class="material-symbols-outlined text-label-sm" aria-hidden="true">check</span>
+                    </span>
+                  </div>
+                  <div class="flex flex-col gap-0.5">
+                    <span data-design-text-token="title-sm" class="font-title text-title-sm text-[#0F172A]">Modo Claro</span>
+                    <span data-design-text-token="body-sm" class="theme-subtitle font-body text-body-sm text-[#047857]">Para ambientes iluminados</span>
+                  </div>
+                </button>
+              </div>
+            </section>
+
+            <!-- CARD 2: WIDGETS DA TELA INICIAL (DASHBOARD) -->
+            <section class="bg-[#FFFFFF] border border-[#E2E8F0] shadow-[0_1px_2px_rgba(15,23,42,0.04)] rounded-lg p-gutter-xl flex flex-col gap-gutter-lg">
+              <div class="flex items-center justify-between gap-gutter-md flex-wrap">
+                <div class="flex items-center gap-gutter-md">
+                  <div class="w-10 h-10 rounded-md bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] flex items-center justify-center shrink-0">
+                    <span class="material-symbols-outlined text-headline-md" aria-hidden="true">dashboard_customize</span>
+                  </div>
+                  <div class="flex flex-col">
+                    <h2 data-design-text-token="title-md" class="font-title text-title-md text-[#0F172A]">Widgets da Tela Inicial</h2>
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569]">Escolha quais blocos aparecem no seu Início</span>
+                  </div>
+                </div>
+                <span id="widgets-count-badge" data-design-text-token="label-md" class="font-label text-label-md bg-[#F1F5F9] border border-[#E2E8F0] text-[#475569] px-3 py-1 rounded-full tabular-nums whitespace-nowrap">5 de 5 ativos</span>
+              </div>
+
+              <!-- Grid 2 Colunas de Toggle Cards -->
+              <div class="grid grid-cols-2 gap-gutter-md">
+                <!-- Meus DemBoxes -->
+                <div class="rounded-md bg-[#F8FAFC] border border-[#E2E8F0] p-gutter-lg flex items-center justify-between gap-gutter-md">
+                  <div class="flex items-center gap-gutter-md min-w-0">
+                    <span class="w-9 h-9 rounded-sm bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] flex items-center justify-center shrink-0">
+                      <span class="material-symbols-outlined text-title-md" aria-hidden="true">inventory_2</span>
+                    </span>
+                    <div class="flex flex-col min-w-0">
+                      <span data-design-text-token="title-sm" class="font-title text-title-sm text-[#0F172A]">Meus DemBoxes</span>
+                      <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#64748B]">Provisões do mês, quitação e vínculo aos 6 Potes</span>
+                    </div>
+                  </div>
+                  <button type="button" role="switch" aria-checked="true" aria-label="Ativar Meus DemBoxes" class="widget-toggle w-11 h-6 rounded-full bg-[#10B981] p-0.5 flex items-center justify-end shrink-0 transition-colors">
+                    <span class="w-5 h-5 rounded-full bg-[#FFFFFF] shadow-sm"></span>
+                  </button>
+                </div>
+
+                <!-- Despesas por Categoria -->
+                <div class="rounded-md bg-[#F8FAFC] border border-[#E2E8F0] p-gutter-lg flex items-center justify-between gap-gutter-md">
+                  <div class="flex items-center gap-gutter-md min-w-0">
+                    <span class="w-9 h-9 rounded-sm bg-[#FEE2E2] border border-[#FECACA] text-[#B91C1C] flex items-center justify-center shrink-0">
+                      <span class="material-symbols-outlined text-title-md" aria-hidden="true">donut_large</span>
+                    </span>
+                    <div class="flex flex-col min-w-0">
+                      <span data-design-text-token="title-sm" class="font-title text-title-sm text-[#0F172A]">Despesas por Categoria</span>
+                      <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#64748B]">Diagnóstico visual clicável por categoria</span>
+                    </div>
+                  </div>
+                  <button type="button" role="switch" aria-checked="true" aria-label="Ativar Despesas por Categoria" class="widget-toggle w-11 h-6 rounded-full bg-[#10B981] p-0.5 flex items-center justify-end shrink-0 transition-colors">
+                    <span class="w-5 h-5 rounded-full bg-[#FFFFFF] shadow-sm"></span>
+                  </button>
+                </div>
+
+                <!-- Ritmo Diário no Período -->
+                <div class="rounded-md bg-[#F8FAFC] border border-[#E2E8F0] p-gutter-lg flex items-center justify-between gap-gutter-md">
+                  <div class="flex items-center gap-gutter-md min-w-0">
+                    <span class="w-9 h-9 rounded-sm bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] flex items-center justify-center shrink-0">
+                      <span class="material-symbols-outlined text-title-md" aria-hidden="true">bar_chart</span>
+                    </span>
+                    <div class="flex flex-col min-w-0">
+                      <span data-design-text-token="title-sm" class="font-title text-title-sm text-[#0F172A]">Ritmo Diário no Período</span>
+                      <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#64748B]">Barras diárias clicáveis para filtrar lançamentos</span>
+                    </div>
+                  </div>
+                  <button type="button" role="switch" aria-checked="true" aria-label="Ativar Ritmo Diário no Período" class="widget-toggle w-11 h-6 rounded-full bg-[#10B981] p-0.5 flex items-center justify-end shrink-0 transition-colors">
+                    <span class="w-5 h-5 rounded-full bg-[#FFFFFF] shadow-sm"></span>
+                  </button>
+                </div>
+
+                <!-- Evolução Mensal (6 Meses) -->
+                <div class="rounded-md bg-[#F8FAFC] border border-[#E2E8F0] p-gutter-lg flex items-center justify-between gap-gutter-md">
+                  <div class="flex items-center gap-gutter-md min-w-0">
+                    <span class="w-9 h-9 rounded-sm bg-[#F5F3FF] border border-[#DDD6FE] text-[#6D28D9] flex items-center justify-center shrink-0">
+                      <span class="material-symbols-outlined text-title-md" aria-hidden="true">stacked_bar_chart</span>
+                    </span>
+                    <div class="flex flex-col min-w-0">
+                      <span data-design-text-token="title-sm" class="font-title text-title-sm text-[#0F172A]">Evolução Mensal (6 Meses)</span>
+                      <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#64748B]">Histórico comparativo dos últimos meses</span>
+                    </div>
+                  </div>
+                  <button type="button" role="switch" aria-checked="true" aria-label="Ativar Evolução Mensal" class="widget-toggle w-11 h-6 rounded-full bg-[#10B981] p-0.5 flex items-center justify-end shrink-0 transition-colors">
+                    <span class="w-5 h-5 rounded-full bg-[#FFFFFF] shadow-sm"></span>
+                  </button>
+                </div>
+
+                <!-- Fontes de Receita -->
+                <div class="rounded-md bg-[#F8FAFC] border border-[#E2E8F0] p-gutter-lg flex items-center justify-between gap-gutter-md">
+                  <div class="flex items-center gap-gutter-md min-w-0">
+                    <span class="w-9 h-9 rounded-sm bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] flex items-center justify-center shrink-0">
+                      <span class="material-symbols-outlined text-title-md" aria-hidden="true">trending_up</span>
+                    </span>
+                    <div class="flex flex-col min-w-0">
+                      <span data-design-text-token="title-sm" class="font-title text-title-sm text-[#0F172A]">Fontes de Receita</span>
+                      <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#64748B]">Acompanhe a origem das suas entradas no mês</span>
+                    </div>
+                  </div>
+                  <button type="button" role="switch" aria-checked="true" aria-label="Ativar Fontes de Receita" class="widget-toggle w-11 h-6 rounded-full bg-[#10B981] p-0.5 flex items-center justify-end shrink-0 transition-colors">
+                    <span class="w-5 h-5 rounded-full bg-[#FFFFFF] shadow-sm"></span>
+                  </button>
+                </div>
+              </div>
+            </section>
+
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const themeCards = document.querySelectorAll('.theme-card');
+      const statusBadge = document.getElementById('theme-status-badge');
+
+      themeCards.forEach((card) => {
+        card.addEventListener('click', () => {
+          themeCards.forEach((c) => {
+            c.classList.remove('bg-[#ECFDF5]', 'border-[#10B981]');
+            c.classList.add('bg-[#F8FAFC]', 'border-[#E2E8F0]');
+            const iconBox = c.querySelector('.theme-icon-box');
+            if (iconBox) {
+              iconBox.className = 'theme-icon-box w-9 h-9 rounded-sm bg-[#FFFFFF] border border-[#E2E8F0] flex items-center justify-center text-[#475569]';
+            }
+            const chk = c.querySelector('.theme-check');
+            if (chk) {
+              chk.className = 'theme-check w-5 h-5 rounded-full border border-[#CBD5E1] bg-[#FFFFFF] flex items-center justify-center';
+              chk.innerHTML = '';
+            }
+            const sub = c.querySelector('.theme-subtitle');
+            if (sub) {
+              sub.classList.remove('text-[#047857]');
+              sub.classList.add('text-[#64748B]');
+            }
+          });
+
+          card.classList.remove('bg-[#F8FAFC]', 'border-[#E2E8F0]');
+          card.classList.add('bg-[#ECFDF5]', 'border-[#10B981]');
+          const iconBox = card.querySelector('.theme-icon-box');
+          if (iconBox) {
+            iconBox.className = 'theme-icon-box w-9 h-9 rounded-sm bg-[#D1FAE5] flex items-center justify-center text-[#047857]';
+          }
+          const chk = card.querySelector('.theme-check');
+          if (chk) {
+            chk.className = 'theme-check w-5 h-5 rounded-full bg-[#047857] text-[#FFFFFF] flex items-center justify-center';
+            chk.innerHTML = '<span class="material-symbols-outlined text-label-sm" aria-hidden="true">check</span>';
+          }
+          const sub = card.querySelector('.theme-subtitle');
+          if (sub) {
+            sub.classList.remove('text-[#64748B]');
+            sub.classList.add('text-[#047857]');
+          }
+          if (statusBadge) {
+            statusBadge.textContent = card.getAttribute('data-status-label') || 'Modo Claro ativo';
+          }
+        });
+      });
+
+      const toggles = document.querySelectorAll('.widget-toggle');
+      const countBadge = document.getElementById('widgets-count-badge');
+
+      toggles.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const checked = btn.getAttribute('aria-checked') === 'true';
+          const next = !checked;
+          btn.setAttribute('aria-checked', String(next));
+          btn.classList.toggle('bg-[#10B981]', next);
+          btn.classList.toggle('justify-end', next);
+          btn.classList.toggle('bg-[#CBD5E1]', !next);
+          btn.classList.toggle('justify-start', !next);
+
+          if (countBadge) {
+            const activeCount = Array.from(toggles).filter((t) => t.getAttribute('aria-checked') === 'true').length;
+            countBadge.textContent = `${activeCount} de ${toggles.length} ativos`;
+          }
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

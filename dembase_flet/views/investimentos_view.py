@@ -30,12 +30,15 @@ from core.constants import (
     parse_moeda_seguro,
     formatar_data_br,
     MESES_NOMES,
+    session_get,
 )
 from core.responsive import is_mobile
-from views.shell_view import criar_shell
+from core.storage import obter_modo_privacidade
+from views.shell_view import criar_shell, is_mobile_contas_cartoes
 from views.widgets.clickable_card import kpi_clicavel
 from views.widgets.custom_date_picker import abrir_seletor_data_modal
 from views.widgets.date_picker_field import DatePickerField
+from views.widgets.investimentos_desktop import construir_investimentos_desktop
 import services.supabase_client as db
 
 ROTA_INVESTIMENTOS = "/investimentos"
@@ -49,12 +52,50 @@ COR_RESGATE   = "#F59E0B"     # Âmbar (Resgates)
 COR_RENDA_PAS = "#06B6D4"     # Ciano Luminoso (Máquina de Renda Passiva)
 
 
+def _eh_tema_escuro_investimentos(page: ft.Page | None) -> bool:
+    """Resolve Dark/Light Mode isoladamente para a sessão (e mocks com theme_mode)."""
+    if page is not None:
+        pref_sess = session_get(page, "preferencia_tema", None)
+        if pref_sess == "light":
+            return False
+        if pref_sess == "dark":
+            return True
+        tm = getattr(page, "theme_mode", None)
+        if tm == ft.ThemeMode.LIGHT or str(tm).strip().lower() == "light":
+            return False
+        if tm == ft.ThemeMode.DARK or str(tm).strip().lower() == "dark":
+            return True
+    return bool(T.obter_tokens_tema(page).get("IS_DARK", True))
+
+
+def _invalidar_caches_investimentos() -> None:
+    """Invalida caches de sessão/RAM após qualquer mutação de investimentos."""
+    fn_inv = getattr(db, "invalidar_cache", None)
+    if not callable(fn_inv):
+        return
+    for chave in ("cofres_investimento", "dashboard", "contas", "potes", "lancamentos"):
+        try:
+            fn_inv(chave)
+        except Exception:
+            pass
+    try:
+        fn_user = getattr(db, "usuario_atual", None)
+        u_atual = fn_user() if callable(fn_user) else None
+        if u_atual is not None and getattr(u_atual, "id", None):
+            fn_inv(f"cofres_investimento_{u_atual.id}")
+    except Exception:
+        pass
+
+
 def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
     mobile = is_mobile(page)
+    eh_desktop = not is_mobile_contas_cartoes(page)
+    desktop_ctrl_ref: list = [None]
 
     # Estado local mutável para reatividade imediata
     estado: dict = {
         "resumo": {},
+        "cobertura": {},
         "cofres": [],
         "carregando": True,
         "filtro_cofre_id": None,
@@ -140,13 +181,16 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
         eh_loop_ativo = isinstance(loop_check, asyncio.AbstractEventLoop) and loop_check.is_running() and hasattr(page, "run_task")
 
         if eh_loop_ativo:
+            _tok_nav = nav_guard.capturar(page)
             spinner.visible = True
+            estado["carregando"] = True
+            if desktop_ctrl_ref[0] is not None:
+                desktop_ctrl_ref[0].set_loading(True, atualizar_ui=True)
             try:
-                page.update()
+                if nav_guard.vigente(page, _tok_nav):
+                    page.update()
             except Exception:
                 pass
-
-            _tok_nav = nav_guard.capturar(page)
 
             async def _carregar_inv_async():
                 try:
@@ -159,38 +203,47 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                         return  # R8: resposta atrasada de tela anterior
                     dados = res[0] if not isinstance(res[0], Exception) else {}
                     cob = res[1] if not isinstance(res[1], Exception) else {}
-                    estado["resumo"] = dados
+                    estado["resumo"] = dados if isinstance(dados, dict) else {}
                     estado["cobertura"] = cob if isinstance(cob, dict) else {}
-                    estado["cofres"] = dados.get("cofres", [])
+                    estado["cofres"] = estado["resumo"].get("cofres", [])
                     _renderizar_tudo()
                 except Exception as ex:
+                    if not nav_guard.vigente(page, _tok_nav):
+                        return
                     print(f"[ERRO] carregar_dados investimentos: {ex}")
                     mostrar_feedback(page, f"Erro ao carregar investimentos: {ex}", "erro")
                 finally:
                     spinner.visible = False
                     estado["carregando"] = False
-                    try:
-                        page.update()
-                    except Exception:
-                        pass
+                    if nav_guard.vigente(page, _tok_nav):
+                        if desktop_ctrl_ref[0] is not None and desktop_ctrl_ref[0].carregando:
+                            desktop_ctrl_ref[0].set_loading(False, atualizar_ui=True)
+                        try:
+                            page.update()
+                        except Exception:
+                            pass
 
             page.run_task(_carregar_inv_async)
             return
 
+        _tok_sync = nav_guard.capturar(page)
         spinner.visible = True
+        estado["carregando"] = True
         try:
-            page.update()
+            if nav_guard.vigente(page, _tok_sync):
+                page.update()
         except Exception:
             pass
         try:
             dados = db.obter_resumo_investimentos_patrimonio(forcar_atualizacao=forcar)
-            estado["resumo"] = dados
+            estado["resumo"] = dados if isinstance(dados, dict) else {}
             try:
-                estado["cobertura"] = db.obter_cobertura_reserva(d_ini, d_fim)
+                cob = db.obter_cobertura_reserva(d_ini, d_fim)
+                estado["cobertura"] = cob if isinstance(cob, dict) else {}
             except Exception as ex_cob:
                 print(f"[InvestimentosView] Aviso ao carregar cobertura da reserva: {ex_cob}")
                 estado["cobertura"] = {}
-            estado["cofres"] = dados.get("cofres", [])
+            estado["cofres"] = estado["resumo"].get("cofres", [])
             _renderizar_tudo()
         except Exception as ex:
             print(f"[ERRO] carregar_dados investimentos: {ex}")
@@ -198,13 +251,26 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
         finally:
             spinner.visible = False
             estado["carregando"] = False
-            try:
-                page.update()
-            except Exception:
-                pass
+            if nav_guard.vigente(page, _tok_sync):
+                if desktop_ctrl_ref[0] is not None and desktop_ctrl_ref[0].carregando:
+                    desktop_ctrl_ref[0].set_loading(False, atualizar_ui=True)
+                try:
+                    page.update()
+                except Exception:
+                    pass
 
     def _renderizar_tudo():
         res = estado.get("resumo") or {}
+        if desktop_ctrl_ref[0] is not None:
+            desktop_ctrl_ref[0].set_data(
+                res,
+                estado.get("cobertura") or {},
+                is_dark=_eh_tema_escuro_investimentos(page),
+                ocultar_valores=bool(obter_modo_privacidade(page)),
+                carregando=False,
+                atualizar_ui=True,
+            )
+            return
         patr = float(res.get("patrimonio_total", 0.0) or 0.0)
         suor = float(res.get("total_aportado_liquido", 0.0) or 0.0)
         juros = float(res.get("total_rendimentos", 0.0) or 0.0)
@@ -945,6 +1011,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
             fechar_dialogo(page, dlg)
             try:
                 db.excluir_movimentacao_cofre(mov_id)
+                _invalidar_caches_investimentos()
                 mostrar_feedback(page, "Movimentação excluída e saldos recalculados!", "sucesso")
                 carregar_dados(forcar=True)
             except Exception as ex:
@@ -964,6 +1031,8 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
     # ── MODAL DE NOVO APORTE ──────────────────────────────────────────────────
     def _abrir_modal_aporte(cofre_alvo: dict | None = None, valor_predefinido: float = 0.0):
         cofres = estado.get("cofres", [])
+        if not cofres and isinstance(cofre_alvo, dict):
+            cofres = [cofre_alvo]
         if not cofres:
             mostrar_feedback(page, "Nenhum cofre disponível.", "alerta")
             return
@@ -1128,6 +1197,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                     pote_id=dropdown_pote.value if sw_debitar_conta.value else None,
                     competencia_mes=comp_sel,
                 )
+                _invalidar_caches_investimentos()
                 mostrar_feedback(page, f"Aporte de {formatar_moeda(val)} registrado com sucesso!", "sucesso")
                 carregar_dados(forcar=True)
             except Exception as ex:
@@ -1369,6 +1439,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                     )
                     mostrar_feedback(page, f"Rendimento de {formatar_moeda(v_rend)} registrado com sucesso!", "sucesso")
 
+                _invalidar_caches_investimentos()
                 carregar_dados(forcar=True)
             except Exception as ex:
                 mostrar_feedback(page, f"Erro ao registrar rendimento: {ex}", "erro")
@@ -1469,6 +1540,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                     conta_destino_id=dropdown_conta_resg.value if sw_creditar_conta.value else None,
                     lancar_no_extrato=sw_creditar_conta.value,
                 )
+                _invalidar_caches_investimentos()
                 mostrar_feedback(page, f"Resgate de {formatar_moeda(val)} realizado com sucesso!", "sucesso")
                 carregar_dados(forcar=True)
             except Exception as ex:
@@ -1529,6 +1601,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
             fechar_dialogo(page, dlg)
             try:
                 db.atualizar_cofre_investimento(cid, {"meta_valor": n_meta})
+                _invalidar_caches_investimentos()
                 mostrar_feedback(page, f"Meta atualizada para {formatar_moeda(n_meta)}!", "sucesso")
                 carregar_dados(forcar=True)
             except Exception as ex:
@@ -1585,6 +1658,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
             fechar_dialogo(page, dlg)
             try:
                 db.salvar_config_taxa_cdi(val_cdi)
+                _invalidar_caches_investimentos()
                 mostrar_feedback(page, f"Taxa CDI definida em {val_cdi:.2f}% a.a.!", "sucesso")
                 carregar_dados(forcar=True)
             except Exception as ex:
@@ -1863,6 +1937,35 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
         ],
     )
 
+    # ── Montagem do Layout (Desktop >= 1024px vs Mobile < 1024px intacto) ─────
+    if eh_desktop:
+        desktop_ctrl = construir_investimentos_desktop(
+            page,
+            is_dark=_eh_tema_escuro_investimentos(page),
+            ocultar_valores=bool(obter_modo_privacidade(page)),
+            on_refresh=lambda *_: carregar_dados(forcar=True),
+            on_config_cdi=lambda *_: _abrir_modal_config_cdi(),
+            on_novo_aporte=lambda *_: _abrir_modal_aporte(),
+            on_editar_meta=lambda cf: _abrir_modal_editar_meta(cf),
+            on_aportar_cofre=lambda cf: _abrir_modal_aporte(cofre_alvo=cf),
+            on_rendimento_cofre=lambda cf: _abrir_modal_rendimento_duplo(cf),
+            on_resgatar_cofre=lambda cf: _abrir_modal_resgate(cf),
+            on_excluir_movimentacao=lambda mov_id: _confirmar_exclusao_movimentacao(mov_id),
+        )
+        desktop_ctrl_ref[0] = desktop_ctrl
+        conteudo_final: ft.Control = desktop_ctrl.root
+    else:
+        conteudo_final = conteudo_principal
+
+    def _on_privacy_change_inv(novo_oculto: bool | None = None):
+        if desktop_ctrl_ref[0] is not None:
+            oculto_val = (
+                bool(obter_modo_privacidade(page))
+                if novo_oculto is None
+                else bool(novo_oculto)
+            )
+            desktop_ctrl_ref[0].set_privacidade(oculto_val, atualizar_ui=True)
+
     # Carregamento inicial dos dados do cofre
     try:
         carregar_dados(forcar=False)
@@ -1873,12 +1976,52 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
         page=page,
         rota_ativa=ROTA_INVESTIMENTOS,
         titulo="Investimentos",
-        conteudo=conteudo_principal,
+        conteudo=conteudo_final,
         mostrar_voltar=False,
+        on_mes_ano_change=lambda *_: carregar_dados(forcar=True),
         on_periodo_change=lambda *_: carregar_dados(forcar=True),
-        on_lancamento_saved=lambda: carregar_dados(forcar=True),
-        on_perfil_change=lambda _: carregar_dados(forcar=True),
+        on_lancamento_saved=lambda *_: carregar_dados(forcar=True),
+        on_perfil_change=lambda *_: carregar_dados(forcar=True),
+        on_privacy_change=_on_privacy_change_inv if eh_desktop else None,
     )
+
+    # Alternância limpa Mobile (<1024px) <-> Desktop (>=1024px) em resize
+    _tok_view = nav_guard.capturar(page)
+    _prev_on_resize = getattr(page, "on_resize", None)
+
+    def _on_resize_investimentos(e=None) -> None:
+        if callable(_prev_on_resize):
+            try:
+                _prev_on_resize(e)
+            except Exception:
+                pass
+        if nav_guard.vigente(page, _tok_view) and ((not is_mobile_contas_cartoes(page)) != eh_desktop):
+            fn_reb = getattr(page, "_reconstruir_rota", None)
+            if callable(fn_reb):
+                try:
+                    fn_reb(forcar_rebuild=True)
+                except Exception:
+                    pass
+
+    try:
+        page.on_resize = _on_resize_investimentos
+    except Exception:
+        pass
+
+    if eh_desktop and desktop_ctrl_ref[0] is not None:
+        view._investimentos_desktop_controller = desktop_ctrl_ref[0]
+        view._investimentos_desktop_actions = {
+            "refresh": lambda *_: carregar_dados(forcar=True),
+            "config_cdi": _abrir_modal_config_cdi,
+            "novo_aporte": lambda *_: _abrir_modal_aporte(),
+            "editar_meta": _abrir_modal_editar_meta,
+            "aportar_cofre": lambda cf: _abrir_modal_aporte(cofre_alvo=cf),
+            "rendimento_cofre": _abrir_modal_rendimento_duplo,
+            "resgatar_cofre": _abrir_modal_resgate,
+            "excluir_movimentacao": _confirmar_exclusao_movimentacao,
+            "carregar_dados": carregar_dados,
+            "privacy": _on_privacy_change_inv,
+        }
     return view
 
 
