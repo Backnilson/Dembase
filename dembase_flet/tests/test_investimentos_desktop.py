@@ -1238,11 +1238,11 @@ class TestAntiRegressaoShellEMobile:
         assert getattr(view, "_investimentos_desktop_controller", None) is None
         assert getattr(view, "_investimentos_desktop_actions", None) is None
 
-        # Layout Mobile legado intacto
+        # Layout Mobile Stitch ativo (sem controlador Desktop)
         txts_view = " | ".join(_extrair_textos(view))
-        assert "MEUS ATIVOS NO COFRE" in txts_view
-        assert "CONQUISTAS E MARCOS PATRIMONIAIS" in txts_view
-        assert "HISTÓRICO RECENTE DE MOVIMENTAÇÕES" in txts_view
+        assert "Meus Ativos no Cofre" in txts_view
+        assert "Conquistas (" in txts_view
+        assert "Histórico Recente" in txts_view
         assert _encontrar_por_data(view, "inv_desktop_root") is None
 
         # Bottom Nav Mobile intacta: Início, Cartões, FAB (+), Análises, Mais

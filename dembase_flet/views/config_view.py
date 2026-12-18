@@ -16,17 +16,24 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+import math
 
 import flet as ft
 
 from core import configuracoes_engine as E
+from core import nav_guard
 from core import potes as P
 from core import storage
 from core.constants import session_get, session_set
 from core.periodo import obter_estado_periodo_atual
 from core.router import ROTA_CONFIG
+from core.theme import pad
 from services import potes_service as svc
 from views.shell_view import criar_shell
+from views.widgets.configuracoes_mobile import (
+    construir_configuracoes_mobile,
+    construir_topbar_config_mobile,
+)
 from views.widgets.configuracoes_ui import (
     construir_rail_config,
     construir_secao_aparencia,
@@ -41,6 +48,37 @@ DESTINOS_PADRAO = ["Eu", "Casa", "Moto", "Carro", "DJ", "Família", "Outros"]
 
 _SESSION_SECAO_KEY = "_config_secao_ativa"
 _SESSION_RAIL_KEY = "_config_menu_recolhido"
+
+
+def _eh_viewport_mobile_config(page: ft.Page) -> bool:
+    """Ativa o layout Mobile de Configurações exclusivamente quando `width < 1024px`."""
+    largura_vp = getattr(page, "width", None)
+    if largura_vp is None:
+        return False
+    try:
+        largura = float(largura_vp)
+        return math.isfinite(largura) and largura < 1024.0
+    except (TypeError, ValueError):
+        return False
+
+
+def _localizar_area_scroll_shell(raiz: ft.Control | None) -> ft.Container | None:
+    """Localiza o container de conteúdo rolável gerado por `criar_shell`."""
+    if raiz is None:
+        return None
+    pilha: list[ft.Control] = [raiz]
+    while pilha:
+        atual = pilha.pop()
+        if isinstance(atual, ft.Container) and isinstance(atual.content, ft.Column):
+            if getattr(atual.content, "scroll", None) is not None:
+                return atual
+        conteudo = getattr(atual, "content", None)
+        if isinstance(conteudo, ft.Control):
+            pilha.append(conteudo)
+        for filho in (getattr(atual, "controls", None) or []):
+            if isinstance(filho, ft.Control):
+                pilha.append(filho)
+    return None
 
 
 def criar_view_config(page: ft.Page, match=None) -> ft.View:
@@ -145,6 +183,115 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
             renda_referencia=renda_ref_ini,
         )
     ]
+
+    eh_mobile_config = _eh_viewport_mobile_config(page)
+    if eh_mobile_config:
+        def _ao_mudar_secao_mobile(sec_norm: str) -> None:
+            session_set(page, _SESSION_SECAO_KEY, sec_norm)
+
+        mobile_ctrl = construir_configuracoes_mobile(
+            page,
+            state,
+            potes_iniciais=potes_ini,
+            contexto_inicial=ctx_ini,
+            renda_referencia_inicial=renda_ref_ini,
+            privacy_hidden=priv_oculto[0],
+            on_secao_change=_ao_mudar_secao_mobile,
+            on_snapshot_change=lambda snap: snapshot_atual.__setitem__(0, snap),
+        )
+        pal_mobile = mobile_ctrl["pal"]
+
+        def _on_privacy_mobile(novo_oculto: bool | None = None) -> None:
+            priv_oculto[0] = (
+                bool(storage.obter_modo_privacidade(page))
+                if novo_oculto is None
+                else bool(novo_oculto)
+            )
+            mobile_ctrl["set_privacy"](priv_oculto[0])
+
+        def _on_perfil_mobile(_=None) -> None:
+            _carregar_dados_metas_iniciais()
+            snapshot_atual[0] = E.recalcular_metas_snapshot(
+                state,
+                potes_ini,
+                ctx_ini,
+                piso_custos_fixos=piso_fixos,
+                renda_referencia=renda_ref_ini,
+            )
+            mobile_ctrl["recarregar_mes"]()
+
+        view_mobile = criar_shell(
+            page,
+            rota_ativa=ROTA_CONFIG,
+            rota_view=rota_atual,
+            conteudo=mobile_ctrl["control"],
+            titulo="Configurações",
+            subtitulo="Ajuste seus 6 potes, categorias, aparência e conta em um só lugar",
+            mostrar_seletor_periodo=False,
+            on_privacy_change=_on_privacy_mobile,
+            on_perfil_change=_on_perfil_mobile,
+        )
+
+        # Adapta o cabeçalho Mobile (sem duplicar header) e o scroll oculto com respiro >= 104px
+        if (
+            view_mobile.bottom_appbar is not None
+            and view_mobile.controls
+            and isinstance(view_mobile.controls[0], ft.Column)
+            and view_mobile.controls[0].controls
+        ):
+            topbar_antiga = view_mobile.controls[0].controls[0]
+            if getattr(topbar_antiga, "data", None) == "topbar_mobile":
+                view_mobile.controls[0].controls[0] = construir_topbar_config_mobile(
+                    page,
+                    pal_mobile,
+                    on_privacy_change=_on_privacy_mobile,
+                    topbar_shell_original=topbar_antiga,
+                )
+
+        area_scroll = _localizar_area_scroll_shell(
+            view_mobile.controls[0] if view_mobile.controls else None
+        )
+        if area_scroll is not None and isinstance(area_scroll.content, ft.Column):
+            area_scroll.bgcolor = pal_mobile["canvas"]
+            area_scroll.padding = pad(all_=0)
+            area_scroll.content.scroll = ft.ScrollMode.HIDDEN
+            area_scroll.content.controls = [
+                ft.Container(
+                    data="config_mobile_scroll_body",
+                    padding=pad(left=16, right=16, top=12, bottom=112),
+                    content=mobile_ctrl["control"],
+                )
+            ]
+
+        view_mobile.bgcolor = pal_mobile["canvas"]
+
+        # Alternância automática Mobile (<1024px) <-> Desktop (>=1024px) ao redimensionar
+        _tok_cfg = nav_guard.capturar(page)
+        _prev_on_resize = getattr(page, "on_resize", None)
+
+        def _on_resize_config_mobile(e=None) -> None:
+            if callable(_prev_on_resize):
+                try:
+                    _prev_on_resize(e)
+                except Exception:
+                    pass
+            if nav_guard.vigente(page, _tok_cfg) and (
+                _eh_viewport_mobile_config(page) != eh_mobile_config
+            ):
+                fn_reb = getattr(page, "_reconstruir_rota", None)
+                if callable(fn_reb):
+                    try:
+                        fn_reb(forcar_rebuild=True)
+                    except Exception:
+                        pass
+
+        try:
+            page.on_resize = _on_resize_config_mobile
+        except Exception:
+            pass
+
+        view_mobile._config_mobile_controller = mobile_ctrl
+        return view_mobile
 
     area_conteudo = ft.Column(spacing=16, controls=[])
     metas_ctrl_ref: list[dict | None] = [None]

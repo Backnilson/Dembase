@@ -272,6 +272,7 @@ def criar_shell(
     on_refresh=None,
     on_hoje_click=None,
     on_novo_box_click=None,
+    on_novo_aporte_click=None,
     subtitulo: str | None = None,
     mostrar_seletor_periodo: bool = True,
     overlay_conteudo: ft.Control | None = None,
@@ -295,7 +296,8 @@ def criar_shell(
     )
     eh_rota_cal = (not mostrar_voltar) and (rota_limpa_shell in (ROTA_ANALISES, ROTA_CALENDARIO))
     eh_rota_caixinhas = (not mostrar_voltar) and (rota_limpa_shell == ROTA_CAIXINHAS)
-    eh_topbar_mobile_limpa = eh_rota_cc or eh_rota_cal or eh_rota_caixinhas
+    eh_rota_inv = (not mostrar_voltar) and (rota_limpa_shell in (ROTA_INVESTIMENTOS, "/cofre"))
+    eh_topbar_mobile_limpa = eh_rota_cc or eh_rota_cal or eh_rota_caixinhas or eh_rota_inv
     mobile = is_mobile_contas_cartoes(page) if eh_topbar_mobile_limpa else is_mobile(page)
     extra_large = is_extra_large(page)
     tokens_m = T.obter_tokens_tema(page) if mobile else None
@@ -1204,9 +1206,11 @@ def criar_shell(
         btn_sininho.controls = [btn_sininho_box_mobile, badge_inbox]
 
         if eh_topbar_mobile_limpa:
-            # Top Bar Mobile limpa (2 linhas enxutas — Dark & Light Stitch: Contas & Cartões / Calendário / DemBoxes)
-            sz_btn_top = 32 if (eh_rota_cal or eh_rota_caixinhas) else 34
-            rad_btn_top = T.RADIUS_MD if (eh_rota_cal or eh_rota_caixinhas) else T.RADIUS_SM
+            # Top Bar Mobile limpa (2 linhas enxutas — Dark & Light Stitch: Contas & Cartões / Calendário / DemBoxes / Investimentos)
+            sz_btn_top = 32 if (eh_rota_cal or eh_rota_caixinhas or eh_rota_inv) else 34
+            rad_btn_top = T.RADIUS_MD if (eh_rota_cal or eh_rota_caixinhas or eh_rota_inv) else T.RADIUS_SM
+            eh_dark_m = bool(tokens_m["IS_DARK"])
+            cor_btn_top_bg = "#F8FAFC" if (eh_rota_inv and not eh_dark_m) else tokens_m["SURFACE"]
             priv_m_init = storage.obter_modo_privacidade(page)
             icon_priv_mobile = ft.Icon(
                 ft.Icons.VISIBILITY_OFF_OUTLINED if priv_m_init else ft.Icons.VISIBILITY_OUTLINED,
@@ -1267,7 +1271,7 @@ def criar_shell(
                 width=sz_btn_top,
                 height=sz_btn_top,
                 border_radius=rad_btn_top,
-                bgcolor=tokens_m["SURFACE"],
+                bgcolor=cor_btn_top_bg,
                 border=borda(1, tokens_m["BORDER"]),
                 alignment=ft.Alignment(0, 0),
                 ink=True,
@@ -1275,8 +1279,6 @@ def criar_shell(
                 on_click=_ao_clicar_privacidade_mobile,
                 content=icon_priv_mobile,
             )
-
-            eh_dark_m = bool(tokens_m["IS_DARK"])
 
             async def _ao_alternar_tema_mobile(_=None):
                 await T.alternar_tema_sessao(page)
@@ -1286,7 +1288,7 @@ def criar_shell(
                 width=sz_btn_top,
                 height=sz_btn_top,
                 border_radius=rad_btn_top,
-                bgcolor=tokens_m["SURFACE"],
+                bgcolor=cor_btn_top_bg,
                 border=borda(1, tokens_m["BORDER"]),
                 alignment=ft.Alignment(0, 0),
                 ink=True,
@@ -1299,8 +1301,9 @@ def criar_shell(
                 ),
             )
 
-            if (eh_rota_cal or eh_rota_caixinhas) and icon_bell_mobile is not None:
+            if (eh_rota_cal or eh_rota_caixinhas or eh_rota_inv) and icon_bell_mobile is not None:
                 icon_bell_mobile.size = 18
+            btn_sininho_box_mobile.bgcolor = cor_btn_top_bg
             btn_sininho_box_mobile.width = sz_btn_top
             btn_sininho_box_mobile.height = sz_btn_top
             btn_sininho_box_mobile.border_radius = rad_btn_top
@@ -1326,7 +1329,11 @@ def criar_shell(
             titulo_padrao_topbar = (
                 "Análises"
                 if eh_rota_cal
-                else ("DemBoxes" if eh_rota_caixinhas else "Contas & Cartões")
+                else (
+                    "DemBoxes"
+                    if eh_rota_caixinhas
+                    else ("Investimentos" if eh_rota_inv else "Contas & Cartões")
+                )
             )
             controles_titulo_topbar: list[ft.Control] = [
                 ft.Text(
@@ -1373,12 +1380,13 @@ def criar_shell(
             seletor_mes_cc_mobile = ft.Container(
                 data="topbar_seletor_mes_mobile_cc",
                 height=32,
-                bgcolor=tokens_m["SURFACE"],
+                bgcolor=cor_btn_top_bg,
                 border=borda(1, tokens_m["BORDER"]),
                 border_radius=T.RADIUS_FULL,
                 padding=pad(h=4, v=0),
-                alignment=ft.Alignment(0, 0),
+                alignment=None if eh_rota_inv else ft.Alignment(0, 0),
                 content=ft.Row(
+                    height=32 if eh_rota_inv else None,
                     spacing=2,
                     tight=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1507,6 +1515,51 @@ def criar_shell(
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     controls=[seletor_mes_cc_mobile, btn_novo_box_mobile],
                 )
+            elif eh_rota_inv:
+                if isinstance(seletor_perfil_mobile, ft.Container):
+                    seletor_perfil_mobile.alignment = None
+                    seletor_perfil_mobile.height = 32
+                    seletor_perfil_mobile.bgcolor = cor_btn_top_bg
+                    if isinstance(seletor_perfil_mobile.content, ft.Row):
+                        seletor_perfil_mobile.content.height = 32
+                badge_inbox.alignment = None
+                cor_fg_aporte = "#052E1E" if eh_dark_m else "#FFFFFF"
+                btn_novo_aporte_mobile = ft.Container(
+                    data="mobile_btn_novo_aporte",
+                    height=32,
+                    padding=pad(h=11, v=0),
+                    bgcolor="#10B981" if eh_dark_m else "#047857",
+                    border_radius=T.RADIUS_FULL,
+                    ink=True,
+                    tooltip="Registrar novo aporte no cofre",
+                    on_click=(lambda _: on_novo_aporte_click()) if callable(on_novo_aporte_click) else None,
+                    content=ft.Row(
+                        height=32,
+                        spacing=4,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Icon(
+                                ft.Icons.ADD_ROUNDED,
+                                size=15,
+                                color=cor_fg_aporte,
+                            ),
+                            ft.Text(
+                                "Aporte",
+                                size=12,
+                                weight=ft.FontWeight.W_600,
+                                color=cor_fg_aporte,
+                                no_wrap=True,
+                            ),
+                        ],
+                    ),
+                )
+                direita_linha2_topbar = ft.Row(
+                    spacing=6,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[seletor_mes_cc_mobile, btn_novo_aporte_mobile],
+                )
             else:
                 direita_linha2_topbar = seletor_mes_cc_mobile
 
@@ -1522,8 +1575,15 @@ def criar_shell(
 
             top_bar_mobile = ft.Container(
                 data="topbar_mobile",
-                bgcolor=tokens_m["BG"],
-                border=ft.Border(bottom=ft.BorderSide(1, T.cor_com_opacidade(tokens_m["BORDER"], 0.7))),
+                bgcolor="#FFFFFF" if (eh_rota_inv and not eh_dark_m) else tokens_m["BG"],
+                border=ft.Border(
+                    bottom=ft.BorderSide(
+                        1,
+                        "#E5E7EB"
+                        if (eh_rota_inv and not eh_dark_m)
+                        else T.cor_com_opacidade(tokens_m["BORDER"], 0.7),
+                    )
+                ),
                 padding=pad(left=16, right=16, top=12, bottom=8),
                 content=ft.Column(
                     spacing=8,
@@ -1694,16 +1754,25 @@ def criar_shell(
         )
 
         area_conteudo.bgcolor = tokens_m["BG"]
-        if eh_rota_caixinhas:
-            # DemBoxes Mobile: oculta barra de rolagem visual (padrão app nativo) e mantém
+        if eh_rota_caixinhas or eh_rota_inv:
+            # DemBoxes / Investimentos Mobile: oculta barra de rolagem visual (padrão app nativo) e mantém
             # padding horizontal interno ao scroll para jamais sobrepor subtotais à direita.
             area_conteudo.padding = pad(all_=0)
             if isinstance(area_conteudo.content, ft.Column):
                 area_conteudo.content.scroll = ft.ScrollMode.HIDDEN
                 area_conteudo.content.controls = [
                     ft.Container(
-                        data="demboxes_mobile_scroll_padding",
-                        padding=pad(left=16, right=16, top=12, bottom=0),
+                        data=(
+                            "demboxes_mobile_scroll_padding"
+                            if eh_rota_caixinhas
+                            else "investimentos_mobile_scroll_padding"
+                        ),
+                        padding=pad(
+                            left=16,
+                            right=16,
+                            top=10 if eh_rota_inv else 12,
+                            bottom=112 if eh_rota_inv else 0,
+                        ),
                         content=ctrl_filho,
                     )
                     for ctrl_filho in area_conteudo.content.controls
@@ -1712,12 +1781,13 @@ def criar_shell(
             area_conteudo.padding = pad(left=16, right=16, top=12, bottom=0)
         ptr_mobile = None
         if isinstance(area_conteudo.content, ft.Column):
-            area_conteudo.content.controls.append(
-                ft.Container(
-                    height=104 if (eh_rota_cal or eh_rota_caixinhas) else 96,
-                    data="mobile_bottom_nav_spacer",
+            if not eh_rota_inv:
+                area_conteudo.content.controls.append(
+                    ft.Container(
+                        height=104 if (eh_rota_cal or eh_rota_caixinhas) else 96,
+                        data="mobile_bottom_nav_spacer",
+                    )
                 )
-            )
             if callable(on_refresh):
                 from views.widgets.mobile_pull_to_refresh import MobilePullToRefresh
 

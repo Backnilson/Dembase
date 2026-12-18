@@ -1,0 +1,673 @@
+<!DOCTYPE html><html lang="pt-BR"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DemBase — Investimentos (Mobile Light)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#10B981',
+        'on-primary': '#052E1E',
+        'primary-container': '#0E2923',
+        'on-primary-container': '#34D399',
+        'secondary': '#F59E0B',
+        'on-secondary': '#1F1402',
+        'secondary-container': '#2A1F0D',
+        'on-secondary-container': '#FBBF24',
+        'error': '#EF4444',
+        'on-error': '#1F0505',
+        'error-container': '#2B1418',
+        'on-error-container': '#F87171',
+        'surface': '#0B0F17',
+        'on-surface': '#F3F4F6',
+        'surface-container': '#141B26',
+        'surface-container-high': '#1C2534',
+        'on-surface-variant': '#9CA3AF',
+        'outline': '#222D3D',
+        'outline-variant': '#2E3B4E',
+        'pot-blue': '#3B82F6',
+        'pot-purple': '#A855F7',
+        'pot-cyan': '#06B6D4',
+        'pot-indigo': '#6366F1',
+        'pot-pink': '#EC4899',
+        'light-primary': '#059669',
+        'light-on-primary': '#02211A',
+        'light-primary-container': '#ECFDF5',
+        'light-on-primary-container': '#065F46',
+        'light-secondary': '#D97706',
+        'light-on-secondary': '#271400',
+        'light-secondary-container': '#FEF3C7',
+        'light-on-secondary-container': '#92400E',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-surface': '#F4F6F9',
+        'light-on-surface': '#0F172A',
+        'light-surface-container': '#FFFFFF',
+        'light-surface-container-high': '#F1F5F9',
+        'light-on-surface-variant': '#637289',
+        'light-outline': '#E5E7EB',
+        'light-outline-variant': '#CBD5E1',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '16px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'carousel-slide': '220ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'carousel-slide': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'carousel-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-[#F4F6F9] text-[#0F172A] font-body antialiased selection:bg-[#047857]/15 selection:text-[#0F172A]">
+  <div class="min-h-[884px] max-w-md mx-auto bg-[#F4F6F9] flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- 1. TOP BAR + FAIXA DE CONTEXTO (PADRÃO MOBILE DEMBASE) -->
+    <header class="sticky top-0 z-20 bg-[#FFFFFF]/95 backdrop-blur border-b border-[#E5E7EB] px-gutter-lg pt-gutter-md pb-gutter-sm flex flex-col gap-gutter-sm">
+      <!-- Linha 1: Logo + Título à esquerda; Olhinho, Lua, Sininho à direita -->
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <!-- Logo Oficial DemBase -->
+          <div class="w-8 h-8 rounded-md bg-[#047857] flex items-center justify-center shrink-0">
+            <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" aria-hidden="true">
+              <path d="M5 14.5L11.5 8L14.5 11L8 17.5H5V14.5Z" fill="#FFFFFF"></path>
+              <path d="M11 17.5L19 9.5V14.5L15.5 18H11V17.5Z" fill="#FFFFFF"></path>
+            </svg>
+          </div>
+          <h1 data-design-text-token="title-md" class="font-title text-title-md text-[#0F172A] leading-tight">Investimentos</h1>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="inv-privacy-btn" type="button" aria-label="Ocultar ou exibir valores" class="w-8 h-8 rounded-md bg-[#F8FAFC] border border-[#E5E7EB] flex items-center justify-center text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span id="inv-privacy-icon" class="material-symbols-outlined text-title-md" aria-hidden="true">visibility</span>
+          </button>
+
+          <button type="button" aria-label="Alternar tema" class="w-8 h-8 rounded-md bg-[#F8FAFC] border border-[#E5E7EB] flex items-center justify-center text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">dark_mode</span>
+          </button>
+
+          <button type="button" aria-label="Notificações, 2 não lidas" class="relative w-8 h-8 rounded-md bg-[#F8FAFC] border border-[#E5E7EB] flex items-center justify-center text-[#475569] hover:text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">notifications</span>
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" aria-hidden="true" class="absolute -top-1 -right-1 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-[#B45309] text-[#FFFFFF] font-label text-label-sm tabular-nums">
+              <span data-design-text-token="label-sm">2</span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Linha 2: Casa à esquerda; Seletor de mês + "+ Aporte" à direita -->
+      <div class="flex items-center justify-between gap-2 pt-0.5">
+        <button type="button" aria-label="Selecionar perfil financeiro" class="inline-flex items-center gap-1 rounded-full bg-[#F8FAFC] border border-[#E5E7EB] px-2.5 py-1 text-[#0F172A] hover:bg-[#F1F5F9] transition-colors duration-state-change ease-state-change shrink-0">
+          <span class="material-symbols-outlined text-label-md text-[#047857]" aria-hidden="true">home</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-[#0F172A]">Casa</span>
+          <span class="material-symbols-outlined text-label-md text-[#475569]" aria-hidden="true">expand_more</span>
+        </button>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <div class="inline-flex items-center rounded-full bg-[#F8FAFC] border border-[#E5E7EB] px-1.5 py-0.5">
+            <button type="button" aria-label="Mês anterior" class="w-5 h-5 rounded-full flex items-center justify-center text-[#475569] hover:text-[#0F172A]">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">chevron_left</span>
+            </button>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-[#0F172A] px-1.5 whitespace-nowrap tabular-nums">Dez 2026</span>
+            <button type="button" aria-label="Próximo mês" class="w-5 h-5 rounded-full flex items-center justify-center text-[#475569] hover:text-[#0F172A]">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">chevron_right</span>
+            </button>
+          </div>
+
+          <button type="button" class="inline-flex items-center gap-1 rounded-full bg-[#047857] text-[#FFFFFF] px-3 py-1 font-label text-label-md hover:opacity-90 transition-opacity whitespace-nowrap">
+            <span class="material-symbols-outlined text-label-lg" aria-hidden="true">add</span>
+            <span data-design-text-token="label-md">Aporte</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Linha 3: Barra utilitária fina e discreta -->
+      <div class="flex items-center justify-between gap-2 pt-0.5 border-t border-[#E5E7EB]">
+        <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569]">Patrimônio &amp; juros compostos</span>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" aria-label="Atualizar rendimentos" class="w-7 h-7 rounded-md bg-[#F8FAFC] border border-[#E5E7EB] flex items-center justify-center text-[#475569] hover:text-[#0F172A]">
+            <span class="material-symbols-outlined text-label-lg" aria-hidden="true">refresh</span>
+          </button>
+          <button type="button" class="inline-flex items-center gap-1 rounded-md bg-[#F8FAFC] border border-[#E5E7EB] px-2 py-1 text-[#475569] hover:text-[#0F172A] whitespace-nowrap">
+            <span class="material-symbols-outlined text-label-md" aria-hidden="true">settings</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-[#0F172A] tabular-nums">CDI 10,75%</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- CONTEÚDO PRINCIPAL -->
+    <main class="flex-1 px-gutter-lg pt-gutter-md pb-28 flex flex-col gap-gutter-lg">
+
+      <!-- 2. CARD HERO "PATRIMÔNIO ACUMULADO" + CARD COMPACTO "MÁQUINA DE RENDA PASSIVA" -->
+      <section aria-label="Resumo patrimonial" class="flex flex-col gap-gutter-md">
+        <!-- Card Hero Principal -->
+        <div class="rounded-2xl border border-[#E5E7EB] p-gutter-lg flex flex-col gap-3" style="background: linear-gradient(180deg, rgba(16, 185, 129, 0.05) 0%, #FFFFFF 42%);">
+          <div class="flex items-center justify-between gap-2">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-[#475569]">Patrimônio Acumulado</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] px-2.5 py-0.5 rounded-full tabular-nums">+0,00% lucro</span>
+          </div>
+
+          <span data-design-text-token="display-lg-mobile" data-privacy-value="R$ 889,04" class="font-headline text-display-lg-mobile text-[#047857] tabular-nums">R$ 889,04</span>
+
+          <div class="flex flex-col gap-2 pt-1">
+            <div class="grid grid-cols-2 gap-2">
+              <div class="flex flex-col">
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569]">Meu Suor</span>
+                <span data-design-text-token="title-sm" data-privacy-value="R$ 889,04" class="font-title text-title-sm text-[#4F46E5] tabular-nums">R$ 889,04</span>
+              </div>
+              <div class="flex flex-col items-end">
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569]">Juros Compostos</span>
+                <span data-design-text-token="title-sm" data-privacy-value="R$ 0,00" class="font-title text-title-sm text-[#047857] tabular-nums">R$ 0,00</span>
+              </div>
+            </div>
+            <!-- Barrinha fina de proporção Suor vs. Juros -->
+            <div class="w-full h-1.5 rounded-full bg-[#E2E8F0] overflow-hidden flex">
+              <div class="h-full bg-[#4F46E5] rounded-full" style="width: 100%;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Card Compacto "Máquina de Renda Passiva" -->
+        <div class="rounded-2xl border border-[#E5E7EB] p-gutter-md flex items-center justify-between gap-3" style="background: linear-gradient(180deg, rgba(14, 165, 233, 0.05) 0%, #FFFFFF 45%);">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-9 h-9 rounded-md bg-[#E0F2FE] text-[#0369A1] flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-title-md" aria-hidden="true">bolt</span>
+            </span>
+            <div class="flex flex-col min-w-0">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-[#475569]">Renda Passiva Estimada</span>
+              <span data-design-text-token="title-md" data-privacy-value="R$ 7,74 / mês" class="font-headline text-title-md text-[#0369A1] tabular-nums">R$ 7,74 / mês</span>
+            </div>
+          </div>
+
+          <div class="flex flex-col items-end gap-1 shrink-0">
+            <span data-design-text-token="label-sm" data-privacy-value="R$ 0,26 / dia" class="font-label text-label-sm bg-[#E0F2FE] text-[#0369A1] px-2 py-0.5 rounded-full tabular-nums">R$ 0,26 / dia</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569] tabular-nums">102% CDI · 10,96% a.a.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. SEÇÃO "MEUS ATIVOS NO COFRE" (CARDS EMPILHADOS EM 1 COLUNA) -->
+      <section aria-label="Meus Ativos no Cofre" class="flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-title-md text-[#047857]" aria-hidden="true">account_balance</span>
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-[#0F172A]">Meus Ativos no Cofre</h2>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm bg-[#FFFFFF] border border-[#E5E7EB] text-[#475569] px-2 py-0.5 rounded-full">2 ativos</span>
+        </div>
+
+        <!-- Card 1: Porquinho (Reserva de Emergência) -->
+        <article class="rounded-2xl border border-[#E5E7EB] p-gutter-lg flex flex-col gap-gutter-md" style="background: linear-gradient(180deg, rgba(16, 185, 129, 0.05) 0%, #FFFFFF 40%);">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-9 h-9 rounded-md bg-[#ECFDF5] text-[#047857] flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">savings</span>
+              </span>
+              <div class="flex flex-col min-w-0">
+                <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-[#0F172A] leading-snug">Porquinho (Reserva de Emergência)</h3>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569]">Liquidez Imediata</span>
+              </div>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] px-2 py-0.5 rounded-full tabular-nums shrink-0">+0,0%</span>
+          </div>
+
+          <div class="flex items-end justify-between gap-2">
+            <span data-design-text-token="headline-md" data-privacy-value="R$ 889,04" class="font-headline text-headline-md text-[#047857] tabular-nums">R$ 889,04</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569] tabular-nums">Aportes R$ 889,04 · Juros R$ 0</span>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-[#475569] tabular-nums">Meta: R$ 889,04 de R$ 10.000 (8,9%)</span>
+              <button type="button" aria-label="Editar meta do Porquinho" class="text-[#475569] hover:text-[#0F172A]">
+                <span class="material-symbols-outlined text-body-sm" aria-hidden="true">edit</span>
+              </button>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-[#E2E8F0] overflow-hidden">
+              <div class="h-full rounded-full bg-[#047857]" style="width: 8.9%;"></div>
+            </div>
+          </div>
+
+          <!-- Bloco Compacto: Cobertura Real de Sobrevivência -->
+          <div class="flex flex-col gap-2 pt-0.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="material-symbols-outlined text-label-lg text-[#047857] shrink-0" aria-hidden="true">shield</span>
+                <span data-design-text-token="label-md" class="font-label text-label-md text-[#0F172A] truncate">Cobertura Real de Sobrevivência</span>
+              </div>
+              <button type="button" aria-label="Sobre a cobertura real de sobrevivência" class="w-5 h-5 rounded-full bg-[#F8FAFC] border border-[#E5E7EB] flex items-center justify-center text-[#475569] hover:text-[#0F172A] shrink-0">
+                <span class="material-symbols-outlined text-label-sm" aria-hidden="true">help</span>
+              </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div class="rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] p-2.5 flex flex-col gap-0.5 min-w-0">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-[#475569] truncate">Apenas Meu Custo</span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-[#B45309] tabular-nums">0,4 meses</span>
+                <span data-design-text-token="body-sm" data-privacy-value="R$ 2.090,59/mês" class="font-body text-body-sm text-[#475569] tabular-nums">R$ 2.090,59/mês</span>
+              </div>
+
+              <div class="rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] p-2.5 flex flex-col gap-0.5 min-w-0">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-[#475569] truncate">Custo da Casa (Total)</span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-[#B45309] tabular-nums">0,4 meses</span>
+                <span data-design-text-token="body-sm" data-privacy-value="R$ 2.090,59/mês" class="font-body text-body-sm text-[#475569] tabular-nums">R$ 2.090,59/mês</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 pt-0.5">
+            <button type="button" class="flex-1 h-9 rounded-xl bg-[#047857] text-[#FFFFFF] font-label text-label-md inline-flex items-center justify-center gap-1 hover:opacity-90 transition-opacity whitespace-nowrap">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">add</span>
+              <span>Aportar</span>
+            </button>
+            <button type="button" class="flex-1 h-9 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] text-[#0F172A] font-label text-label-md inline-flex items-center justify-center hover:bg-[#F1F5F9] transition-colors whitespace-nowrap">
+              <span>Rendimento</span>
+            </button>
+            <button type="button" class="h-9 px-3 rounded-xl bg-[#FEF3C7] border border-[#FCD34D] text-[#B45309] font-label text-label-md inline-flex items-center justify-center gap-1 hover:bg-[#FDE68A] transition-colors whitespace-nowrap">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">south_west</span>
+              <span>Resgatar</span>
+            </button>
+          </div>
+        </article>
+
+        <!-- Card 2: Renda Fixa (102% CDI) -->
+        <article class="rounded-2xl border border-[#E5E7EB] p-gutter-lg flex flex-col gap-gutter-md" style="background: linear-gradient(180deg, rgba(14, 165, 233, 0.05) 0%, #FFFFFF 40%);">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-9 h-9 rounded-md bg-[#E0F2FE] text-[#0369A1] flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">rocket_launch</span>
+              </span>
+              <div class="flex flex-col min-w-0">
+                <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-[#0F172A] leading-snug">Renda Fixa (102% CDI)</h3>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569]">Acumulação &amp; Juros Compostos</span>
+              </div>
+            </div>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm bg-[#ECFDF5] border border-[#A7F3D0] text-[#047857] px-2 py-0.5 rounded-full tabular-nums shrink-0">+0,0%</span>
+          </div>
+
+          <div class="flex items-end justify-between gap-2">
+            <span data-design-text-token="headline-md" data-privacy-value="R$ 0,00" class="font-headline text-headline-md text-[#0F172A] tabular-nums">R$ 0,00</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569] tabular-nums">Aportes R$ 0,00 · Juros R$ 0</span>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-[#475569] tabular-nums">Meta: R$ 0,00 de R$ 50.000 (0,0%)</span>
+              <button type="button" aria-label="Editar meta de Renda Fixa" class="text-[#475569] hover:text-[#0F172A]">
+                <span class="material-symbols-outlined text-body-sm" aria-hidden="true">edit</span>
+              </button>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-[#E2E8F0] overflow-hidden">
+              <div class="h-full rounded-full bg-[#0369A1]" style="width: 0%;"></div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 pt-0.5">
+            <button type="button" class="flex-1 h-9 rounded-xl bg-[#047857] text-[#FFFFFF] font-label text-label-md inline-flex items-center justify-center gap-1 hover:opacity-90 transition-opacity whitespace-nowrap">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">add</span>
+              <span>Aportar</span>
+            </button>
+            <button type="button" class="flex-1 h-9 rounded-xl bg-[#F8FAFC] border border-[#E5E7EB] text-[#0F172A] font-label text-label-md inline-flex items-center justify-center hover:bg-[#F1F5F9] transition-colors whitespace-nowrap">
+              <span>Rendimento</span>
+            </button>
+            <button type="button" class="h-9 px-3 rounded-xl bg-[#FEF3C7] border border-[#FCD34D] text-[#B45309] font-label text-label-md inline-flex items-center justify-center gap-1 hover:bg-[#FDE68A] transition-colors whitespace-nowrap">
+              <span class="material-symbols-outlined text-label-lg" aria-hidden="true">south_west</span>
+              <span>Resgatar</span>
+            </button>
+          </div>
+        </article>
+      </section>
+
+      <!-- 4. CARD ÚNICO DE GRÁFICOS COM SELETOR EM ABAS -->
+      <section aria-label="Evolução patrimonial" class="bg-[#FFFFFF] border border-[#E5E7EB] rounded-2xl p-3.5 flex flex-col gap-3">
+        <!-- Controle Segmentado -->
+        <div class="grid grid-cols-2 gap-1 bg-[#F8FAFC] border border-[#E5E7EB] rounded-xl p-1">
+          <button id="tab-bola-neve" type="button" class="rounded-lg py-1.5 px-2 font-label text-label-md bg-[#047857] text-[#FFFFFF] text-center transition-colors">
+            Bola de Neve
+          </button>
+          <button id="tab-aportes-juros" type="button" class="rounded-lg py-1.5 px-2 font-label text-label-md text-[#475569] hover:text-[#0F172A] text-center transition-colors">
+            Aportes vs. Juros
+          </button>
+        </div>
+
+        <!-- Legenda Compacta -->
+        <div class="flex items-center justify-between gap-2 px-1">
+          <span id="chart-subtitle" data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569]">Evolução do patrimônio mês a mês</span>
+          <div class="flex items-center gap-3 shrink-0">
+            <span class="inline-flex items-center gap-1 font-label text-label-sm text-[#475569]"><span class="w-2 h-2 rounded-full bg-[#4F46E5]"></span>Seu Suor</span>
+            <span class="inline-flex items-center gap-1 font-label text-label-sm text-[#475569]"><span class="w-2 h-2 rounded-full bg-[#047857]"></span>Juros</span>
+          </div>
+        </div>
+
+        <!-- Painel 1: Bola de Neve -->
+        <div id="chart-bola-neve" class="relative h-40 flex items-end justify-between gap-2 pt-4 pb-1 px-1 border-b border-[#E5E7EB]">
+          <div class="pointer-events-none absolute inset-x-0 top-5 bottom-6 flex flex-col justify-between">
+            <div class="border-t border-[#E5E7EB] w-full"></div>
+            <div class="border-t border-[#E5E7EB] w-full"></div>
+            <div class="border-t border-[#E5E7EB] w-full"></div>
+          </div>
+
+          <div class="relative z-10 flex-1 flex flex-col items-center gap-1 h-full justify-end">
+            <span class="font-label text-label-sm text-[#475569] tabular-nums">R$ 0</span>
+            <div class="w-5 h-1 rounded-t-sm bg-[#E2E8F0]"></div>
+            <span class="font-body text-body-sm text-[#475569]">Jul</span>
+          </div>
+          <div class="relative z-10 flex-1 flex flex-col items-center gap-1 h-full justify-end">
+            <span class="font-label text-label-sm text-[#475569] tabular-nums">R$ 0</span>
+            <div class="w-5 h-1 rounded-t-sm bg-[#E2E8F0]"></div>
+            <span class="font-body text-body-sm text-[#475569]">Ago</span>
+          </div>
+          <div class="relative z-10 flex-1 flex flex-col items-center gap-1 h-full justify-end">
+            <span class="font-label text-label-sm text-[#475569] tabular-nums">R$ 0</span>
+            <div class="w-5 h-1 rounded-t-sm bg-[#E2E8F0]"></div>
+            <span class="font-body text-body-sm text-[#475569]">Set</span>
+          </div>
+          <div class="relative z-10 flex-1 flex flex-col items-center gap-1 h-full justify-end">
+            <span class="font-label text-label-sm text-[#4F46E5] tabular-nums">R$ 289</span>
+            <div class="w-5 h-8 rounded-t-sm bg-[#4F46E5]"></div>
+            <span class="font-body text-body-sm text-[#475569]">Out</span>
+          </div>
+          <div class="relative z-10 flex-1 flex flex-col items-center gap-1 h-full justify-end">
+            <span class="font-label text-label-sm text-[#4F46E5] tabular-nums">R$ 589</span>
+            <div class="w-5 h-16 rounded-t-sm bg-[#4F46E5]"></div>
+            <span class="font-body text-body-sm text-[#475569]">Nov</span>
+          </div>
+          <div class="relative z-10 flex-1 flex flex-col items-center gap-1 h-full justify-end">
+            <span class="font-label text-label-sm text-[#4F46E5] tabular-nums">R$ 889</span>
+            <div class="w-5 h-24 rounded-t-sm bg-[#4F46E5]"></div>
+            <span class="font-body text-body-sm text-[#0F172A]">Dez</span>
+          </div>
+        </div>
+
+        <!-- Painel 2: Aportes vs. Juros (oculto inicialmente) -->
+        <div id="chart-aportes-juros" hidden class="relative h-40 flex items-end justify-between gap-2 pt-4 pb-1 px-1 border-b border-[#E5E7EB]">
+          <div class="pointer-events-none absolute inset-x-0 top-5 bottom-6 flex flex-col justify-between">
+            <div class="border-t border-[#E5E7EB] w-full"></div>
+            <div class="border-t border-[#E5E7EB] w-full"></div>
+            <div class="border-t border-[#E5E7EB] w-full"></div>
+          </div>
+
+          <div class="relative z-10 flex-1 flex flex-col items-center gap-1 h-full justify-end">
+            <div class="flex items-end gap-0.5">
+              <div class="w-2.5 h-1 rounded-t-sm bg-[#E2E8F0]"></div>
+              <div class="w-2.5 h-1 rounded-t-sm bg-[#E2E8F0]"></div>
+            </div>
+            <span class="font-body text-body-sm text-[#475569]">Jul</span>
+          </div>
+          <div class="relative z-10 flex-1 flex flex-col items-center gap-1 h-full justify-end">
+            <div class="flex items-end gap-0.5">
+              <div class="w-2.5 h-1 rounded-t-sm bg-[#E2E8F0]"></div>
+              <div class="w-2.5 h-1 rounded-t-sm bg-[#E2E8F0]"></div>
+            </div>
+            <span class="font-body text-body-sm text-[#475569]">Ago</span>
+          </div>
+          <div class="relative z-10 flex-1 flex flex-col items-center gap-1 h-full justify-end">
+            <div class="flex items-end gap-0.5">
+              <div class="w-2.5 h-1 rounded-t-sm bg-[#E2E8F0]"></div>
+              <div class="w-2.5 h-1 rounded-t-sm bg-[#E2E8F0]"></div>
+            </div>
+            <span class="font-body text-body-sm text-[#475569]">Set</span>
+          </div>
+          <div class="relative z-10 flex-1 flex flex-col items-center gap-1 h-full justify-end">
+            <div class="flex items-end gap-0.5">
+              <div class="w-2.5 h-8 rounded-t-sm bg-[#4F46E5]"></div>
+              <div class="w-2.5 h-1 rounded-t-sm bg-[#047857]/60"></div>
+            </div>
+            <span class="font-body text-body-sm text-[#475569]">Out</span>
+          </div>
+          <div class="relative z-10 flex-1 flex flex-col items-center gap-1 h-full justify-end">
+            <div class="flex items-end gap-0.5">
+              <div class="w-2.5 h-24 rounded-t-sm bg-[#4F46E5]"></div>
+              <div class="w-2.5 h-1 rounded-t-sm bg-[#047857]/60"></div>
+            </div>
+            <span class="font-body text-body-sm text-[#475569]">Nov</span>
+          </div>
+          <div class="relative z-10 flex-1 flex flex-col items-center gap-1 h-full justify-end">
+            <div class="flex items-end gap-0.5">
+              <div class="w-2.5 h-9 rounded-t-sm bg-[#4F46E5]"></div>
+              <div class="w-2.5 h-1 rounded-t-sm bg-[#047857]/60"></div>
+            </div>
+            <span class="font-body text-body-sm text-[#0F172A]">Dez</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. CONQUISTAS (CARROSSEL HORIZONTAL COMPACTO) -->
+      <section aria-label="Conquistas" class="flex flex-col gap-gutter-sm">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-title-md text-[#B45309]" aria-hidden="true">emoji_events</span>
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-[#0F172A]">Conquistas (2 de 6)</h2>
+          </div>
+        </div>
+
+        <div class="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1">
+          <!-- Conquistada 1 -->
+          <div class="shrink-0 w-32 rounded-xl border border-[#FCD34D] p-2.5 flex flex-col items-center text-center gap-1" style="background: linear-gradient(180deg, rgba(245, 158, 11, 0.07) 0%, #FFFFFF 48%);">
+            <span class="material-symbols-outlined text-headline-md text-[#B45309]" aria-hidden="true">emoji_events</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-[#0F172A] whitespace-nowrap">Primeiro Tijolo</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm bg-[#FEF3C7] text-[#B45309] px-2 py-0.5 rounded-full whitespace-nowrap">★ Conquistado</span>
+          </div>
+
+          <!-- Conquistada 2 -->
+          <div class="shrink-0 w-36 rounded-xl border border-[#FCD34D] p-2.5 flex flex-col items-center text-center gap-1" style="background: linear-gradient(180deg, rgba(245, 158, 11, 0.07) 0%, #FFFFFF 48%);">
+            <span class="material-symbols-outlined text-headline-md text-[#B45309]" aria-hidden="true">local_fire_department</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-[#0F172A] whitespace-nowrap">Constância Lendária</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm bg-[#FEF3C7] text-[#B45309] px-2 py-0.5 rounded-full whitespace-nowrap">★ Conquistado</span>
+          </div>
+
+          <!-- Bloqueada 3 -->
+          <div class="shrink-0 w-28 rounded-xl bg-[#FFFFFF] border border-[#E5E7EB] p-2.5 flex flex-col items-center text-center gap-1">
+            <span class="material-symbols-outlined text-headline-md text-[#64748B]" aria-hidden="true">military_tech</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-[#475569] whitespace-nowrap">Reserva Inicial</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-[#64748B] tabular-nums">R$ 1.000</span>
+          </div>
+
+          <!-- Bloqueada 4 -->
+          <div class="shrink-0 w-28 rounded-xl bg-[#FFFFFF] border border-[#E5E7EB] p-2.5 flex flex-col items-center text-center gap-1">
+            <span class="material-symbols-outlined text-headline-md text-[#64748B]" aria-hidden="true">shield</span>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-[#475569] whitespace-nowrap">Clube dos 5K</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-[#64748B] tabular-nums">R$ 5.000</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- HISTÓRICO RECENTE -->
+      <section aria-label="Histórico Recente" class="bg-[#FFFFFF] border border-[#E5E7EB] rounded-2xl p-gutter-lg flex flex-col gap-2">
+        <div class="flex items-center justify-between gap-2 pb-1">
+          <h2 data-design-text-token="title-md" class="font-title text-title-md text-[#0F172A]">Histórico Recente</h2>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569]">Últimos lançamentos</span>
+        </div>
+
+        <div class="flex flex-col divide-y divide-[#E5E7EB]">
+          <!-- Linha 1 -->
+          <div class="py-2.5 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-full bg-[#EEF2FF] text-[#4F46E5] flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_upward</span>
+              </span>
+              <div class="flex flex-col min-w-0 gap-0.5">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span data-design-text-token="title-sm" class="font-title text-title-sm text-[#0F172A] whitespace-nowrap">Aporte</span>
+                  <span data-design-text-token="label-sm" class="inline-flex items-center rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-2 py-0.5 font-label text-label-sm text-[#047857] whitespace-nowrap shrink-0">Porquinho</span>
+                </div>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569] tabular-nums">02/12/2026 · Mensal</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span data-design-text-token="title-sm" data-privacy-value="+R$ 300,00" class="font-title text-title-sm text-[#4F46E5] tabular-nums whitespace-nowrap">+R$ 300,00</span>
+              <button type="button" aria-label="Excluir lançamento de 02/12/2026" class="text-[#64748B] hover:text-[#DC2626]">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">delete</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Linha 2 -->
+          <div class="pt-2.5 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-full bg-[#FEF3C7] text-[#B45309] flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">arrow_downward</span>
+              </span>
+              <div class="flex flex-col min-w-0 gap-0.5">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span data-design-text-token="title-sm" class="font-title text-title-sm text-[#0F172A] whitespace-nowrap">Resgate</span>
+                  <span data-design-text-token="label-sm" class="inline-flex items-center rounded-full bg-[#ECFDF5] border border-[#A7F3D0] px-2 py-0.5 font-label text-label-sm text-[#047857] whitespace-nowrap shrink-0">Renda Fixa</span>
+                </div>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-[#475569] tabular-nums">09/11/2026 · Resgate</span>
+              </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span data-design-text-token="title-sm" data-privacy-value="-R$ 588,72" class="font-title text-title-sm text-[#B45309] tabular-nums whitespace-nowrap">-R$ 588,72</span>
+              <button type="button" aria-label="Excluir resgate de 09/11/2026" class="text-[#64748B] hover:text-[#DC2626]">
+                <span class="material-symbols-outlined text-title-md" aria-hidden="true">delete</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- 6. BOTTOM NAV FIXA INFERIOR (INALTERÁVEL — MAIS ATIVO EM VERDE ESMERALDA) -->
+    <nav aria-label="Navegação principal" class="fixed bottom-0 inset-x-0 z-30 max-w-md mx-auto bg-[#FFFFFF] border-t border-[#E5E7EB] px-2 pt-2 pb-3">
+      <div class="grid grid-cols-5 items-end">
+        <a href="../inicio/Inicio.html" class="flex flex-col items-center justify-center gap-1 py-1 text-[#64748B] hover:text-[#0F172A] transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">home</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Início</span>
+        </a>
+
+        <a href="../contas-cartoes-mobile-lista/ContasCartoesMobileLista.html" class="flex flex-col items-center justify-center gap-1 py-1 text-[#64748B] hover:text-[#0F172A] transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">credit_card</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Cartões</span>
+        </a>
+
+        <div class="flex flex-col items-center justify-center -mt-6">
+          <button type="button" aria-label="Novo lançamento rápido" class="w-14 h-14 rounded-full bg-[#047857] text-[#FFFFFF] flex items-center justify-center shadow-lg shadow-[#047857]/25 ring-4 ring-[#F4F6F9] transition-transform duration-state-change ease-state-change hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#047857]">
+            <span class="material-symbols-outlined text-display-lg-mobile" aria-hidden="true">add</span>
+          </button>
+        </div>
+
+        <a href="../calendario-mobile/CalendarioMobile.html" class="flex flex-col items-center justify-center gap-1 py-1 text-[#64748B] hover:text-[#0F172A] transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">calendar_today</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Análises</span>
+        </a>
+
+        <a href="../menu-lateral-drawer-mobile/MenuLateralDrawerMobile.html" aria-current="page" class="flex flex-col items-center justify-center gap-1 py-1 text-[#047857]">
+          <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">menu</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Mais</span>
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      var privBtn = document.getElementById('inv-privacy-btn');
+      var privIcon = document.getElementById('inv-privacy-icon');
+      var hiddenMode = false;
+      if (privBtn) {
+        privBtn.addEventListener('click', function () {
+          hiddenMode = !hiddenMode;
+          privIcon.textContent = hiddenMode ? 'visibility_off' : 'visibility';
+          document.querySelectorAll('[data-privacy-value]').forEach(function (el) {
+            el.textContent = hiddenMode ? 'R$ •••' : el.dataset.privacyValue;
+          });
+        });
+      }
+
+      var tabBola = document.getElementById('tab-bola-neve');
+      var tabAportes = document.getElementById('tab-aportes-juros');
+      var chartBola = document.getElementById('chart-bola-neve');
+      var chartAportes = document.getElementById('chart-aportes-juros');
+      var subtitle = document.getElementById('chart-subtitle');
+
+      if (tabBola && tabAportes) {
+        tabBola.addEventListener('click', function () {
+          chartBola.hidden = false;
+          chartAportes.hidden = true;
+          subtitle.textContent = 'Evolução do patrimônio mês a mês';
+          tabBola.className = 'rounded-lg py-1.5 px-2 font-label text-label-md bg-[#047857] text-[#FFFFFF] text-center transition-colors';
+          tabAportes.className = 'rounded-lg py-1.5 px-2 font-label text-label-md text-[#475569] hover:text-[#0F172A] text-center transition-colors';
+        });
+        tabAportes.addEventListener('click', function () {
+          chartBola.hidden = true;
+          chartAportes.hidden = false;
+          subtitle.textContent = 'Quanto saiu do bolso vs. quanto rendeu';
+          tabAportes.className = 'rounded-lg py-1.5 px-2 font-label text-label-md bg-[#047857] text-[#FFFFFF] text-center transition-colors';
+          tabBola.className = 'rounded-lg py-1.5 px-2 font-label text-label-md text-[#475569] hover:text-[#0F172A] text-center transition-colors';
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
