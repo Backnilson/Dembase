@@ -1607,3 +1607,142 @@ def construir_drilldown_relatorios(
     url = f"/relatorios?{urlencode(params)}"
     state = estado_de_report_context(ctx=params, referencia=d_ini)
     return url, state
+
+
+# =============================================================================
+# HELPERS PUROS PARA MOBILE ANÁLISES (FAIXA COMPARATIVA & BLINDAGEM)
+# =============================================================================
+def _formatar_ddmm(data_val: Any) -> Optional[str]:
+    dt = _parse_date(data_val)
+    if dt is None:
+        return None
+    return f"{dt.day:02d}/{dt.month:02d}"
+
+
+def construir_faixa_comparativa_dia_mobile(
+    checkpoint_info: Optional[dict],
+    rotulo_comp_abrev: Optional[str],
+    *,
+    privacidade: bool = False,
+) -> Optional[dict]:
+    """
+    Monta os dados da faixa compacta de 1 linha de comparação Mês vs Mês para o
+    Calendário Mobile (`Até DD/MM: R$ X · Nov: R$ Y` + badge `▲ +R$ Z`).
+    Retorna `None` quando não há comparação ativa.
+    """
+    if not isinstance(checkpoint_info, dict):
+        return None
+    if not rotulo_comp_abrev or checkpoint_info.get("valor_comp") is None:
+        return None
+
+    mascara = "R$ ••••"
+    dia_atual = checkpoint_info.get("dia_atual")
+    data_atual_ddmm = _formatar_ddmm(checkpoint_info.get("data_atual"))
+    if data_atual_ddmm is None:
+        label_raw = str(checkpoint_info.get("label_atual") or "").strip()
+        if label_raw.lower().startswith("até dia "):
+            data_atual_ddmm = label_raw[8:].strip()
+        elif label_raw.lower().startswith("até "):
+            data_atual_ddmm = label_raw[4:].strip()
+        elif dia_atual is not None:
+            data_atual_ddmm = f"{int(dia_atual):02d}"
+        else:
+            data_atual_ddmm = "--/--"
+
+    val_atual = round(_to_float(checkpoint_info.get("valor_atual")), 2)
+    val_comp = round(_to_float(checkpoint_info.get("valor_comp")), 2)
+    diff_raw = checkpoint_info.get("diferenca")
+    diferenca = round(_to_float(diff_raw), 2) if diff_raw is not None else round(val_atual - val_comp, 2)
+
+    if abs(diferenca) < 0.005:
+        sentimento = "neutro"
+        icone = "="
+        badge_texto = mascara if privacidade else "= R$ 0,00"
+    elif diferenca > 0:
+        sentimento = "positivo"
+        icone = "▲"
+        badge_texto = f"▲ {mascara}" if privacidade else f"▲ +{formatar_moeda_br(abs(diferenca))}"
+    else:
+        sentimento = "negativo"
+        icone = "▼"
+        badge_texto = f"▼ {mascara}" if privacidade else f"▼ -{formatar_moeda_br(abs(diferenca))}"
+
+    if privacidade:
+        txt_atual = mascara
+        txt_comp = mascara
+    else:
+        txt_atual = formatar_moeda_br(val_atual, com_sinal=False)
+        txt_comp = formatar_moeda_br(val_comp, com_sinal=False)
+
+    comp_abrev = str(rotulo_comp_abrev).strip()
+    texto_esquerda = f"Até {data_atual_ddmm}: {txt_atual} · {comp_abrev}: {txt_comp}"
+
+    return {
+        "texto_esquerda": texto_esquerda,
+        "badge_texto": badge_texto,
+        "sentimento": sentimento,
+        "icone": icone,
+        "valor_atual": val_atual,
+        "valor_comp": val_comp,
+        "diferenca": diferenca,
+    }
+
+
+def resumir_blindagem_mobile(protecao_fluxo: Optional[dict]) -> dict:
+    """
+    Normaliza `pacote["protecao_fluxo"]` para o card compacto Mobile
+    `Blindagem de Fluxo de Caixa` + lista expansível de janelas de sobrevivência.
+    100% seguro com `None`, `{}` ou payloads parciais.
+    """
+    pf = protecao_fluxo if isinstance(protecao_fluxo, dict) else {}
+
+    teto_seguro = round(_to_float(pf.get("teto_seguro_gasto")), 2)
+    sobra_falsa = round(max(0.0, _to_float(pf.get("sobra_falsa_travada"))), 2)
+    sobra_projetada = round(_to_float(pf.get("sobra_projetada")), 2)
+    menor_saldo_futuro = round(_to_float(pf.get("menor_saldo_futuro")), 2)
+    pct_investimento = round(_to_float(pf.get("pct_investimento")), 1)
+    fica_negativo = bool(pf.get("fica_negativo_no_meio"))
+    tem_armadilha = bool(pf.get("tem_armadilha_fluxo") or sobra_falsa > 0.005 or fica_negativo)
+
+    data_gargalo_ddmm = _formatar_ddmm(pf.get("data_gargalo"))
+    if tem_armadilha and data_gargalo_ddmm:
+        badge_texto = f"Gargalo em {data_gargalo_ddmm}"
+    elif fica_negativo:
+        badge_texto = "Risco de saldo negativo"
+    elif tem_armadilha:
+        badge_texto = "Atenção ao fluxo"
+    else:
+        badge_texto = "Fluxo Blindado"
+
+    janelas_out: list[dict] = []
+    for j in pf.get("janelas_sobrevivencia") or []:
+        if not isinstance(j, dict):
+            continue
+        di_fmt = _formatar_ddmm(j.get("data_inicio")) or "--/--"
+        df_fmt = _formatar_ddmm(j.get("data_fim")) or "--/--"
+        status_raw = str(j.get("status") or "").strip().lower()
+        if not status_raw:
+            status_raw = "atencao" if bool(j.get("eh_gargalo_do_mes")) else "ok"
+        janelas_out.append(
+            {
+                "periodo_label": f"{di_fmt} → {df_fmt}",
+                "teto_livre": round(_to_float(j.get("teto_livre_janela")), 2),
+                "menor_saldo": round(_to_float(j.get("menor_saldo_janela")), 2),
+                "despesas": round(_to_float(j.get("despesas_janela")), 2),
+                "receita_inicio": round(_to_float(j.get("receita_inicio")), 2),
+                "eh_gargalo": bool(j.get("eh_gargalo_do_mes")),
+                "status": status_raw,
+            }
+        )
+
+    return {
+        "tem_armadilha": tem_armadilha,
+        "fica_negativo": fica_negativo,
+        "badge_texto": badge_texto,
+        "teto_seguro": teto_seguro,
+        "sobra_falsa": sobra_falsa,
+        "sobra_projetada": sobra_projetada,
+        "menor_saldo_futuro": menor_saldo_futuro,
+        "pct_investimento": pct_investimento,
+        "janelas": janelas_out,
+    }

@@ -729,17 +729,20 @@ def test_mobile_segmented_2_abas_comparacao_e_privacidade(monkeypatch):
     _set_mes(page, 2026, 12)
     view = cal_view.criar_view_analises(page)
 
-    # Aba 1 (Calendário) ativa por padrão: Calendário + Blindagem + Crédito
+    # Aba 1 (Calendário) ativa por padrão: Calendário + Dia Selecionado + Blindagem + Próximas Despesas
     assert _encontrar_por_data(view, "analises_mobile_hero") is not None
     assert _encontrar_por_data(view, "analises_card_calendario") is not None
+    assert _encontrar_por_data(view, "analises_mobile_selected_day_card") is not None
     assert _encontrar_por_data(view, "analises_blindagem_banner") is not None
-    assert _encontrar_por_data(view, "analises_card_raio_x_credito") is not None
+    assert _encontrar_por_data(view, "analises_mobile_proximas_card") is not None
     assert _encontrar_por_data(view, "analises_card_raio_x_categorias") is None
+    assert _encontrar_por_data(view, "analises_card_raio_x_credito") is None
 
-    # Troca para Aba 2 (Gráficos): Raio-X Categorias (Donut) + 6 Potes
+    # Troca para Aba 2 (Gráficos): Raio-X Categorias (Donut) + 6 Potes + Raio-X do Crédito
     _disparar_click(_encontrar_por_data(view, "analises_mobile_tab_graficos"))
     assert _encontrar_por_data(view, "analises_card_raio_x_categorias") is not None
     assert _encontrar_por_data(view, "analises_card_seis_potes") is not None
+    assert _encontrar_por_data(view, "analises_card_raio_x_credito") is not None
     assert any(isinstance(c, cv.Canvas) for c in _percorrer(view))
     _auditar_anti_gray_box(view, "analises_mobile_tab_graficos_light")
 

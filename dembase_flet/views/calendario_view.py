@@ -53,13 +53,24 @@ from core.analises_engine import (
     clamp_dia_mes,
     construir_curva_acumulada_comparativa,
     construir_drilldown_relatorios,
+    construir_faixa_comparativa_dia_mobile,
     criar_estado_analises,
     formatar_mes_curto_ano_pt,
     formatar_mes_de_ano_pt,
     listar_opcoes_mes_comparacao,
+    resumir_blindagem_mobile,
+)
+from core.calendario_mobile_logic import (
+    aggregate_calendar_days,
+    build_day_detail,
+    build_month_grid,
+    build_upcoming_expenses,
+    compute_hero_summary,
+    compute_month_insights,
 )
 from views.shell_view import (
     criar_shell,
+    ROTA_CONTAS_CARTOES,
     ROTA_POTES,
     is_mobile_contas_cartoes,
     obter_estado_periodo_atual,
@@ -76,8 +87,14 @@ from views.widgets.analises_ui import (
     construir_card_raio_x_credito,
     construir_card_seis_potes_analises,
     abrir_modal_detalhes_dia_analises,
-    construir_hero_mobile_analises,
-    construir_segmented_tabs_mobile_analises,
+)
+from views.widgets.analises_mobile_calendario import (
+    construir_aba_calendario_mobile,
+    construir_hero_saldo_mobile,
+    construir_tabs_mobile_analises,
+)
+from views.widgets.analises_mobile_graficos import (
+    construir_aba_graficos_mobile,
 )
 import services.supabase_client as db
 
@@ -395,6 +412,7 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
     ]
     aba_mobile_ref: list[str] = ["calendario"]  # "calendario" | "graficos"
     mostrar_todas_cats: list[bool] = [False]
+    mostrar_todas_proximas: list[bool] = [False]
     privacy_ref: list[bool] = [bool(obter_modo_privacidade(page))]
 
     # Armazenamento de dados carregados
@@ -867,7 +885,7 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
     def _on_cal_modo_change(modo_ui: str) -> None:
         st = state_ref[0]
         novo_eng = _MAP_UI_TO_ENGINE_CAL_MODO.get(modo_ui, "entradas_saidas")
-        if novo_eng == "curva_comparativa" and st.mes_comparacao is None:
+        if not mobile and novo_eng == "curva_comparativa" and st.mes_comparacao is None:
             novo_eng = "entradas_saidas"
         st.calendario_modo = novo_eng
         _renderizar(atualizar_ui=True)
@@ -902,12 +920,13 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
                 modo_calculo=st.modo_calculo,
             )
             mostrar_todas_cats[0] = False
+            mostrar_todas_proximas[0] = False
             carregar_dados(inicial=False)
         else:
             st.dia_selecionado = clamp_dia_mes(alvo.day, alvo.year, alvo.month)
             _renderizar(atualizar_ui=True)
 
-    def _on_day_click(dt_iso: str, _dia_info: dict, _vencs: list) -> None:
+    def _on_day_click(dt_iso: str, _dia_info: dict | None = None, _vencs: list | None = None) -> None:
         st = state_ref[0]
         try:
             d_obj = date.fromisoformat(str(dt_iso)[:10])
@@ -918,8 +937,23 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
         ja_selecionado = st.dia_selecionado == d_obj.day
         st.dia_selecionado = d_obj.day
         _renderizar(atualizar_ui=True)
-        if mobile or ja_selecionado:
+        if not mobile and ja_selecionado:
             _abrir_modal_dia_atual()
+
+    def _on_mobile_day_click(dt_iso: str) -> None:
+        st = state_ref[0]
+        try:
+            d_obj = date.fromisoformat(str(dt_iso)[:10])
+        except Exception:
+            return
+        if (d_obj.year, d_obj.month) != st.mes_principal:
+            return
+        st.dia_selecionado = d_obj.day
+        _renderizar(atualizar_ui=True)
+
+    def _on_toggle_mostrar_todas_proximas() -> None:
+        mostrar_todas_proximas[0] = not mostrar_todas_proximas[0]
+        _renderizar(atualizar_ui=True)
 
     def _on_cat_tipo_change(novo_tipo: str) -> None:
         st = state_ref[0]
@@ -1018,114 +1052,217 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
             else kpis_res.get("saldo_base", 0.0)
         )
 
-        # Componentes reutilizados entre Desktop e Mobile
-        banner_blindagem = construir_banner_blindagem_analises(
-            pac_p.get("protecao_fluxo"),
-            expanded=st.blindagem_expandida,
-            on_toggle=_on_toggle_blindagem,
-            page_ou_dark=page,
-            privacy_hidden=priv,
-            mobile=mobile,
-        )
-
-        card_calendario = construir_card_calendario_analises(
-            mes=m_p,
-            ano=a_p,
-            dias_lista=pac_p.get("dias") or [],
-            faturas_lista=pac_p.get("cartoes_faturas") or faturas,
-            dia_selecionado=dia_sel_iso,
-            modo_calendario=modo_cal_ui,
-            camadas_ativas=camadas_dict,
-            checkpoint_info=cp_res,
-            rodape_comparativo=rodape_res,
-            serie_curva_atual=serie_curva_atual,
-            serie_curva_comp=serie_curva_comp,
-            rotulo_atual_curto=rot_atual_curto,
-            rotulo_comp_curto=rot_comp_abrev if mobile else rot_comp_curto,
-            on_modo_change=_on_cal_modo_change,
-            on_layer_toggle=_on_layer_toggle,
-            on_hoje_click=_on_hoje_click,
-            on_day_click=_on_day_click,
-            on_ver_detalhes=_abrir_modal_dia_atual,
-            on_lancar_dia=lambda iso_d: _abrir_lancamento_com_prefill(prefill={"data": iso_d}),
-            hoje_ref=hoje_d,
-            page_ou_dark=page,
-            privacy_hidden=priv,
-            mobile=mobile,
-        )
-
-        card_categorias = construir_card_raio_x_categorias(
-            categorias=cats_res.get("categorias") or [],
-            total=float(cats_res.get("total_geral") or 0.0),
-            tipo_ativo=st.categorias_tipo,
-            modo_lista=st.categorias_visao,
-            categoria_expandida_id=st.categoria_expandida_id,
-            mostrar_todas=mostrar_todas_cats[0],
-            rotulo_comp_curto=rot_comp_curto,
-            on_tipo_change=_on_cat_tipo_change,
-            on_modo_change=_on_cat_modo_change,
-            on_toggle_categoria=_on_toggle_cat_accordion,
-            on_ver_tudo_categoria=lambda cid, tp: _navegar_drilldown("categoria", categoria_id=cid, tipo=tp),
-            on_toggle_mostrar_todas=_on_toggle_mostrar_todas_cats,
-            page_ou_dark=page,
-            privacy_hidden=priv,
-        )
-
-        card_credito = construir_card_raio_x_credito(
-            total_a_vista=float(cred_res.get("total_a_vista") or 0.0),
-            total_parcelado=float(cred_res.get("total_parcelado") or 0.0),
-            pct_a_vista=float(cred_res.get("pct_a_vista") or 0.0),
-            pct_parcelado=float(cred_res.get("pct_parcelado") or 0.0),
-            cartoes_faturas=cred_res.get("cartoes_ativos") or [],
-            on_ver_todos=lambda: _navegar_drilldown("credito_todos"),
-            on_click_cartao=lambda cid: _navegar_drilldown("cartao", cartao_id=cid),
-            page_ou_dark=page,
-            privacy_hidden=priv,
-            max_cartoes=3 if mobile else 4,
-        )
-
-        card_potes = construir_card_seis_potes_analises(
-            potes=potes_ritmo.get("potes") or [],
-            subtitulo_ritmo=str(potes_ritmo.get("subtitulo") or ""),
-            pct_mes_decorrido=potes_ritmo.get("pct_mes_decorrido"),
-            mostrar_marcador_hoje=bool(potes_ritmo.get("mostrar_marcador_hoje")),
-            dia_hoje_label=potes_ritmo.get("dia_hoje"),
-            rotulo_comp_curto=rot_comp_abrev,
-            on_ajustar_metas=lambda: navegar(page, ROTA_POTES),
-            on_click_pote=lambda pid: _navegar_drilldown("pote", pote_id=pid),
-            page_ou_dark=page,
-            privacy_hidden=priv,
-            mobile=mobile,
-        )
-
         if mobile:
-            kpis_m = pac_p.get("kpis") or {}
-            guardado_m = float(kpis_m.get("investimentos_mes", 0.0) or 0.0)
-            hero_mobile = construir_hero_mobile_analises(
+            is_dark_m = bool(T.obter_tokens_tema(page)["IS_DARK"])
+            modo_saldo_mob = "com_saldo" if st.modo_calculo == "com_saldo" else "movimento"
+            hero_summary = compute_hero_summary(
+                pac_p,
+                modo_saldo=modo_saldo_mob,
+                ano=a_p,
+                mes=m_p,
+            )
+            hero_mobile = construir_hero_saldo_mobile(
                 saldo_mes=float(kpis_res["resultado_liquido"]["valor"]),
                 entradas=float(kpis_res["receitas"]["valor"]),
                 saidas=float(kpis_res["despesas"]["valor"]),
-                guardado=guardado_m,
+                guardado=float(hero_summary.guardado),
                 comprometimento_pct=float(kpis_res["comprometimento"]["pct"]),
                 modo_saldo=modo_saldo_ui,
-                rotulo_comp_curto=rot_comp_abrev,
+                rotulo_comp_abrev=rot_comp_abrev,
                 on_modo_saldo_change=_on_modo_saldo_change,
                 on_abrir_comparacao=_abrir_picker_comparacao_mobile,
-                page_ou_dark=page,
+                is_dark=is_dark_m,
                 privacy_hidden=priv,
             )
-            seg_tabs = construir_segmented_tabs_mobile_analises(
+            seg_tabs = construir_tabs_mobile_analises(
                 aba_mobile_ref[0],
                 on_change=_on_mobile_tab_change,
-                page_ou_dark=page,
+                is_dark=is_dark_m,
             )
             if aba_mobile_ref[0] == "graficos":
-                aba_controls: list[ft.Control] = [card_categorias, card_potes]
+                aba_controls: list[ft.Control] = construir_aba_graficos_mobile(
+                    categorias_data=cats_res,
+                    tipo_ativo=st.categorias_tipo,
+                    visao_ativa=st.categorias_visao,
+                    categoria_expandida_id=st.categoria_expandida_id,
+                    mostrar_todas_cats=mostrar_todas_cats[0],
+                    rotulo_comp_curto=rot_comp_curto,
+                    rotulo_comp_abrev=rot_comp_abrev,
+                    potes_ritmo=potes_ritmo,
+                    credito_data=cred_res,
+                    on_tipo_change=_on_cat_tipo_change,
+                    on_visao_change=_on_cat_modo_change,
+                    on_abrir_comparacao=_abrir_picker_comparacao_mobile,
+                    on_toggle_categoria=_on_toggle_cat_accordion,
+                    on_toggle_mostrar_todas=_on_toggle_mostrar_todas_cats,
+                    on_ver_relatorios_cats=lambda: _navegar_drilldown(
+                        "kpi_despesas" if st.categorias_tipo == "despesas" else "kpi_receitas"
+                    ),
+                    on_ver_categoria_relatorio=lambda cid, tp: _navegar_drilldown(
+                        "categoria", categoria_id=cid, tipo=tp
+                    ),
+                    on_ajustar_metas=lambda: navegar(page, ROTA_POTES),
+                    on_click_pote=lambda pid: _navegar_drilldown("pote", pote_id=pid),
+                    on_ver_todos_cartoes=lambda: navegar(page, ROTA_CONTAS_CARTOES),
+                    on_click_cartao=lambda cid: _navegar_drilldown("cartao", cartao_id=cid),
+                    is_dark=is_dark_m,
+                    privacy_hidden=priv,
+                )
             else:
-                aba_controls = [card_calendario, banner_blindagem, card_credito]
+                weeks_m = build_month_grid(a_p, m_p)
+                cells_by_iso_m, daily_spend_m = aggregate_calendar_days(
+                    pac_p,
+                    a_p,
+                    m_p,
+                    filtros_ativos=st.camadas_ativas,
+                    privacidade=priv,
+                )
+                insights_m = compute_month_insights(
+                    daily_spend_m,
+                    a_p,
+                    m_p,
+                    privacidade=priv,
+                )
+                selected_day_m = build_day_detail(
+                    pac_p,
+                    dia_sel_iso,
+                    filtros_ativos=st.camadas_ativas,
+                    privacidade=priv,
+                )
+                ref_upcoming_dt = (
+                    hoje_d
+                    if (a_p, m_p) == (hoje_d.year, hoje_d.month)
+                    else date(a_p, m_p, 1)
+                )
+                upcoming_m = build_upcoming_expenses(
+                    pac_p,
+                    ano=a_p,
+                    mes=m_p,
+                    reference_date=ref_upcoming_dt,
+                    privacidade=priv,
+                )
+                faixa_comp_m = construir_faixa_comparativa_dia_mobile(
+                    cp_res,
+                    rot_comp_abrev,
+                    privacidade=priv,
+                )
+                blindagem_m = resumir_blindagem_mobile(pac_p.get("protecao_fluxo"))
+
+                aba_controls = construir_aba_calendario_mobile(
+                    ano=a_p,
+                    mes=m_p,
+                    weeks=weeks_m,
+                    cells_by_iso=cells_by_iso_m,
+                    insights=insights_m,
+                    selected_day=selected_day_m,
+                    upcoming=upcoming_m,
+                    modo_calendario=modo_cal_ui,
+                    camadas_ativas=st.camadas_ativas,
+                    faixa_comparativa=faixa_comp_m,
+                    rotulo_comp_abrev=rot_comp_abrev,
+                    serie_curva_atual=serie_curva_atual,
+                    serie_curva_comp=serie_curva_comp,
+                    rotulo_atual_curto=rot_atual_curto,
+                    rotulo_comp_curto=rot_comp_curto,
+                    blindagem_resumo=blindagem_m,
+                    blindagem_expandida=st.blindagem_expandida,
+                    mostrar_todas_proximas=mostrar_todas_proximas[0],
+                    hoje_ref=hoje_d,
+                    on_modo_change=_on_cal_modo_change,
+                    on_layer_toggle=_on_layer_toggle,
+                    on_abrir_comparacao=_abrir_picker_comparacao_mobile,
+                    on_day_click=_on_mobile_day_click,
+                    on_lancar_dia=lambda iso_d: _abrir_lancamento_com_prefill(prefill={"data": iso_d}),
+                    on_ver_relatorios_dia=lambda iso_d: _navegar_drilldown("dia", data_iso=iso_d),
+                    on_toggle_blindagem=_on_toggle_blindagem,
+                    on_upcoming_click=_on_mobile_day_click,
+                    on_ver_todas_proximas=_on_toggle_mostrar_todas_proximas,
+                    is_dark=is_dark_m,
+                    privacy_hidden=priv,
+                )
 
             container_raiz.controls = [hero_mobile, seg_tabs, *aba_controls]
         else:
+            # Componentes Desktop (inalterados)
+            banner_blindagem = construir_banner_blindagem_analises(
+                pac_p.get("protecao_fluxo"),
+                expanded=st.blindagem_expandida,
+                on_toggle=_on_toggle_blindagem,
+                page_ou_dark=page,
+                privacy_hidden=priv,
+                mobile=False,
+            )
+
+            card_calendario = construir_card_calendario_analises(
+                mes=m_p,
+                ano=a_p,
+                dias_lista=pac_p.get("dias") or [],
+                faturas_lista=pac_p.get("cartoes_faturas") or faturas,
+                dia_selecionado=dia_sel_iso,
+                modo_calendario=modo_cal_ui,
+                camadas_ativas=camadas_dict,
+                checkpoint_info=cp_res,
+                rodape_comparativo=rodape_res,
+                serie_curva_atual=serie_curva_atual,
+                serie_curva_comp=serie_curva_comp,
+                rotulo_atual_curto=rot_atual_curto,
+                rotulo_comp_curto=rot_comp_curto,
+                on_modo_change=_on_cal_modo_change,
+                on_layer_toggle=_on_layer_toggle,
+                on_hoje_click=_on_hoje_click,
+                on_day_click=_on_day_click,
+                on_ver_detalhes=_abrir_modal_dia_atual,
+                on_lancar_dia=lambda iso_d: _abrir_lancamento_com_prefill(prefill={"data": iso_d}),
+                hoje_ref=hoje_d,
+                page_ou_dark=page,
+                privacy_hidden=priv,
+                mobile=False,
+            )
+
+            card_categorias = construir_card_raio_x_categorias(
+                categorias=cats_res.get("categorias") or [],
+                total=float(cats_res.get("total_geral") or 0.0),
+                tipo_ativo=st.categorias_tipo,
+                modo_lista=st.categorias_visao,
+                categoria_expandida_id=st.categoria_expandida_id,
+                mostrar_todas=mostrar_todas_cats[0],
+                rotulo_comp_curto=rot_comp_curto,
+                on_tipo_change=_on_cat_tipo_change,
+                on_modo_change=_on_cat_modo_change,
+                on_toggle_categoria=_on_toggle_cat_accordion,
+                on_ver_tudo_categoria=lambda cid, tp: _navegar_drilldown("categoria", categoria_id=cid, tipo=tp),
+                on_toggle_mostrar_todas=_on_toggle_mostrar_todas_cats,
+                page_ou_dark=page,
+                privacy_hidden=priv,
+            )
+
+            card_credito = construir_card_raio_x_credito(
+                total_a_vista=float(cred_res.get("total_a_vista") or 0.0),
+                total_parcelado=float(cred_res.get("total_parcelado") or 0.0),
+                pct_a_vista=float(cred_res.get("pct_a_vista") or 0.0),
+                pct_parcelado=float(cred_res.get("pct_parcelado") or 0.0),
+                cartoes_faturas=cred_res.get("cartoes_ativos") or [],
+                on_ver_todos=lambda: _navegar_drilldown("credito_todos"),
+                on_click_cartao=lambda cid: _navegar_drilldown("cartao", cartao_id=cid),
+                page_ou_dark=page,
+                privacy_hidden=priv,
+                max_cartoes=4,
+            )
+
+            card_potes = construir_card_seis_potes_analises(
+                potes=potes_ritmo.get("potes") or [],
+                subtitulo_ritmo=str(potes_ritmo.get("subtitulo") or ""),
+                pct_mes_decorrido=potes_ritmo.get("pct_mes_decorrido"),
+                mostrar_marcador_hoje=bool(potes_ritmo.get("mostrar_marcador_hoje")),
+                dia_hoje_label=potes_ritmo.get("dia_hoje"),
+                rotulo_comp_curto=rot_comp_abrev,
+                on_ajustar_metas=lambda: navegar(page, ROTA_POTES),
+                on_click_pote=lambda pid: _navegar_drilldown("pote", pote_id=pid),
+                page_ou_dark=page,
+                privacy_hidden=priv,
+                mobile=False,
+            )
+
             opcoes_comp_raw = listar_opcoes_mes_comparacao(st.mes_principal, quantidade=12)
             opcoes_dd = [(str(o["chave"]), str(o["label"])) for o in opcoes_comp_raw]
             chave_comp_atual = (
@@ -1254,6 +1391,7 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
             modo_calculo=st_ant.modo_calculo,
         )
         mostrar_todas_cats[0] = False
+        mostrar_todas_proximas[0] = False
         carregar_dados(inicial=False)
 
     def _on_periodo_change(_d_ini: str, _d_fim: str, m: int, a: int) -> None:
@@ -1278,7 +1416,11 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
     carregar_dados(inicial=True)
 
     conteudo_final: ft.Control = (
-        container_raiz
+        ft.Container(
+            data="analises_mobile_body_padding",
+            padding=pad(bottom=104),
+            content=container_raiz,
+        )
         if mobile
         else ft.Container(
             alignment=ft.Alignment(0, -1),
@@ -1302,6 +1444,24 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
         on_refresh=_on_pull_refresh if mobile else None,
         on_hoje_click=_on_hoje_click if mobile else None,
     )
+
+    if mobile:
+        # Oculta barra de rolagem cinza lateral no Mobile (ScrollMode.HIDDEN) mantendo PTR e spacer >= 104
+        def _aplicar_scroll_hidden(ctrl: Any) -> bool:
+            if isinstance(ctrl, ft.Column) and getattr(ctrl, "scroll", None) is not None:
+                ctrl.scroll = ft.ScrollMode.HIDDEN
+                return True
+            sub = getattr(ctrl, "content", None)
+            if isinstance(sub, ft.Control) and _aplicar_scroll_hidden(sub):
+                return True
+            for ch in (getattr(ctrl, "controls", None) or []):
+                if isinstance(ch, ft.Control) and _aplicar_scroll_hidden(ch):
+                    return True
+            return False
+
+        for vc in (view.controls or []):
+            if _aplicar_scroll_hidden(vc):
+                break
 
     # Alternância limpa Mobile (<1024px) <-> Desktop (>=1024px) em resize
     _tok_view = nav_guard.capturar(page)
