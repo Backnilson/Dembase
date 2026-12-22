@@ -21,7 +21,7 @@ from typing import Any
 
 import flet as ft
 
-from core import storage
+from core import nav_guard, storage
 from core import theme as T
 from core import theme_tokens as TT
 from core.constants import formatar_data_br, formatar_moeda
@@ -44,7 +44,6 @@ from core.relatorios_engine import (
     resumo_cartoes_parcelas,
 )
 from core.report_context import ReportContext
-from core.responsive import is_mobile
 from services import supabase_client as db
 from services.relatorios_export_service import (
     gerar_csv_relatorio,
@@ -57,7 +56,7 @@ from views.relatorios_view import (
     ler_filtro_inicial_relatorio,
     limpar_filtro_inicial_relatorio,
 )
-from views.shell_view import ROTA_RELATORIOS, criar_shell
+from views.shell_view import ROTA_RELATORIOS, criar_shell, is_mobile_contas_cartoes
 from views.widgets.custom_date_picker import abrir_modal_periodo_mobills
 from views.widgets.lancamento_sheet import abrir_lancamento_async
 from views.widgets.relatorios_auditoria_ui import (
@@ -65,12 +64,22 @@ from views.widgets.relatorios_auditoria_ui import (
     construir_banner_filtro_inicial,
     construir_card_extrato_detalhado,
     construir_command_card_desktop,
-    construir_command_mobile,
     construir_floating_bulk_bar,
     construir_metric_cards_strip,
     construir_visao_cartoes_parcelas,
     construir_visao_saldo_por_banco,
     obter_paleta_relatorios,
+)
+from views.widgets.relatorios_mobile import (
+    abrir_bottom_sheet_exportar_mobile,
+    construir_aba_cartoes_parcelas_mobile,
+    construir_aba_extrato_mobile,
+    construir_aba_saldo_banco_mobile,
+    construir_barra_lote_mobile,
+    construir_card_resumo_mobile,
+    construir_hub_comando_mobile,
+    formatar_intervalo_mobile,
+    obter_paleta_relatorios_mobile,
 )
 
 
@@ -115,8 +124,8 @@ def criar_view_hub_relatorios(
     Substitui o antigo hub de 7 cards + widgets analíticos mantendo 100% do
     backend compartilhado e a ponte de filtros (`ReportContext` + `relatorio_filtro_inicial`).
     """
-    mobile = is_mobile(page)
-    paleta = obter_paleta_relatorios(page)
+    mobile = is_mobile_contas_cartoes(page)
+    paleta = obter_paleta_relatorios_mobile(page) if mobile else obter_paleta_relatorios(page)
     est_p = obter_estado_periodo_atual(page)
 
     # ── 1. Estado Inicial (ReportContext URL + relatorio_filtro_inicial sessão) ──
@@ -177,6 +186,45 @@ def criar_view_hub_relatorios(
         except Exception:
             pass
 
+    def _invalidar_caches_sessao():
+        for tipo_cache in ("dashboard", "lancamentos", "contas", "cartoes", "faturas"):
+            try:
+                db.invalidar_cache(tipo_cache)
+            except Exception:
+                pass
+        try:
+            from services.dashboard_service import invalidate_dashboard_cache
+            invalidate_dashboard_cache(page)
+        except Exception:
+            pass
+
+    def _obter_contas_e_cartoes_para_chips() -> list[dict]:
+        combinados: list[dict] = []
+        vistos: set[str] = set()
+        for fonte in (dados.get("contas") or [], dados.get("cartoes") or []):
+            for item in fonte:
+                if not isinstance(item, dict):
+                    continue
+                cid = str(item.get("id") or "").strip()
+                if not cid or cid in vistos:
+                    continue
+                vistos.add(cid)
+                combinados.append(item)
+        return combinados
+
+    txt_periodo_mobile = (
+        ft.Text(
+            formatar_intervalo_mobile(estado_ref[0].data_inicio, estado_ref[0].data_fim),
+            data="relatorios_periodo_label_mobile",
+            size=11.5,
+            weight=ft.FontWeight.W_600,
+            color=paleta["text_primary"],
+            no_wrap=True,
+        )
+        if mobile
+        else None
+    )
+
     # ── 3. Campo de busca persistente (preserva foco durante digitação) ──────
     def _ao_digitar_busca(e):
         novo_txt = str(e.control.value or "") if (e and e.control) else ""
@@ -190,9 +238,9 @@ def criar_view_hub_relatorios(
         value=estado_ref[0].busca_texto,
         hint_text="Buscar lançamento..." if mobile else "Buscar por descrição, tag ou observação...",
         prefix_icon=ft.Icons.SEARCH_ROUNDED,
-        expand=True,
+        expand=1 if mobile else True,
         height=42 if mobile else 40,
-        border_radius=T.RADIUS_MD,
+        border_radius=14 if mobile else T.RADIUS_MD,
         filled=True,
         fill_color=paleta["input_bg"],
         border_color=paleta["input_border"],
@@ -215,8 +263,8 @@ def criar_view_hub_relatorios(
         visible=False,
         left=12 if mobile else 16,
         right=12 if mobile else 16,
-        bottom=12 if mobile else 16,
-        alignment=ft.Alignment(0, 1),
+        bottom=42 if mobile else 16,
+        alignment=None if mobile else ft.Alignment(0, 1),
     )
 
     # ── 5. Pipeline de filtragem/ordenação/métricas (100% puro) ──────────────
@@ -318,6 +366,16 @@ def criar_view_hub_relatorios(
     def _on_export_pdf():
         _executar_async(page, _exportar_async, "pdf")
 
+    def _on_open_exportar_mobile():
+        recorte = _computar_recorte()
+        abrir_bottom_sheet_exportar_mobile(
+            page,
+            paleta,
+            qtd_itens=len(recorte["filtrados"]),
+            on_export_csv=_on_export_csv,
+            on_export_pdf=_on_export_pdf,
+        )
+
     # ── 7. Ações de Filtro, Período e Visões ─────────────────────────────────
     def _abrir_modal_periodo():
         st = estado_ref[0]
@@ -353,6 +411,14 @@ def criar_view_hub_relatorios(
 
     def _on_select_periodo_preset(preset: str):
         estado_ref[0] = aplicar_preset_periodo(estado_ref[0], preset)
+        st_novo = estado_ref[0]
+        atualizar_datas_periodo_global(
+            page,
+            st_novo.data_inicio,
+            st_novo.data_fim,
+            st_novo.data_fim.month,
+            st_novo.data_fim.year,
+        )
         _renderizar_tudo()
         _carregar_dados(forcar=True)
 
@@ -524,6 +590,7 @@ def criar_view_hub_relatorios(
                     if str(it.get("id") or "") in ids_upd:
                         it["status"] = "Pago"
 
+            _invalidar_caches_sessao()
             estado_ref[0] = replace(estado_ref[0], selecionados_ids=set())
             _renderizar_tudo()
             await _carregar_dados_async(forcar=True)
@@ -532,6 +599,76 @@ def criar_view_hub_relatorios(
 
     def _on_bulk_marcar_pago():
         _executar_async(page, _marcar_selecionados_pago_async)
+
+    async def _excluir_selecionados_lote_async():
+        recorte = _computar_recorte()
+        ids_sel = list(recorte["resumo_sel"]["ids_validos"])
+        if not ids_sel:
+            return
+        excluidos: set[str] = set()
+        erros = 0
+        for lid in ids_sel:
+            try:
+                await asyncio.to_thread(db.deletar_lancamento, lid)
+                excluidos.add(lid)
+            except Exception:
+                erros += 1
+        if excluidos:
+            dados["lancamentos_brutos"] = [
+                it for it in dados["lancamentos_brutos"]
+                if str(it.get("id") or "") not in excluidos
+            ]
+            _invalidar_caches_sessao()
+        estado_ref[0] = replace(estado_ref[0], selecionados_ids=set())
+        if excluidos and erros == 0:
+            T.mostrar_feedback(page, f"{len(excluidos)} lançamento(s) excluído(s)!", "sucesso")
+        elif excluidos and erros > 0:
+            T.mostrar_feedback(
+                page,
+                f"{len(excluidos)} excluído(s); {erros} erro(s) ao excluir.",
+                "alerta",
+            )
+        else:
+            T.mostrar_feedback(page, "Não foi possível excluir os lançamentos selecionados.", "erro")
+        _renderizar_tudo()
+        if excluidos:
+            await _carregar_dados_async(forcar=True)
+
+    def _on_bulk_excluir():
+        recorte = _computar_recorte()
+        ids_sel = list(recorte["resumo_sel"]["ids_validos"])
+        if not ids_sel:
+            return
+        dlg_ref: list[ft.AlertDialog | None] = [None]
+
+        def _confirmar_lote(_=None):
+            T.fechar_dialogo(page, dlg_ref[0])
+            _executar_async(page, _excluir_selecionados_lote_async)
+
+        dlg = ft.AlertDialog(
+            bgcolor=paleta["surface"],
+            title=ft.Text(
+                "Confirmar Exclusão em Lote",
+                size=16,
+                weight=ft.FontWeight.W_700,
+                color=paleta["text_primary"],
+            ),
+            content=ft.Text(
+                f"Deseja excluir permanentemente {len(ids_sel)} lançamento(s) selecionado(s)?",
+                size=13,
+                color=paleta["text_muted"],
+            ),
+            actions=[
+                ft.TextButton("Cancelar", on_click=lambda _: T.fechar_dialogo(page, dlg_ref[0])),
+                ft.FilledButton(
+                    "Excluir selecionados",
+                    style=ft.ButtonStyle(bgcolor=paleta["despesa"], color=ft.Colors.WHITE),
+                    on_click=_confirmar_lote,
+                ),
+            ],
+        )
+        dlg_ref[0] = dlg
+        T.abrir_dialogo(page, dlg)
 
     def _on_bulk_alterar_pote():
         recorte = _computar_recorte()
@@ -556,6 +693,7 @@ def criar_view_hub_relatorios(
                         if pote_pos is not None:
                             it["pote_posicao"] = pote_pos
                 estado_ref[0] = replace(estado_ref[0], selecionados_ids=set())
+                _invalidar_caches_sessao()
                 T.mostrar_feedback(
                     page,
                     f"Pote '{pote_nome}' aplicado a {qtd_ok} lançamento(s)!",
@@ -640,6 +778,7 @@ def criar_view_hub_relatorios(
         try:
             db.atualizar_lancamento(lid, {"status": novo_status})
             item["status"] = novo_status
+            _invalidar_caches_sessao()
             T.mostrar_feedback(page, f"Status alterado para {novo_status}.", "sucesso")
             _renderizar_tudo()
         except Exception as ex:
@@ -650,7 +789,7 @@ def criar_view_hub_relatorios(
             await abrir_lancamento_async(
                 page,
                 lancamento=item,
-                on_saved=lambda: _carregar_dados(forcar=True),
+                on_saved=lambda: (_invalidar_caches_sessao(), _carregar_dados(forcar=True)),
             )
 
         _executar_async(page, _abrir_edicao)
@@ -659,7 +798,7 @@ def criar_view_hub_relatorios(
         async def _abrir_novo():
             await abrir_lancamento_async(
                 page,
-                on_saved=lambda: _carregar_dados(forcar=True),
+                on_saved=lambda: (_invalidar_caches_sessao(), _carregar_dados(forcar=True)),
             )
 
         _executar_async(page, _abrir_novo)
@@ -681,6 +820,7 @@ def criar_view_hub_relatorios(
                 novos_sel = set(estado_ref[0].selecionados_ids)
                 novos_sel.discard(lid)
                 estado_ref[0] = replace(estado_ref[0], selecionados_ids=novos_sel)
+                _invalidar_caches_sessao()
                 T.mostrar_feedback(page, "Lançamento excluído!", "sucesso")
                 _renderizar_tudo()
             except Exception as ex:
@@ -691,6 +831,7 @@ def criar_view_hub_relatorios(
             try:
                 sid = str(item.get("serie_id") or item.get("recorrente_id"))
                 db.excluir_serie(sid, a_partir_de=str(item.get("data") or "")[:10])
+                _invalidar_caches_sessao()
                 T.mostrar_feedback(page, "Série excluída a partir desta data!", "sucesso")
                 _carregar_dados(forcar=True)
             except Exception as ex:
@@ -748,18 +889,15 @@ def criar_view_hub_relatorios(
     def _renderizar_command(qtd_pendentes: int):
         st = estado_ref[0]
         if mobile:
-            host_command.content = construir_command_mobile(
+            host_command.content = construir_hub_comando_mobile(
                 paleta,
                 state=st,
-                contas=dados["contas"],
-                qtd_pendentes=qtd_pendentes,
+                contas=_obter_contas_e_cartoes_para_chips(),
                 qtd_filtros_avancados=contar_filtros_avancados_ativos(st),
                 txt_busca_control=txt_busca,
                 on_open_filtros_sheet=_on_open_filtros_sheet,
                 on_select_banco=_on_select_banco,
                 on_select_view=_on_select_view,
-                on_toggle_preset=_on_toggle_preset,
-                on_open_periodo=_abrir_modal_periodo,
             )
         else:
             host_command.content = construir_command_card_desktop(
@@ -789,15 +927,25 @@ def criar_view_hub_relatorios(
         st = estado_ref[0]
         priv = privacidade_ref[0]
 
-        host_metrics.content = construir_metric_cards_strip(
-            paleta,
-            metricas=rec["metricas"],
-            preset_ativo=st.preset_ativo,
-            privacidade=priv,
-            mobile=mobile,
-            on_click_entradas=lambda: _on_toggle_preset("receitas"),
-            on_click_saidas=lambda: _on_toggle_preset("despesas"),
-        )
+        if mobile:
+            host_metrics.content = construir_card_resumo_mobile(
+                paleta,
+                metricas=rec["metricas"],
+                preset_ativo=st.preset_ativo,
+                privacidade=priv,
+                on_click_entradas=lambda: _on_toggle_preset("receitas"),
+                on_click_saidas=lambda: _on_toggle_preset("despesas"),
+            )
+        else:
+            host_metrics.content = construir_metric_cards_strip(
+                paleta,
+                metricas=rec["metricas"],
+                preset_ativo=st.preset_ativo,
+                privacidade=priv,
+                mobile=False,
+                on_click_entradas=lambda: _on_toggle_preset("receitas"),
+                on_click_saidas=lambda: _on_toggle_preset("despesas"),
+            )
 
         tem_filtros = bool(
             st.busca_texto.strip()
@@ -809,15 +957,25 @@ def criar_view_hub_relatorios(
 
         if st.view_mode == "saldo_por_banco":
             contas_res = dados["contas_resumo"] or dados["contas"]
-            host_body.content = construir_visao_saldo_por_banco(
-                paleta,
-                contas_resumo=contas_res,
-                conta_selecionada_id=st.conta_cartao_id,
-                relatorio_conta=dados["relatorio_conta"],
-                privacidade=priv,
-                mobile=mobile,
-                on_select_banco=lambda cid: _on_select_banco(cid),
-            )
+            if mobile:
+                host_body.content = construir_aba_saldo_banco_mobile(
+                    paleta,
+                    contas_resumo=contas_res,
+                    conta_selecionada_id=st.conta_cartao_id,
+                    relatorio_conta=dados["relatorio_conta"],
+                    privacidade=priv,
+                    on_select_banco=lambda cid: _on_select_banco(cid),
+                )
+            else:
+                host_body.content = construir_visao_saldo_por_banco(
+                    paleta,
+                    contas_resumo=contas_res,
+                    conta_selecionada_id=st.conta_cartao_id,
+                    relatorio_conta=dados["relatorio_conta"],
+                    privacidade=priv,
+                    mobile=False,
+                    on_select_banco=lambda cid: _on_select_banco(cid),
+                )
         elif st.view_mode == "cartoes_parcelas":
             faturas_para_resumo = list(dados["faturas"] or [])
             alvo_cc = str(st.conta_cartao_id or "").strip()
@@ -841,48 +999,88 @@ def criar_view_hub_relatorios(
                 faturas=faturas_para_resumo,
                 lancamentos=rec["filtrados"],
             )
-            host_body.content = construir_visao_cartoes_parcelas(
-                paleta,
-                resumo_cartoes=resumo_c,
-                cartao_selecionado_id=st.conta_cartao_id,
-                privacidade=priv,
-                mobile=mobile,
-                on_select_cartao=lambda cid: _on_select_banco(cid),
-            )
+            if mobile:
+                host_body.content = construir_aba_cartoes_parcelas_mobile(
+                    paleta,
+                    resumo_cartoes=resumo_c,
+                    cartao_selecionado_id=st.conta_cartao_id,
+                    privacidade=priv,
+                    on_select_cartao=lambda cid: _on_select_banco(cid),
+                )
+            else:
+                host_body.content = construir_visao_cartoes_parcelas(
+                    paleta,
+                    resumo_cartoes=resumo_c,
+                    cartao_selecionado_id=st.conta_cartao_id,
+                    privacidade=priv,
+                    mobile=False,
+                    on_select_cartao=lambda cid: _on_select_banco(cid),
+                )
         else:
-            host_body.content = construir_card_extrato_detalhado(
-                paleta,
-                lancamentos=rec["filtrados"],
-                grupos_dia=rec["grupos"],
-                agrupado_por_dia=rec["agrupado"],
-                ordenacao=st.ordenacao,
-                selecionados_ids=st.selecionados_ids,
-                privacidade=priv,
-                mobile=mobile,
-                tem_filtros_ativos=tem_filtros,
-                on_change_ordenacao=_on_change_ordenacao,
-                on_toggle_select_all=_on_toggle_select_all,
-                on_toggle_select_item=_on_toggle_select_item,
-                on_filter_conta=lambda cid: _on_select_banco(cid),
-                on_toggle_status=_on_toggle_status_item,
-                on_edit_item=_on_edit_item,
-                on_delete_item=_on_delete_item,
-                on_limpar_filtros=_on_limpar_filtros,
-                on_novo_lancamento=_on_novo_lancamento,
-            )
+            if mobile:
+                host_body.content = construir_aba_extrato_mobile(
+                    paleta,
+                    lancamentos=rec["filtrados"],
+                    grupos_dia=rec["grupos"],
+                    agrupado_por_dia=rec["agrupado"],
+                    ordenacao=st.ordenacao,
+                    selecionados_ids=st.selecionados_ids,
+                    privacidade=priv,
+                    tem_filtros_ativos=tem_filtros,
+                    on_change_ordenacao=_on_change_ordenacao,
+                    on_toggle_select_item=_on_toggle_select_item,
+                    on_toggle_status=_on_toggle_status_item,
+                    on_edit_item=_on_edit_item,
+                    on_delete_item=_on_delete_item,
+                    on_limpar_filtros=_on_limpar_filtros,
+                    on_novo_lancamento=_on_novo_lancamento,
+                )
+            else:
+                host_body.content = construir_card_extrato_detalhado(
+                    paleta,
+                    lancamentos=rec["filtrados"],
+                    grupos_dia=rec["grupos"],
+                    agrupado_por_dia=rec["agrupado"],
+                    ordenacao=st.ordenacao,
+                    selecionados_ids=st.selecionados_ids,
+                    privacidade=priv,
+                    mobile=False,
+                    tem_filtros_ativos=tem_filtros,
+                    on_change_ordenacao=_on_change_ordenacao,
+                    on_toggle_select_all=_on_toggle_select_all,
+                    on_toggle_select_item=_on_toggle_select_item,
+                    on_filter_conta=lambda cid: _on_select_banco(cid),
+                    on_toggle_status=_on_toggle_status_item,
+                    on_edit_item=_on_edit_item,
+                    on_delete_item=_on_delete_item,
+                    on_limpar_filtros=_on_limpar_filtros,
+                    on_novo_lancamento=_on_novo_lancamento,
+                )
 
         resumo_sel = rec["resumo_sel"]
         qtd_sel = int(resumo_sel.get("quantidade", 0) or 0)
-        bulk_ctrl = construir_floating_bulk_bar(
-            paleta,
-            quantidade=qtd_sel,
-            soma_liquida=float(resumo_sel.get("soma_liquida", 0.0) or 0.0),
-            privacidade=priv,
-            mobile=mobile,
-            on_marcar_pago=_on_bulk_marcar_pago,
-            on_alterar_pote=_on_bulk_alterar_pote,
-            on_limpar_selecao=_on_limpar_selecao,
-        )
+        if mobile:
+            bulk_ctrl = construir_barra_lote_mobile(
+                paleta,
+                quantidade=qtd_sel,
+                soma_liquida=float(resumo_sel.get("soma_liquida", 0.0) or 0.0),
+                privacidade=priv,
+                on_marcar_pago=_on_bulk_marcar_pago,
+                on_excluir_lote=_on_bulk_excluir,
+                on_alterar_pote=_on_bulk_alterar_pote,
+                on_limpar_selecao=_on_limpar_selecao,
+            )
+        else:
+            bulk_ctrl = construir_floating_bulk_bar(
+                paleta,
+                quantidade=qtd_sel,
+                soma_liquida=float(resumo_sel.get("soma_liquida", 0.0) or 0.0),
+                privacidade=priv,
+                mobile=False,
+                on_marcar_pago=_on_bulk_marcar_pago,
+                on_alterar_pote=_on_bulk_alterar_pote,
+                on_limpar_selecao=_on_limpar_selecao,
+            )
         host_bulk.visible = (qtd_sel >= 1)
         host_bulk.content = bulk_ctrl.content
 
@@ -890,6 +1088,9 @@ def criar_view_hub_relatorios(
             _safe_update()
 
     def _renderizar_tudo(atualizar: bool = True):
+        if txt_periodo_mobile is not None:
+            st_p = estado_ref[0]
+            txt_periodo_mobile.value = formatar_intervalo_mobile(st_p.data_inicio, st_p.data_fim)
         rec = _computar_recorte()
         _renderizar_banner_filtro()
         _renderizar_command(rec["qtd_pendentes"])
@@ -1006,11 +1207,18 @@ def criar_view_hub_relatorios(
                     return await asyncio.to_thread(fn_p_s)
                 return list(POTES_PADRAO)
 
-            res_lancs, res_contas, res_cats, res_potes = await asyncio.gather(
+            async def _fetch_cartoes():
+                fn_cartoes = getattr(db, "listar_cartoes", None)
+                if callable(fn_cartoes):
+                    return await asyncio.to_thread(fn_cartoes)
+                return []
+
+            res_lancs, res_contas, res_cats, res_potes, res_cartoes = await asyncio.gather(
                 _fetch_lancamentos(),
                 _fetch_contas(),
                 _fetch_categorias(),
                 _fetch_potes(),
+                _fetch_cartoes(),
                 return_exceptions=True,
             )
 
@@ -1022,6 +1230,8 @@ def criar_view_hub_relatorios(
                 dados["categorias"] = res_cats
             if isinstance(res_potes, list) and res_potes:
                 dados["potes"] = res_potes
+            if isinstance(res_cartoes, list):
+                dados["cartoes"] = res_cartoes
 
             dados["ultima_carga_key"] = carga_key
 
@@ -1042,6 +1252,11 @@ def criar_view_hub_relatorios(
                 db.invalidar_cache(tipo_cache)
             except Exception:
                 pass
+        try:
+            from services.dashboard_service import invalidate_dashboard_cache
+            invalidate_dashboard_cache(page)
+        except Exception:
+            pass
         _carregar_dados(forcar=True)
 
     def _ao_mudar_privacidade(oculto: bool | None = None):
@@ -1066,7 +1281,10 @@ def criar_view_hub_relatorios(
             host_command,
             host_metrics,
             host_body,
-            ft.Container(height=84 if mobile else 64),
+            ft.Container(
+                height=16 if mobile else 64,
+                data="relatorios_mobile_bottom_spacer" if mobile else None,
+            ),
         ],
     )
 
@@ -1088,16 +1306,42 @@ def criar_view_hub_relatorios(
         page,
         rota_ativa=ROTA_RELATORIOS,
         conteudo=conteudo_final,
-        titulo="Relatórios & Auditoria",
+        titulo="Relatórios" if mobile else "Relatórios & Auditoria",
         subtitulo="Filtros avançados, extratos detalhados e auditoria",
         mostrar_seletor_periodo=False,
         overlay_conteudo=host_bulk,
-        on_perfil_change=lambda _: _carregar_dados(forcar=True),
+        relatorios_periodo_text=txt_periodo_mobile,
+        on_relatorios_periodo_click=_abrir_modal_periodo,
+        on_relatorios_export_click=_on_open_exportar_mobile,
+        on_perfil_change=lambda _: (_invalidar_caches_sessao(), _carregar_dados(forcar=True)),
         on_privacy_change=_ao_mudar_privacidade,
-        on_lancamento_saved=lambda: _carregar_dados(forcar=True),
+        on_lancamento_saved=lambda: (_invalidar_caches_sessao(), _carregar_dados(forcar=True)),
         on_refresh=_on_pull_refresh,
     )
     view_ref[0] = view
+
+    # Alternância limpa Mobile (<1024px) <-> Desktop (>=1024px) em resize
+    _tok_view = nav_guard.capturar(page)
+    _prev_on_resize = getattr(page, "on_resize", None)
+
+    def _on_resize_relatorios(e=None) -> None:
+        if callable(_prev_on_resize):
+            try:
+                _prev_on_resize(e)
+            except Exception:
+                pass
+        if nav_guard.vigente(page, _tok_view) and (is_mobile_contas_cartoes(page) != mobile):
+            fn_reb = getattr(page, "_reconstruir_rota", None)
+            if callable(fn_reb):
+                try:
+                    fn_reb(forcar_rebuild=True)
+                except Exception:
+                    pass
+
+    try:
+        page.on_resize = _on_resize_relatorios
+    except Exception:
+        pass
 
     # Contrato obrigatório preservado (`tests/test_dashboard_desktop.py:1481-1551`)
     view.filtro_inicial_ativo = dict(filtro_inicial_sessao) if filtro_inicial_sessao else None
@@ -1113,6 +1357,7 @@ def criar_view_hub_relatorios(
         "carregar_visao_banco_async": _carregar_visao_banco_async,
         "exportar_async": _exportar_async,
         "marcar_pago_lote_async": _marcar_selecionados_pago_async,
+        "excluir_lote_async": _excluir_selecionados_lote_async,
         "ao_mudar_privacidade": _ao_mudar_privacidade,
     }
     return view

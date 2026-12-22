@@ -707,7 +707,8 @@ def valor_assinado_item(item: dict, conta_id_filtro: Optional[str] = None) -> fl
     """
     if not isinstance(item, dict):
         return 0.0
-    val = abs(round(_to_float(item.get("valor")), 2))
+    val_raw = round(_to_float(item.get("valor")), 2)
+    val = abs(val_raw)
     if val == 0.0:
         return 0.0
 
@@ -729,7 +730,7 @@ def valor_assinado_item(item: dict, conta_id_filtro: Optional[str] = None) -> fl
     if tipo_norm.startswith("rec") or tipo_norm == "entrada":
         return val
     if tipo_norm.startswith("desp") or tipo_norm == "saida":
-        return -val
+        return -val_raw
     return 0.0
 
 
@@ -745,7 +746,8 @@ def _valor_fluxo_real_item(item: dict) -> float:
         return 0.0
     if eh_transferencia(item) or eh_movimento_interno_dembox(item):
         return 0.0
-    val = abs(round(_to_float(item.get("valor")), 2))
+    val_raw = round(_to_float(item.get("valor")), 2)
+    val = abs(val_raw)
     if val == 0.0:
         return 0.0
     tipo_norm = normalizar_texto_busca(item.get("tipo"))
@@ -756,7 +758,7 @@ def _valor_fluxo_real_item(item: dict) -> float:
     if tipo_norm.startswith("desp") or tipo_norm == "saida":
         if bool(item.get("is_emprestimo")):
             return 0.0
-        return -val
+        return -val_raw
     return 0.0
 
 
@@ -1218,7 +1220,7 @@ def resumo_cartoes_parcelas(
 
     for item in lancs_cartao:
         cid = str(item.get("cartao_id") or "").strip()
-        val = abs(round(_to_float(item.get("valor")), 2))
+        val = round(_to_float(item.get("valor")), 2)
         try:
             tot_p = max(1, int(item.get("total_parcelas") or 1))
         except (TypeError, ValueError):

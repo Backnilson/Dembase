@@ -1128,13 +1128,15 @@ class TestPreservacaoMobileIntacto:
         page.flush_tasks()
 
         assert getattr(view, "_ondas_desktop_controller", None) is None
+        assert getattr(view, "_ondas_mobile_controller", None) is not None
         txts = " | ".join(_extrair_textos(view))
-        assert "Salário Puro Projetado do Mês" in txts
-        assert "Semanas do mês (4)" in txts
-        assert "Semana 1 (01–07)" in txts
-        assert "Semana 4 (22–31)" in txts
-        assert "Saldo final da semana" in txts
-        assert "Curva das 4 Ondas" not in txts
+        assert "Veredito de Hoje" in txts
+        assert "Projeção do Mês" in txts
+        assert "Curva das 4 Ondas" in txts
+        assert "O1 · 01–07" in txts
+        assert "O4 · 22–31" in txts
+        assert "Saldo trazido" in txts
+        assert "Saldo final" in txts
         _auditar_anti_gray_box(view, f"ondas_mobile_390[dark={is_dark}]")
 
 

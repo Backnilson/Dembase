@@ -1,0 +1,591 @@
+<!DOCTYPE html><html lang="pt-BR"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DemBase — Relatórios (Mobile Light)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#10B981',
+        'on-primary': '#052E1E',
+        'primary-container': '#0E2923',
+        'on-primary-container': '#34D399',
+        'secondary': '#F59E0B',
+        'on-secondary': '#1F1402',
+        'secondary-container': '#2A1F0D',
+        'on-secondary-container': '#FBBF24',
+        'error': '#EF4444',
+        'on-error': '#1F0505',
+        'error-container': '#2B1418',
+        'on-error-container': '#F87171',
+        'surface': '#0B0F17',
+        'on-surface': '#F3F4F6',
+        'surface-container': '#141B26',
+        'surface-container-high': '#1C2534',
+        'on-surface-variant': '#9CA3AF',
+        'outline': '#222D3D',
+        'outline-variant': '#2E3B4E',
+        'pot-blue': '#3B82F6',
+        'pot-purple': '#A855F7',
+        'pot-cyan': '#06B6D4',
+        'pot-indigo': '#6366F1',
+        'pot-pink': '#EC4899',
+        'light-primary': '#059669',
+        'light-on-primary': '#02211A',
+        'light-primary-container': '#ECFDF5',
+        'light-on-primary-container': '#065F46',
+        'light-secondary': '#D97706',
+        'light-on-secondary': '#271400',
+        'light-secondary-container': '#FEF3C7',
+        'light-on-secondary-container': '#92400E',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-surface': '#F4F6F9',
+        'light-on-surface': '#0F172A',
+        'light-surface-container': '#FFFFFF',
+        'light-surface-container-high': '#F1F5F9',
+        'light-on-surface-variant': '#637289',
+        'light-outline': '#E5E7EB',
+        'light-outline-variant': '#CBD5E1',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '16px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'carousel-slide': '220ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'carousel-slide': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'carousel-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body style="background-color: #F4F6F9; color: #0F172A;" class="font-body antialiased selection:bg-emerald-500/20">
+  <div style="background-color: #F4F6F9;" class="min-h-[884px] max-w-md mx-auto flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- 1. TOP BAR + FAIXA DE CONTEXTO -->
+    <header style="background-color: #FFFFFF; border-color: #E5E7EB;" class="sticky top-0 z-20 border-b px-gutter-lg pt-gutter-md pb-gutter-sm flex flex-col gap-gutter-sm">
+      <!-- Linha 1: Logo + Título à esquerda; Olhinho, Lua, Sininho à direita -->
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <!-- Logo Oficial DemBase -->
+          <div style="background-color: #047857;" class="w-8 h-8 rounded-md flex items-center justify-center shrink-0">
+            <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" aria-hidden="true">
+              <path d="M5 14.5L11.5 8L14.5 11L8 17.5H5V14.5Z" fill="#FFFFFF"></path>
+              <path d="M11 17.5L19 9.5V14.5L15.5 18H11V17.5Z" fill="#FFFFFF"></path>
+            </svg>
+          </div>
+          <h1 data-design-text-token="title-md" style="color: #0F172A;" class="font-title text-title-md leading-tight">Relatórios</h1>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="rel-privacy-btn" type="button" aria-label="Ocultar ou exibir valores" style="background-color: #F8FAFC; border-color: #E5E7EB; color: #475569;" class="w-8 h-8 rounded-md border flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span id="rel-privacy-icon" class="material-symbols-outlined text-title-md" aria-hidden="true">visibility</span>
+          </button>
+
+          <button type="button" aria-label="Alternar tema" style="background-color: #F8FAFC; border-color: #E5E7EB; color: #475569;" class="w-8 h-8 rounded-md border flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">dark_mode</span>
+          </button>
+
+          <button type="button" aria-label="Notificações, 1 não lida" style="background-color: #F8FAFC; border-color: #E5E7EB; color: #475569;" class="relative w-8 h-8 rounded-md border flex items-center justify-center transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">notifications</span>
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" aria-hidden="true" style="background-color: #D97706; color: #FFFFFF;" class="absolute -top-1 -right-1 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full font-label text-label-sm tabular-nums">
+              <span data-design-text-token="label-sm">1</span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Linha 2: Casa à esquerda; Intervalo de datas livre + botão Exportar à direita -->
+      <div class="flex items-center justify-between gap-2 pt-0.5">
+        <button type="button" aria-label="Selecionar perfil financeiro" style="background-color: #F8FAFC; border-color: #E5E7EB; color: #0F172A;" class="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 transition-colors duration-state-change ease-state-change shrink-0">
+          <span style="color: #047857;" class="material-symbols-outlined text-label-md" aria-hidden="true">home</span>
+          <span data-design-text-token="label-md" style="color: #0F172A;" class="font-label text-label-md">Casa</span>
+          <span style="color: #475569;" class="material-symbols-outlined text-label-md" aria-hidden="true">expand_more</span>
+        </button>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button type="button" aria-label="Selecionar intervalo de datas" style="background-color: #F8FAFC; border-color: #E5E7EB; color: #0F172A;" class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-label text-label-sm transition-colors whitespace-nowrap tabular-nums">
+            <span style="color: #047857;" class="material-symbols-outlined text-label-md" aria-hidden="true">calendar_today</span>
+            <span data-design-text-token="label-sm">01/12 – 31/12</span>
+          </button>
+
+          <button type="button" aria-label="Exportar CSV ou XLSX" style="background-color: #F8FAFC; border-color: #E5E7EB; color: #0F172A;" class="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-label text-label-sm transition-colors whitespace-nowrap">
+            <span style="color: #047857;" class="material-symbols-outlined text-label-md" aria-hidden="true">download</span>
+            <span data-design-text-token="label-sm">Exportar</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- CONTEÚDO PRINCIPAL -->
+    <main class="flex-1 px-gutter-lg pt-gutter-md pb-28 flex flex-col gap-gutter-md">
+
+      <!-- 2. HUB DE BUSCA + FILTROS RÁPIDOS POR BANCO/CONTA -->
+      <section aria-label="Filtros do extrato" class="flex flex-col gap-2">
+        <!-- Linha 1: Busca + Botão Filtros (2) -->
+        <div class="flex items-center gap-2">
+          <div class="relative flex-1 min-w-0 flex items-center">
+            <span style="color: #64748B;" class="material-symbols-outlined text-title-md absolute left-3 pointer-events-none" aria-hidden="true">search</span>
+            <input id="rel-search-input" type="search" placeholder="Buscar lançamento..." aria-label="Buscar lançamento" style="background-color: #FFFFFF; border-color: #E5E7EB; color: #0F172A;" class="w-full rounded-md border pl-9 pr-3 py-2 font-body text-body-sm placeholder:text-slate-500 focus:border-emerald-600 focus:ring-1 focus:ring-emerald-600">
+          </div>
+
+          <button id="open-filters-btn" type="button" style="background-color: #ECFDF5; border-color: #A7F3D0; color: #047857;" class="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-2 font-label text-label-sm transition-colors whitespace-nowrap shrink-0">
+            <span style="color: #047857;" class="material-symbols-outlined text-title-sm" aria-hidden="true">tune</span>
+            <span data-design-text-token="label-sm">Filtros</span>
+            <span style="background-color: #047857; color: #FFFFFF;" class="inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full font-label text-label-sm tabular-nums">2</span>
+          </button>
+        </div>
+
+        <!-- Linha 2: Faixa horizontal rolável de pílulas finas por banco/conta -->
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5" role="group" aria-label="Filtrar por banco ou conta">
+          <button type="button" data-chip-filter="todos" style="background-color: #047857; color: #FFFFFF;" class="filter-chip rounded-full px-3 py-1 font-label text-label-sm whitespace-nowrap shrink-0 transition-colors">
+            Todos
+          </button>
+          <button type="button" data-chip-filter="erika" style="background-color: #F8FAFC; border-color: #E5E7EB; color: #475569;" class="filter-chip rounded-full border px-3 py-1 font-label text-label-sm whitespace-nowrap shrink-0 transition-colors">
+            (Erika)
+          </button>
+          <button type="button" data-chip-filter="itau" style="background-color: #F8FAFC; border-color: #E5E7EB; color: #475569;" class="filter-chip rounded-full border px-3 py-1 font-label text-label-sm whitespace-nowrap shrink-0 transition-colors">
+            Itaú
+          </button>
+          <button type="button" data-chip-filter="mercadopago" style="background-color: #F8FAFC; border-color: #E5E7EB; color: #475569;" class="filter-chip rounded-full border px-3 py-1 font-label text-label-sm whitespace-nowrap shrink-0 transition-colors">
+            MercadoPago
+          </button>
+          <button type="button" data-chip-filter="santander" style="background-color: #F8FAFC; border-color: #E5E7EB; color: #475569;" class="filter-chip rounded-full border px-3 py-1 font-label text-label-sm whitespace-nowrap shrink-0 transition-colors">
+            Santander
+          </button>
+        </div>
+      </section>
+
+      <!-- 3. ABAS DE VISÃO REAIS (3 ABAS DO APP) -->
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar" role="tablist" aria-label="Abas de relatórios">
+        <button type="button" role="tab" aria-selected="true" data-rel-tab="extrato" style="background-color: #ECFDF5; border-color: #059669; color: #047857;" class="rel-tab-btn inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-label text-label-sm whitespace-nowrap shrink-0 transition-colors">
+          <span class="material-symbols-outlined text-label-md" aria-hidden="true">receipt_long</span>
+          <span>Extrato Geral</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" data-rel-tab="saldos" style="background-color: #FFFFFF; border-color: #E5E7EB; color: #475569;" class="rel-tab-btn inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-label text-label-sm whitespace-nowrap shrink-0 transition-colors">
+          <span class="material-symbols-outlined text-label-md" style="color: #0284C7;" aria-hidden="true">account_balance</span>
+          <span>Saldo por Banco</span>
+        </button>
+        <button type="button" role="tab" aria-selected="false" data-rel-tab="cartoes" style="background-color: #FFFFFF; border-color: #E5E7EB; color: #475569;" class="rel-tab-btn inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-label text-label-sm whitespace-nowrap shrink-0 transition-colors">
+          <span class="material-symbols-outlined text-label-md" style="color: #D97706;" aria-hidden="true">credit_card</span>
+          <span>Cartões &amp; Parcelas</span>
+        </button>
+      </div>
+
+      <!-- 4. CARD ÚNICO DE RESUMO DO RECORTE (COM ATALHOS CLICÁVEIS) -->
+      <section aria-label="Resumo do recorte filtrado" style="background-color: #FFFFFF; border-color: #E5E7EB; background-image: linear-gradient(180deg, rgba(16, 185, 129, 0.05) 0%, rgba(255, 255, 255, 0) 45%);" class="rounded-2xl border p-3 flex flex-col gap-2.5">
+        <div style="border-color: #E5E7EB;" class="grid grid-cols-3 divide-x">
+          <button type="button" class="pr-2 flex flex-col gap-0.5 text-left">
+            <span data-design-text-token="label-sm" style="color: #475569;" class="inline-flex items-center gap-0.5 font-label text-label-sm">
+              <span>Entradas</span>
+              <span aria-hidden="true">›</span>
+            </span>
+            <span data-privacy-value="+R$ 4.257,08" data-design-text-token="title-sm" style="color: #047857;" class="font-title text-title-sm tabular-nums whitespace-nowrap">+R$ 4.257,08</span>
+          </button>
+          <button type="button" style="border-color: #E5E7EB;" class="px-2 flex flex-col gap-0.5 text-left">
+            <span data-design-text-token="label-sm" style="color: #475569;" class="inline-flex items-center gap-0.5 font-label text-label-sm">
+              <span>Saídas</span>
+              <span aria-hidden="true">›</span>
+            </span>
+            <span data-privacy-value="-R$ 2.967,96" data-design-text-token="title-sm" style="color: #DC2626;" class="font-title text-title-sm tabular-nums whitespace-nowrap">-R$ 2.967,96</span>
+          </button>
+          <div style="border-color: #E5E7EB;" class="pl-2 flex flex-col gap-0.5">
+            <span data-design-text-token="label-sm" style="color: #475569;" class="font-label text-label-sm">Líquido</span>
+            <span data-privacy-value="+R$ 1.289,12" data-design-text-token="title-sm" style="color: #047857;" class="font-title text-title-sm tabular-nums whitespace-nowrap">+R$ 1.289,12</span>
+          </div>
+        </div>
+
+        <div style="border-color: #E5E7EB;" class="border-t pt-2 flex items-center justify-between gap-2">
+          <span data-design-text-token="body-sm" style="color: #475569;" class="font-body text-body-sm tabular-nums">
+            37 lançamentos encontrados no período
+          </span>
+          <span style="background-color: #047857;" class="w-1.5 h-1.5 rounded-full shrink-0" aria-hidden="true"></span>
+        </div>
+      </section>
+
+      <!-- 5. PAINEL ABA EXTRATO GERAL -->
+      <section id="panel-extrato" aria-label="Extrato Detalhado" class="flex flex-col gap-2.5">
+        <!-- Cabeçalho acima da lista -->
+        <div class="flex items-center justify-between gap-2 px-0.5">
+          <div class="flex items-center gap-1.5 min-w-0">
+            <span style="color: #047857;" class="material-symbols-outlined text-title-sm shrink-0" aria-hidden="true">receipt_long</span>
+            <h2 data-design-text-token="title-sm" style="color: #0F172A;" class="font-title text-title-sm truncate">Extrato Detalhado</h2>
+          </div>
+          <button type="button" style="background-color: #F8FAFC; border-color: #E5E7EB; color: #475569;" class="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-label text-label-sm whitespace-nowrap shrink-0 transition-colors">
+            <span>Ordenar: Data</span>
+            <span class="material-symbols-outlined text-label-md" aria-hidden="true">expand_more</span>
+          </button>
+        </div>
+
+        <!-- Card único agrupado por data com divisores finos internos -->
+        <div style="background-color: #FFFFFF; border-color: #E5E7EB;" class="rounded-2xl border overflow-hidden flex flex-col">
+          <!-- Cabeçalho de data: 30 de Dez, 2026 -->
+          <div style="background-color: #F8FAFC; border-color: #E5E7EB;" class="px-3.5 py-2 border-b flex items-center justify-between gap-2">
+            <span data-design-text-token="label-sm" style="color: #0F172A;" class="font-label text-label-sm font-semibold">30 de Dez, 2026</span>
+            <span data-privacy-value="Saldo: +R$ 345,03" data-design-text-token="label-sm" style="color: #475569;" class="font-label text-label-sm tabular-nums">Saldo: +R$ 345,03</span>
+          </div>
+
+          <div style="border-color: #E5E7EB;" class="divide-y">
+            <!-- Lançamento 1: Seguro Carro -->
+            <div style="border-color: #E5E7EB;" class="px-3.5 py-3 flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <input type="checkbox" aria-label="Selecionar Seguro Carro" style="border-color: #CBD5E1; background-color: #FFFFFF;" class="w-4 h-4 rounded text-emerald-700 focus:ring-emerald-600 focus:ring-offset-0 shrink-0">
+                  <span style="background-color: #E11D48;" class="w-2 h-2 rounded-full shrink-0" aria-hidden="true"></span>
+                  <span data-design-text-token="label-md" style="color: #0F172A;" class="font-label text-label-md font-semibold truncate">Seguro Carro</span>
+                </div>
+                <span data-privacy-value="-R$ 120,90" data-design-text-token="label-md" style="color: #DC2626;" class="font-label text-label-md font-semibold tabular-nums whitespace-nowrap shrink-0">-R$ 120,90</span>
+              </div>
+              <p data-design-text-token="body-sm" style="color: #475569;" class="pl-6 font-body text-body-sm truncate">Transporte · Carro · Inter</p>
+              <div class="pl-6 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span style="background-color: #F3E8FF; border-color: #DDD6FE; color: #6D28D9;" class="inline-flex items-center rounded-full border px-2 py-0.5 font-label text-label-sm whitespace-nowrap">Dia a Dia</span>
+                  <span style="background-color: #FEF3C7; border-color: #FDE68A; color: #B45309;" class="inline-flex items-center rounded-full border px-2 py-0.5 font-label text-label-sm whitespace-nowrap">Pendente</span>
+                </div>
+                <div style="color: #64748B;" class="flex items-center gap-2 shrink-0">
+                  <button type="button" aria-label="Efetivar Seguro Carro" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">check_circle</span>
+                  </button>
+                  <button type="button" aria-label="Editar Seguro Carro" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">edit</span>
+                  </button>
+                  <button type="button" aria-label="Excluir Seguro Carro" style="color: #DC2626;" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">delete</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Lançamento 2: Uber -->
+            <div style="border-color: #E5E7EB;" class="px-3.5 py-3 flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <input type="checkbox" aria-label="Selecionar Uber" style="border-color: #CBD5E1; background-color: #FFFFFF;" class="w-4 h-4 rounded text-emerald-700 focus:ring-emerald-600 focus:ring-offset-0 shrink-0">
+                  <span style="background-color: #E11D48;" class="w-2 h-2 rounded-full shrink-0" aria-hidden="true"></span>
+                  <span data-design-text-token="label-md" style="color: #0F172A;" class="font-label text-label-md font-semibold truncate">Uber</span>
+                </div>
+                <span data-privacy-value="-R$ 17,94" data-design-text-token="label-md" style="color: #DC2626;" class="font-label text-label-md font-semibold tabular-nums whitespace-nowrap shrink-0">-R$ 17,94</span>
+              </div>
+              <p data-design-text-token="body-sm" style="color: #475569;" class="pl-6 font-body text-body-sm truncate">Transporte · Apps &amp; Ônibus · Santander Visa</p>
+              <div class="pl-6 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span style="background-color: #F3E8FF; border-color: #DDD6FE; color: #6D28D9;" class="inline-flex items-center rounded-full border px-2 py-0.5 font-label text-label-sm whitespace-nowrap">Dia a Dia</span>
+                  <span style="background-color: #FEF3C7; border-color: #FDE68A; color: #B45309;" class="inline-flex items-center rounded-full border px-2 py-0.5 font-label text-label-sm whitespace-nowrap">Pendente</span>
+                </div>
+                <div style="color: #64748B;" class="flex items-center gap-2 shrink-0">
+                  <button type="button" aria-label="Efetivar Uber" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">check_circle</span>
+                  </button>
+                  <button type="button" aria-label="Editar Uber" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">edit</span>
+                  </button>
+                  <button type="button" aria-label="Excluir Uber" style="color: #DC2626;" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">delete</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Lançamento 3: Ajuste de Fatura -->
+            <div style="border-color: #E5E7EB;" class="px-3.5 py-3 flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <input type="checkbox" aria-label="Selecionar Ajuste de Fatura" style="border-color: #CBD5E1; background-color: #FFFFFF;" class="w-4 h-4 rounded text-emerald-700 focus:ring-emerald-600 focus:ring-offset-0 shrink-0">
+                  <span style="background-color: #D97706;" class="w-2 h-2 rounded-full shrink-0" aria-hidden="true"></span>
+                  <span data-design-text-token="label-md" style="color: #0F172A;" class="font-label text-label-md font-semibold truncate">Ajuste de Fatura</span>
+                </div>
+                <span data-privacy-value="-R$ 0,13" data-design-text-token="label-md" style="color: #DC2626;" class="font-label text-label-md font-semibold tabular-nums whitespace-nowrap shrink-0">-R$ 0,13</span>
+              </div>
+              <p data-design-text-token="body-sm" style="color: #475569;" class="pl-6 font-body text-body-sm truncate">Alimentação · Santander Visa</p>
+              <div class="pl-6 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span style="background-color: #FEF3C7; border-color: #FDE68A; color: #B45309;" class="inline-flex items-center rounded-full border px-2 py-0.5 font-label text-label-sm whitespace-nowrap">Prazeres</span>
+                  <span style="background-color: #FEF3C7; border-color: #FDE68A; color: #B45309;" class="inline-flex items-center rounded-full border px-2 py-0.5 font-label text-label-sm whitespace-nowrap">Pendente</span>
+                </div>
+                <div style="color: #64748B;" class="flex items-center gap-2 shrink-0">
+                  <button type="button" aria-label="Efetivar Ajuste de Fatura" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">check_circle</span>
+                  </button>
+                  <button type="button" aria-label="Editar Ajuste de Fatura" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">edit</span>
+                  </button>
+                  <button type="button" aria-label="Excluir Ajuste de Fatura" style="color: #DC2626;" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">delete</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Lançamento 4: Vale Transporte - VT -->
+            <div style="border-color: #E5E7EB;" class="px-3.5 py-3 flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <input type="checkbox" aria-label="Selecionar Vale Transporte - VT" style="border-color: #CBD5E1; background-color: #FFFFFF;" class="w-4 h-4 rounded text-emerald-700 focus:ring-emerald-600 focus:ring-offset-0 shrink-0">
+                  <span style="background-color: #047857;" class="w-2 h-2 rounded-full shrink-0" aria-hidden="true"></span>
+                  <span data-design-text-token="label-md" style="color: #0F172A;" class="font-label text-label-md font-semibold truncate">Vale Transporte - VT</span>
+                </div>
+                <span data-privacy-value="+R$ 484,00" data-design-text-token="label-md" style="color: #047857;" class="font-label text-label-md font-semibold tabular-nums whitespace-nowrap shrink-0">+R$ 484,00</span>
+              </div>
+              <p data-design-text-token="body-sm" style="color: #475569;" class="pl-6 font-body text-body-sm truncate">Renda · Adiantamento &amp; VT · Santander</p>
+              <div class="pl-6 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span style="background-color: #ECFDF5; border-color: #A7F3D0; color: #047857;" class="inline-flex items-center rounded-full border px-2 py-0.5 font-label text-label-sm whitespace-nowrap">Entrada</span>
+                  <span style="background-color: #FEF3C7; border-color: #FDE68A; color: #B45309;" class="inline-flex items-center rounded-full border px-2 py-0.5 font-label text-label-sm whitespace-nowrap">Pendente</span>
+                </div>
+                <div style="color: #64748B;" class="flex items-center gap-2 shrink-0">
+                  <button type="button" aria-label="Efetivar Vale Transporte - VT" style="color: #D97706;" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">check_circle</span>
+                  </button>
+                  <button type="button" aria-label="Editar Vale Transporte - VT" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">edit</span>
+                  </button>
+                  <button type="button" aria-label="Excluir Vale Transporte - VT" style="color: #DC2626;" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">delete</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Cabeçalho de data: 23 de Dez, 2026 -->
+          <div style="background-color: #F8FAFC; border-color: #E5E7EB;" class="px-3.5 py-2 border-y flex items-center justify-between gap-2">
+            <span data-design-text-token="label-sm" style="color: #0F172A;" class="font-label text-label-sm font-semibold">23 de Dez, 2026</span>
+            <span data-privacy-value="Saldo: -R$ 383,89" data-design-text-token="label-sm" style="color: #475569;" class="font-label text-label-sm tabular-nums">Saldo: -R$ 383,89</span>
+          </div>
+
+          <div style="border-color: #E5E7EB;" class="divide-y">
+            <!-- Lançamento 5: Tv Sala -->
+            <div style="border-color: #E5E7EB;" class="px-3.5 py-3 flex flex-col gap-1.5">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <input type="checkbox" aria-label="Selecionar Tv Sala" style="border-color: #CBD5E1; background-color: #FFFFFF;" class="w-4 h-4 rounded text-emerald-700 focus:ring-emerald-600 focus:ring-offset-0 shrink-0">
+                  <span style="background-color: #0284C7;" class="w-2 h-2 rounded-full shrink-0" aria-hidden="true"></span>
+                  <span data-design-text-token="label-md" style="color: #0F172A;" class="font-label text-label-md font-semibold truncate">Tv Sala</span>
+                </div>
+                <span data-privacy-value="-R$ 301,00" data-design-text-token="label-md" style="color: #DC2626;" class="font-label text-label-md font-semibold tabular-nums whitespace-nowrap shrink-0">-R$ 301,00</span>
+              </div>
+              <p data-design-text-token="body-sm" style="color: #475569;" class="pl-6 font-body text-body-sm truncate">Casa · Móveis &amp; Eletro · Itaú</p>
+              <div class="pl-6 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span style="background-color: #E0F2FE; border-color: #BAE6FD; color: #0369A1;" class="inline-flex items-center rounded-full border px-2 py-0.5 font-label text-label-sm whitespace-nowrap">Metas</span>
+                  <span style="background-color: #FEF3C7; border-color: #FDE68A; color: #B45309;" class="inline-flex items-center rounded-full border px-2 py-0.5 font-label text-label-sm whitespace-nowrap">Pendente</span>
+                </div>
+                <div style="color: #64748B;" class="flex items-center gap-2 shrink-0">
+                  <button type="button" aria-label="Efetivar Tv Sala" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">check_circle</span>
+                  </button>
+                  <button type="button" aria-label="Editar Tv Sala" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">edit</span>
+                  </button>
+                  <button type="button" aria-label="Excluir Tv Sala" style="color: #DC2626;" class="p-0.5 transition-colors">
+                    <span class="material-symbols-outlined text-title-sm" aria-hidden="true">delete</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAINEL ABA SALDO POR BANCO (OCULTO POR PADRÃO) -->
+      <section id="panel-saldos" hidden aria-label="Saldo por Banco" class="flex flex-col gap-2.5">
+        <div style="background-color: #FFFFFF; border-color: #E5E7EB;" class="rounded-2xl border divide-y overflow-hidden">
+          <div style="border-color: #E5E7EB;" class="px-3.5 py-3 flex items-center justify-between gap-2">
+            <span data-design-text-token="label-md" style="color: #0F172A;" class="font-label text-label-md">Santander</span>
+            <span data-privacy-value="+R$ 982,40" data-design-text-token="label-md" style="color: #047857;" class="font-label text-label-md tabular-nums">+R$ 982,40</span>
+          </div>
+          <div style="border-color: #E5E7EB;" class="px-3.5 py-3 flex items-center justify-between gap-2">
+            <span data-design-text-token="label-md" style="color: #0F172A;" class="font-label text-label-md">Itaú</span>
+            <span data-privacy-value="+R$ 210,12" data-design-text-token="label-md" style="color: #047857;" class="font-label text-label-md tabular-nums">+R$ 210,12</span>
+          </div>
+          <div style="border-color: #E5E7EB;" class="px-3.5 py-3 flex items-center justify-between gap-2">
+            <span data-design-text-token="label-md" style="color: #0F172A;" class="font-label text-label-md">MercadoPago</span>
+            <span data-privacy-value="+R$ 96,60" data-design-text-token="label-md" style="color: #047857;" class="font-label text-label-md tabular-nums">+R$ 96,60</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAINEL ABA CARTÕES & PARCELAS (OCULTO POR PADRÃO) -->
+      <section id="panel-cartoes" hidden aria-label="Cartões &amp; Parcelas" class="flex flex-col gap-2.5">
+        <div style="background-color: #FFFFFF; border-color: #E5E7EB;" class="rounded-2xl border divide-y overflow-hidden">
+          <div style="border-color: #E5E7EB;" class="px-3.5 py-3 flex items-center justify-between gap-2">
+            <div class="flex flex-col min-w-0">
+              <span data-design-text-token="label-md" style="color: #0F172A;" class="font-label text-label-md">Tv Sala · Itaú</span>
+              <span data-design-text-token="body-sm" style="color: #475569;" class="font-body text-body-sm">Parcela 3/10 · Vence 23 Dez</span>
+            </div>
+            <span data-privacy-value="-R$ 301,00" data-design-text-token="label-md" style="color: #DC2626;" class="font-label text-label-md tabular-nums">-R$ 301,00</span>
+          </div>
+          <div style="border-color: #E5E7EB;" class="px-3.5 py-3 flex items-center justify-between gap-2">
+            <div class="flex flex-col min-w-0">
+              <span data-design-text-token="label-md" style="color: #0F172A;" class="font-label text-label-md">Seguro Carro · Inter</span>
+              <span data-design-text-token="body-sm" style="color: #475569;" class="font-body text-body-sm">Parcela 2/6 · Vence 30 Dez</span>
+            </div>
+            <span data-privacy-value="-R$ 120,90" data-design-text-token="label-md" style="color: #DC2626;" class="font-label text-label-md tabular-nums">-R$ 120,90</span>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- 6. BOTTOM NAV FIXA INFERIOR (MAIS ATIVO) -->
+    <nav aria-label="Navegação principal" style="background-color: #FFFFFF; border-color: #E5E7EB;" class="fixed bottom-0 inset-x-0 z-30 max-w-md mx-auto border-t px-2 pt-2 pb-3">
+      <div class="grid grid-cols-5 items-end">
+        <a href="../inicio-light/InicioLight.html" style="color: #64748B;" class="flex flex-col items-center justify-center gap-1 py-1 transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">home</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Início</span>
+        </a>
+
+        <a href="../contas-cartoes-mobile-lista-light/ContasCartoesMobileListaLight.html" style="color: #64748B;" class="flex flex-col items-center justify-center gap-1 py-1 transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">credit_card</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Cartões</span>
+        </a>
+
+        <div class="flex flex-col items-center justify-center -mt-6">
+          <button type="button" aria-label="Novo lançamento rápido" style="background-color: #047857; color: #FFFFFF; box-shadow: 0 10px 15px -3px rgba(4, 120, 87, 0.28); --tw-ring-color: #F4F6F9;" class="w-14 h-14 rounded-full flex items-center justify-center ring-4 transition-transform duration-state-change ease-state-change hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2">
+            <span class="material-symbols-outlined text-display-lg-mobile" aria-hidden="true">add</span>
+          </button>
+        </div>
+
+        <a href="../analises-calendario-mobile-light/AnalisesCalendarioMobileLight.html" style="color: #64748B;" class="flex flex-col items-center justify-center gap-1 py-1 transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">calendar_today</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Análises</span>
+        </a>
+
+        <a href="../relatorios-mobile-light/RelatoriosMobileLight.html" aria-current="page" style="color: #047857;" class="flex flex-col items-center justify-center gap-1 py-1">
+          <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">menu</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Mais</span>
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      var privBtn = document.getElementById('rel-privacy-btn');
+      var privIcon = document.getElementById('rel-privacy-icon');
+      var hiddenMode = false;
+      if (privBtn) {
+        privBtn.addEventListener('click', function () {
+          hiddenMode = !hiddenMode;
+          privIcon.textContent = hiddenMode ? 'visibility_off' : 'visibility';
+          document.querySelectorAll('[data-privacy-value]').forEach(function (el) {
+            el.textContent = hiddenMode ? 'R$ •••' : el.dataset.privacyValue;
+          });
+        });
+      }
+
+      var panels = {
+        extrato: document.getElementById('panel-extrato'),
+        saldos: document.getElementById('panel-saldos'),
+        cartoes: document.getElementById('panel-cartoes')
+      };
+
+      function switchTab(target) {
+        document.querySelectorAll('.rel-tab-btn').forEach(function (btn) {
+          var active = btn.dataset.relTab === target;
+          btn.setAttribute('aria-selected', active ? 'true' : 'false');
+          if (active) {
+            btn.style.backgroundColor = '#ECFDF5';
+            btn.style.borderColor = '#059669';
+            btn.style.color = '#047857';
+          } else {
+            btn.style.backgroundColor = '#FFFFFF';
+            btn.style.borderColor = '#E5E7EB';
+            btn.style.color = '#475569';
+          }
+        });
+        Object.keys(panels).forEach(function (key) {
+          if (panels[key]) panels[key].hidden = key !== target;
+        });
+      }
+
+      document.querySelectorAll('.rel-tab-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () { switchTab(btn.dataset.relTab); });
+      });
+
+      document.querySelectorAll('.filter-chip').forEach(function (chip) {
+        chip.addEventListener('click', function () {
+          document.querySelectorAll('.filter-chip').forEach(function (c) {
+            var active = c === chip;
+            c.style.backgroundColor = active ? '#047857' : '#F8FAFC';
+            c.style.borderColor = active ? '#047857' : '#E5E7EB';
+            c.style.color = active ? '#FFFFFF' : '#475569';
+            c.className = active
+              ? 'filter-chip rounded-full px-3 py-1 font-label text-label-sm whitespace-nowrap shrink-0 transition-colors'
+              : 'filter-chip rounded-full border px-3 py-1 font-label text-label-sm whitespace-nowrap shrink-0 transition-colors';
+          });
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

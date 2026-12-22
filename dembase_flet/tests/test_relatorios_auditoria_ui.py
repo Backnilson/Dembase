@@ -350,10 +350,16 @@ def test_relatorios_auditoria_desktop_mobile_dark_light_anti_gray_box(monkeypatc
 
     textos = " | ".join(_extrair_textos(view))
     assert "Extrato Detalhado" in textos
-    assert "Lançamentos Filtrados" in textos
-    assert "Total Entradas" in textos
-    assert "Total Saídas" in textos
-    assert "Saldo do Recorte" in textos
+    if width >= 1024:
+        assert "Lançamentos Filtrados" in textos
+        assert "Total Entradas" in textos
+        assert "Total Saídas" in textos
+        assert "Saldo do Recorte" in textos
+    else:
+        assert "Entradas" in textos
+        assert "Saídas" in textos
+        assert "Líquido" in textos
+        assert "lançamentos encontrados no período" in textos
 
     # Blocos legados removidos da UI de Relatórios
     for legado in (
@@ -367,7 +373,7 @@ def test_relatorios_auditoria_desktop_mobile_dark_light_anti_gray_box(monkeypatc
         assert legado not in textos
 
     # Header global oculta < Mês Ano > em /relatorios e preserva demais controles
-    if width >= 768:
+    if width >= 1024:
         assert _encontrar_por_data(view, "desktop_seletor_mes") is None
         greeting = _encontrar_por_data(view, "desktop_topbar_greeting")
         subtitulo = _encontrar_por_data(view, "desktop_topbar_subtitle")
@@ -384,8 +390,13 @@ def test_relatorios_auditoria_desktop_mobile_dark_light_anti_gray_box(monkeypatc
         assert _encontrar_por_data(view, "desktop_btn_novo") is not None
     else:
         assert _encontrar_por_data(view, "topbar_seletor_mes_mobile") is None
-        assert _encontrar_por_data(view, "topbar_btn_mic") is not None
+        assert _encontrar_por_data(view, "topbar_btn_mic") is None
+        assert _encontrar_por_data(view, "mobile_topbar_logo") is not None
+        assert _encontrar_por_data(view, "mobile_btn_privacidade") is not None
+        assert _encontrar_por_data(view, "mobile_btn_tema") is not None
         assert _encontrar_por_data(view, "topbar_btn_sininho") is not None
+        assert _encontrar_por_data(view, "relatorios_btn_periodo") is not None
+        assert _encontrar_por_data(view, "relatorios_mobile_btn_exportar") is not None
         assert _encontrar_por_data(view, "relatorios_mobile_btn_filtros") is not None
 
 

@@ -1598,7 +1598,9 @@ def _pilula_pote_item(paleta: dict[str, Any], item: dict) -> ft.Container:
             ),
         )
 
-    if _eh_item_receita(item):
+    pote_nome = str(item.get("pote_nome") or "").strip()
+    pote_pos = item.get("pote_posicao")
+    if _eh_item_receita(item) and not pote_nome and pote_pos is None:
         return ft.Container(
             padding=pad(h=9, v=3),
             border_radius=T.RADIUS_FULL,
@@ -1612,9 +1614,6 @@ def _pilula_pote_item(paleta: dict[str, Any], item: dict) -> ft.Container:
                 max_lines=1,
             ),
         )
-
-    pote_nome = str(item.get("pote_nome") or "").strip()
-    pote_pos = item.get("pote_posicao")
     if not pote_nome and pote_pos is None:
         return ft.Container(
             padding=pad(h=9, v=3),
@@ -1684,7 +1683,7 @@ def _valor_e_cor_item(paleta: dict[str, Any], item: dict, privacidade: bool) -> 
             "R$ ••••" if privacidade else f"• {formatar_moeda(abs(valor))}",
             paleta["neutral"],
         )
-    if _eh_item_receita(item):
+    if _eh_item_receita(item) or valor < -0.005:
         return (
             formatar_valor_privacidade(abs(valor), privacidade, sinal_fixo="+"),
             paleta["receita"],

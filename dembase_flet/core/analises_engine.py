@@ -1297,6 +1297,8 @@ def _chave_pote_item(item: dict) -> tuple[Optional[str], Optional[int]]:
 
 
 def _agregar_lancamentos_por_pote(lancamentos: list[dict]) -> tuple[dict[str, dict], dict[int, dict]]:
+    from core.ajustes import eh_ajuste_positivo_pote
+
     por_id: dict[str, dict] = {}
     por_pos: dict[int, dict] = {}
 
@@ -1313,7 +1315,7 @@ def _agregar_lancamentos_por_pote(lancamentos: list[dict]) -> tuple[dict[str, di
         pid, pos = _chave_pote_item(it)
         if not pid and pos is None:
             continue
-        val = abs(round(_to_float(it.get("valor")), 2))
+        val = round(_to_float(it.get("valor")), 2)
         _, _, cat_nome, _, _, _, _, _ = _extrair_meta_categoria_sub(it)
         st = normalizar_texto_busca(it.get("status"))
         eh_pend = st in ("pendente", "agendado", "aberto", "atrasado")
@@ -1324,6 +1326,23 @@ def _agregar_lancamentos_por_pote(lancamentos: list[dict]) -> tuple[dict[str, di
         if pos is not None:
             b_p = por_pos.setdefault(pos, {"total": 0.0, "qtd": 0, "qtd_pendentes": 0, "cats": {}})
             _atualizar(b_p, it, val, cat_nome, eh_pend)
+
+    for it in lancamentos or []:
+        if not isinstance(it, dict):
+            continue
+        if not eh_ajuste_positivo_pote(it):
+            continue
+        pid, pos = _chave_pote_item(it)
+        if not pid and pos is None:
+            continue
+        val = -abs(round(_to_float(it.get("valor")), 2))
+        _, _, cat_nome, _, _, _, _, _ = _extrair_meta_categoria_sub(it)
+        if pid:
+            b = por_id.setdefault(pid.lower(), {"total": 0.0, "qtd": 0, "qtd_pendentes": 0, "cats": {}})
+            _atualizar(b, it, val, cat_nome, False)
+        if pos is not None:
+            b_p = por_pos.setdefault(pos, {"total": 0.0, "qtd": 0, "qtd_pendentes": 0, "cats": {}})
+            _atualizar(b_p, it, val, cat_nome, False)
 
     return por_id, por_pos
 
@@ -1429,7 +1448,7 @@ def calcular_ritmo_6_potes(
 
         restante = round(previsto - gasto, 2)
         if previsto > 0.005:
-            pct_usado = round((gasto / previsto) * 100.0, 1)
+            pct_usado = max(0.0, round((gasto / previsto) * 100.0, 1))
         else:
             pct_usado = 100.0 if gasto > 0.005 else 0.0
 

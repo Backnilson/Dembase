@@ -395,6 +395,9 @@ def test_4_reajustar_valor_total_fatura_positivo_e_negativo():
         txt_novo.on_change(ev_dig)
         assert txt_novo.value == "350,00"
 
+        # Seleciona explicitamente um dos 6 Potes antes de confirmar o reajuste
+        modal_reaj._ajuste_panel.selecionar_pote("pote-semi", emitir_update=False)
+
         # Confirma o reajuste
         btn_conf = modal_reaj.actions[1]
         btn_conf.on_click(MagicMock())

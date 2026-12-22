@@ -3232,6 +3232,12 @@ def listar_faturas_opcoes_cartao(cartao_id: str) -> list[dict]:
 
 
 
+    from core.ajustes import (
+        CATEGORIA_AJUSTE_FATURA,
+        SUBTIPO_AJUSTE_FATURA,
+        construir_plano_ajuste,
+    )
+
     if not cartao_id:
 
 
@@ -10824,6 +10830,12 @@ def obter_cartao(cartao_id: str) -> dict | None:
 
 
 
+    from core.ajustes import (
+        CATEGORIA_AJUSTE_FATURA,
+        SUBTIPO_AJUSTE_FATURA,
+        construir_plano_ajuste,
+    )
+
     if not cartao_id:
 
 
@@ -11176,6 +11188,12 @@ def obter_total_em_uso_cartao(cartao_id: str) -> float:
 
 
 
+
+    from core.ajustes import (
+        CATEGORIA_AJUSTE_FATURA,
+        SUBTIPO_AJUSTE_FATURA,
+        construir_plano_ajuste,
+    )
 
     if not cartao_id:
 
@@ -13258,6 +13276,12 @@ def _sanitizar_emprestimo_lancamento(dados: dict) -> tuple[bool, str, Any]:
 
 
 def _resolver_conta_reembolso_cartao(cartao_id: str | None) -> str | None:
+    from core.ajustes import (
+        CATEGORIA_AJUSTE_FATURA,
+        SUBTIPO_AJUSTE_FATURA,
+        construir_plano_ajuste,
+    )
+
     if not cartao_id:
         return None
     try:
@@ -33251,8 +33275,228 @@ async def obter_cobertura_reserva_async(data_inicio: str = None, data_fim: str =
 
 
 # =============================================================================
-# REAJUSTE RÁPIDO DO VALOR TOTAL DA FATURA (LANÇAMENTO AUTOMÁTICO DA DIFERENÇA)
+# REAJUSTE UNIFICADO DE SALDO (CONTA) E FATURA (CARTÃO) COM 6 POTES
 # =============================================================================
+
+def _invalidar_caches_ajuste(page=None) -> None:
+    """Invalida todos os caches afetados por um ajuste de saldo ou fatura."""
+    for _k in (
+        "contas",
+        "cartoes",
+        "faturas",
+        "faturas_opcoes",
+        "lancamentos",
+        "dashboard",
+        "potes_resumo",
+        "calendario",
+        "ondas",
+        "alertas",
+    ):
+        try:
+            invalidar_cache(_k)
+        except Exception:
+            pass
+    try:
+        import services.potes_service as _ps
+
+        _ps._cache_potes_ui_mes().clear()
+    except Exception:
+        pass
+    try:
+        from services.dashboard_service import invalidate_dashboard_cache
+
+        invalidate_dashboard_cache(page)
+    except Exception:
+        pass
+
+
+def _obter_ou_criar_categoria_ajuste(nome_categoria: str) -> str | None:
+    """
+    Obtém ou cria de forma idempotente a categoria dedicada ('Ajuste de Saldo'
+    ou 'Ajuste de Fatura'), evitando hardcodes como 'Alimentação' ou 'Outros'.
+    """
+    import unicodedata as _ud
+
+    def _norm(txt: str) -> str:
+        s = " ".join(str(txt or "").strip().split())
+        decomp = _ud.normalize("NFD", s)
+        return "".join(ch for ch in decomp if _ud.category(ch) != "Mn").casefold()
+
+    alvo_norm = _norm(nome_categoria)
+    try:
+        cats = listar_categorias() or []
+        for c in cats:
+            if isinstance(c, dict) and _norm(c.get("nome", "")) == alvo_norm and c.get("id"):
+                return str(c["id"])
+    except Exception:
+        pass
+
+    try:
+        resp = criar_categoria(
+            {
+                "nome": str(nome_categoria).strip(),
+                "tipo": "despesa",
+                "cor": "#64748B",
+                "icone": "tune",
+                "ativo": True,
+            }
+        )
+        if resp and getattr(resp, "data", None):
+            item = resp.data[0] if isinstance(resp.data, list) else resp.data
+            if isinstance(item, dict) and item.get("id"):
+                return str(item["id"])
+    except Exception:
+        pass
+    return None
+
+
+def editar_conta_com_ajuste(
+    conta_id: str,
+    conta_atual: dict,
+    dados_meta: dict | None = None,
+    novo_saldo: float | None = None,
+    pote_id: str | None = None,
+    descricao: str | None = None,
+    page=None,
+) -> dict:
+    """
+    Edita uma conta existente com reconciliação automática via lançamento 'Ajuste de Saldo':
+      - Se abs(novo_saldo - saldo_atual) < 0.01: atualiza apenas metadados (sem exigir pote).
+      - Se abs(novo_saldo - saldo_atual) >= 0.01: exige um dos 6 Potes oficiais, atualiza
+        metadados (se houver) SEM alterar saldo_inicial/saldo_atual manualmente (Caso A:
+        trigger fn_recalcular_saldos_usuario recalcula pelo extrato), e cria 1 lançamento
+        'Ajuste de Saldo' (status='Pago').
+      - Em caso de falha na inserção do lançamento, reverte os metadados alterados.
+    """
+    from core.ajustes import (
+        CATEGORIA_AJUSTE_SALDO,
+        SUBTIPO_AJUSTE_SALDO,
+        construir_plano_ajuste,
+        hoje_brasil,
+    )
+
+    if not conta_id or not isinstance(conta_atual, dict):
+        raise ValueError("Conta não identificada para edição.")
+
+    saldo_atual = float(conta_atual.get("saldo_atual", conta_atual.get("saldo_inicial", 0.0)) or 0.0)
+    saldo_alvo = saldo_atual if novo_saldo is None else float(novo_saldo)
+
+    potes_lista = []
+    try:
+        potes_lista = listar_potes() or []
+    except Exception:
+        potes_lista = []
+
+    # 1. Valida delta e pote obrigatório ANTES de qualquer escrita no banco
+    plano = construir_plano_ajuste(
+        "conta",
+        saldo_atual,
+        saldo_alvo,
+        pote_ref=pote_id,
+        potes_usuario=potes_lista,
+        descricao=descricao,
+    )
+
+    # 2. Monta apenas metadados alterados (NUNCA altera saldo_inicial/saldo_atual/saldo_previsto)
+    campos_meta = ("nome", "tipo_conta", "banco", "cor", "icone", "ativo")
+    meta_update: dict = {}
+    meta_anterior: dict = {}
+    if isinstance(dados_meta, dict):
+        for k in campos_meta:
+            if k in dados_meta and dados_meta[k] != conta_atual.get(k):
+                meta_update[k] = dados_meta[k]
+                meta_anterior[k] = conta_atual.get(k)
+
+    atualizou_meta = False
+    if meta_update:
+        resp_upd = atualizar_conta(str(conta_id), meta_update)
+        if not (resp_upd and getattr(resp_upd, "data", None)):
+            raise RuntimeError("O banco de dados não confirmou a atualização da conta.")
+        atualizou_meta = True
+
+    lanc_criado = None
+    if plano["exige_ajuste"]:
+        cat_id_final = _obter_ou_criar_categoria_ajuste(CATEGORIA_AJUSTE_SALDO)
+        membro_id_final = conta_atual.get("membro_id")
+        if not membro_id_final:
+            try:
+                m_prin = obter_membro_principal()
+                if m_prin and m_prin.get("id"):
+                    membro_id_final = str(m_prin["id"])
+            except Exception:
+                pass
+
+        dados_lanc = {
+            "tipo": plano["tipo"],
+            "subtipo": SUBTIPO_AJUSTE_SALDO,
+            "forma_movimentacao": "Ajuste",
+            "conta_id": str(conta_id),
+            "cartao_id": None,
+            "fatura_id": None,
+            "valor": plano["valor_lancamento"],
+            "data": hoje_brasil().isoformat(),
+            "hora": 12,
+            "descricao": plano["descricao"],
+            "status": "Pago",
+            "categoria_id": cat_id_final,
+            "pote_id": plano["pote"]["id"],
+            "regra": plano["regra"],
+            "membro_id": membro_id_final,
+        }
+        if conta_atual.get("user_id"):
+            dados_lanc["user_id"] = conta_atual["user_id"]
+        if conta_atual.get("perfil_id"):
+            dados_lanc["perfil_id"] = conta_atual["perfil_id"]
+
+        try:
+            resp_ins = criar_lancamento(dados_lanc)
+            if not (resp_ins and getattr(resp_ins, "data", None)):
+                raise RuntimeError("O banco de dados não confirmou o lançamento de Ajuste de Saldo.")
+            lanc_criado = resp_ins.data[0] if isinstance(resp_ins.data, list) else resp_ins.data
+        except Exception:
+            if atualizou_meta and meta_anterior:
+                try:
+                    atualizar_conta(str(conta_id), meta_anterior)
+                except Exception:
+                    pass
+            raise
+
+    _invalidar_caches_ajuste(page=page)
+
+    return {
+        "sucesso": True,
+        "conta_id": str(conta_id),
+        "valor_anterior": plano["valor_anterior"],
+        "novo_saldo": plano["novo_valor"],
+        "diferenca": plano["diferenca"],
+        "efeito": plano["efeito"],
+        "criou_lancamento": bool(plano["exige_ajuste"]),
+        "pote": plano["pote"],
+        "rastro": plano["rastro"],
+        "lancamento": lanc_criado,
+    }
+
+
+async def editar_conta_com_ajuste_async(
+    conta_id: str,
+    conta_atual: dict,
+    dados_meta: dict | None = None,
+    novo_saldo: float | None = None,
+    pote_id: str | None = None,
+    descricao: str | None = None,
+    page=None,
+) -> dict:
+    return await asyncio.to_thread(
+        editar_conta_com_ajuste,
+        conta_id,
+        conta_atual,
+        dados_meta,
+        novo_saldo,
+        pote_id,
+        descricao,
+        page,
+    )
+
 
 def reajustar_valor_fatura(
     cartao_id: str,
@@ -33277,6 +33521,12 @@ def reajustar_valor_fatura(
     from datetime import date as _date
     import calendar as _cal
     from core.potes import obter_regra_pote
+
+    from core.ajustes import (
+        CATEGORIA_AJUSTE_FATURA,
+        SUBTIPO_AJUSTE_FATURA,
+        construir_plano_ajuste,
+    )
 
     if not cartao_id:
         raise ValueError("Cartão não identificado para reajuste da fatura.")
@@ -33328,6 +33578,23 @@ def reajustar_valor_fatura(
     if not mudou_valor and not mudou_vencimento:
         raise ValueError("Informe um novo valor total ou uma nova data de vencimento diferente da atual.")
 
+    potes_lista = []
+    if mudou_valor:
+        try:
+            potes_lista = listar_potes() or []
+        except Exception:
+            potes_lista = []
+
+    # Valida pote obrigatório ANTES de qualquer escrita no banco
+    plano_ajuste = construir_plano_ajuste(
+        "fatura",
+        v_atual,
+        v_novo,
+        pote_ref=pote_id,
+        potes_usuario=potes_lista,
+        descricao=descricao,
+    )
+
     # Se alterou a data de vencimento da fatura, aplica na fatura e nos lançamentos vinculados
     if mudou_vencimento:
         supabase.table("faturas").update({
@@ -33344,55 +33611,27 @@ def reajustar_valor_fatura(
 
     lanc_criado = None
     if mudou_valor:
-        # 2. Resolve Pote Financeiro e Regra 50/30/20
-        potes_lista = []
-        try:
-            potes_lista = listar_potes() or []
-        except Exception:
-            potes_lista = []
+        pote_sel = plano_ajuste["pote"]
+        pote_id_final = pote_sel["id"]
+        regra_final = plano_ajuste["regra"]
 
-        pote_id_final = str(pote_id).strip() if pote_id else None
-        if not pote_id_final and potes_lista:
-            pote_pref = next(
-                (
-                    p for p in potes_lista
-                    if any(k in str(p.get("nome", "")).lower() for k in ("semi", "fixo", "prazer"))
-                ),
-                potes_lista[0],
-            )
-            if pote_pref and pote_pref.get("id"):
-                pote_id_final = str(pote_pref["id"])
+        # 3. Resolve Categoria dedicada ('Ajuste de Fatura') sem hardcode de Alimentação/Outros
+        cat_id_final = str(categoria_id).strip() if categoria_id else _obter_ou_criar_categoria_ajuste(CATEGORIA_AJUSTE_FATURA)
 
-        regra_final = obter_regra_pote(pote_id_final, potes_lista)
-
-        # 3. Resolve Categoria (prioriza 'Outros' se não informada)
-        cat_id_final = str(categoria_id).strip() if categoria_id else None
-        if not cat_id_final:
-            try:
-                cats = listar_categorias() or []
-                if cats:
-                    cat_outros = next(
-                        (c for c in cats if "outro" in str(c.get("nome", "")).lower()),
-                        cats[0],
-                    )
-                    if cat_outros and cat_outros.get("id"):
-                        cat_id_final = str(cat_outros["id"])
-            except Exception:
-                pass
-
-        # 4. Resolve Membro Familiar
+        # 4. Resolve Membro Familiar e escopo do cartão
+        c_info = {}
         membro_id_final = str(membro_id).strip() if membro_id else None
-        if not membro_id_final:
-            try:
-                c_info = obter_cartao(str(cartao_id)) or {}
+        try:
+            c_info = obter_cartao(str(cartao_id)) or {}
+            if not membro_id_final:
                 if c_info.get("membro_id"):
                     membro_id_final = str(c_info["membro_id"])
                 else:
                     m_prin = obter_membro_principal()
                     if m_prin and m_prin.get("id"):
                         membro_id_final = str(m_prin["id"])
-            except Exception:
-                pass
+        except Exception:
+            pass
 
         # 5. Resolve Data e Status do lançamento na fatura
         hoje_d = _date.today()
@@ -33406,18 +33645,15 @@ def reajustar_valor_fatura(
             data_lanc = _date(a_alvo, m_alvo, dia_ref).isoformat()
 
         status_lanc = "Pendente"
-
-        desc_limpa = (descricao or "").strip()
-        if not desc_limpa:
-            desc_limpa = "Ajuste de Fatura" if diferenca > 0 else "Ajuste de Fatura (Desconto)"
+        desc_limpa = plano_ajuste["descricao"]
 
         dados_lanc = {
-            "tipo": "Despesa",
-            "subtipo": "Ajuste de Fatura",
+            "tipo": plano_ajuste["tipo"],
+            "subtipo": SUBTIPO_AJUSTE_FATURA,
             "forma_movimentacao": "Crédito",
             "cartao_id": str(cartao_id),
             "fatura_id": fid_real,
-            "valor": diferenca,
+            "valor": plano_ajuste["valor_lancamento"],
             "data": data_lanc,
             "hora": 12,
             "descricao": desc_limpa,
@@ -33427,11 +33663,24 @@ def reajustar_valor_fatura(
             "regra": regra_final,
             "membro_id": membro_id_final,
         }
+        if c_info.get("user_id"):
+            dados_lanc["user_id"] = c_info["user_id"]
+        if c_info.get("perfil_id"):
+            dados_lanc["perfil_id"] = c_info["perfil_id"]
         if nova_dt_venc_str or dt_venc_anterior:
             dados_lanc["data_vencimento"] = nova_dt_venc_str or dt_venc_anterior
 
-        resp_ins = criar_lancamento(dados_lanc)
-        lanc_criado = (resp_ins.data[0] if (resp_ins and getattr(resp_ins, "data", None)) else dados_lanc)
+        try:
+            resp_ins = criar_lancamento(dados_lanc)
+            lanc_criado = (resp_ins.data[0] if (resp_ins and getattr(resp_ins, "data", None)) else dados_lanc)
+        except Exception:
+            if mudou_vencimento and dt_venc_anterior:
+                try:
+                    supabase.table("faturas").update({"data_vencimento": dt_venc_anterior}).eq("id", fid_real).execute()
+                    supabase.table("lancamentos").update({"data_vencimento": dt_venc_anterior}).eq("fatura_id", fid_real).eq("tipo", "Despesa").execute()
+                except Exception:
+                    pass
+            raise
 
         try:
             recalcular_totais_faturas([fid_real])
@@ -33444,12 +33693,7 @@ def reajustar_valor_fatura(
             except Exception:
                 pass
 
-    invalidar_cache("lancamentos")
-    invalidar_cache("cartoes")
-    invalidar_cache("faturas")
-    invalidar_cache("faturas_opcoes")
-    invalidar_cache("dashboard")
-    invalidar_cache("potes_resumo")
+    _invalidar_caches_ajuste(page=None)
 
     return {
         "sucesso": True,
@@ -33464,6 +33708,8 @@ def reajustar_valor_fatura(
         "mudou_vencimento": mudou_vencimento,
         "data_vencimento_anterior": dt_venc_anterior,
         "nova_data_vencimento": nova_dt_venc_str if mudou_vencimento else dt_venc_anterior,
+        "pote": plano_ajuste.get("pote"),
+        "rastro": plano_ajuste.get("rastro"),
         "lancamento": lanc_criado,
     }
 

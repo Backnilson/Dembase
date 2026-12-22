@@ -276,6 +276,9 @@ def criar_shell(
     subtitulo: str | None = None,
     mostrar_seletor_periodo: bool = True,
     overlay_conteudo: ft.Control | None = None,
+    relatorios_periodo_text: ft.Text | None = None,
+    on_relatorios_periodo_click=None,
+    on_relatorios_export_click=None,
 ) -> ft.View:
 
     global _sidebar_expandida
@@ -297,7 +300,11 @@ def criar_shell(
     eh_rota_cal = (not mostrar_voltar) and (rota_limpa_shell in (ROTA_ANALISES, ROTA_CALENDARIO))
     eh_rota_caixinhas = (not mostrar_voltar) and (rota_limpa_shell == ROTA_CAIXINHAS)
     eh_rota_inv = (not mostrar_voltar) and (rota_limpa_shell in (ROTA_INVESTIMENTOS, "/cofre"))
-    eh_topbar_mobile_limpa = eh_rota_cc or eh_rota_cal or eh_rota_caixinhas or eh_rota_inv
+    eh_rota_ondas = (not mostrar_voltar) and (rota_limpa_shell == ROTA_ONDAS)
+    eh_rota_rel = (not mostrar_voltar) and (rota_limpa_shell == ROTA_RELATORIOS)
+    eh_topbar_mobile_limpa = (
+        eh_rota_cc or eh_rota_cal or eh_rota_caixinhas or eh_rota_inv or eh_rota_ondas or eh_rota_rel
+    )
     mobile = is_mobile_contas_cartoes(page) if eh_topbar_mobile_limpa else is_mobile(page)
     extra_large = is_extra_large(page)
     tokens_m = T.obter_tokens_tema(page) if mobile else None
@@ -1206,11 +1213,11 @@ def criar_shell(
         btn_sininho.controls = [btn_sininho_box_mobile, badge_inbox]
 
         if eh_topbar_mobile_limpa:
-            # Top Bar Mobile limpa (2 linhas enxutas — Dark & Light Stitch: Contas & Cartões / Calendário / DemBoxes / Investimentos)
-            sz_btn_top = 32 if (eh_rota_cal or eh_rota_caixinhas or eh_rota_inv) else 34
-            rad_btn_top = T.RADIUS_MD if (eh_rota_cal or eh_rota_caixinhas or eh_rota_inv) else T.RADIUS_SM
+            # Top Bar Mobile limpa (2 linhas enxutas — Dark & Light Stitch: Contas & Cartões / Calendário / DemBoxes / Investimentos / Plano de Ondas / Relatórios)
+            sz_btn_top = 32 if (eh_rota_cal or eh_rota_caixinhas or eh_rota_inv or eh_rota_ondas or eh_rota_rel) else 34
+            rad_btn_top = T.RADIUS_MD if (eh_rota_cal or eh_rota_caixinhas or eh_rota_inv or eh_rota_ondas or eh_rota_rel) else T.RADIUS_SM
             eh_dark_m = bool(tokens_m["IS_DARK"])
-            cor_btn_top_bg = "#F8FAFC" if (eh_rota_inv and not eh_dark_m) else tokens_m["SURFACE"]
+            cor_btn_top_bg = "#F8FAFC" if ((eh_rota_inv or eh_rota_ondas or eh_rota_rel) and not eh_dark_m) else tokens_m["SURFACE"]
             priv_m_init = storage.obter_modo_privacidade(page)
             icon_priv_mobile = ft.Icon(
                 ft.Icons.VISIBILITY_OFF_OUTLINED if priv_m_init else ft.Icons.VISIBILITY_OUTLINED,
@@ -1301,7 +1308,7 @@ def criar_shell(
                 ),
             )
 
-            if (eh_rota_cal or eh_rota_caixinhas or eh_rota_inv) and icon_bell_mobile is not None:
+            if (eh_rota_cal or eh_rota_caixinhas or eh_rota_inv or eh_rota_ondas or eh_rota_rel) and icon_bell_mobile is not None:
                 icon_bell_mobile.size = 18
             btn_sininho_box_mobile.bgcolor = cor_btn_top_bg
             btn_sininho_box_mobile.width = sz_btn_top
@@ -1332,7 +1339,15 @@ def criar_shell(
                 else (
                     "DemBoxes"
                     if eh_rota_caixinhas
-                    else ("Investimentos" if eh_rota_inv else "Contas & Cartões")
+                    else (
+                        "Investimentos"
+                        if eh_rota_inv
+                        else (
+                            "Plano de Ondas"
+                            if eh_rota_ondas
+                            else ("Relatórios" if eh_rota_rel else "Contas & Cartões")
+                        )
+                    )
                 )
             )
             controles_titulo_topbar: list[ft.Control] = [
@@ -1384,9 +1399,9 @@ def criar_shell(
                 border=borda(1, tokens_m["BORDER"]),
                 border_radius=T.RADIUS_FULL,
                 padding=pad(h=4, v=0),
-                alignment=None if eh_rota_inv else ft.Alignment(0, 0),
+                alignment=None if (eh_rota_inv or eh_rota_ondas) else ft.Alignment(0, 0),
                 content=ft.Row(
-                    height=32 if eh_rota_inv else None,
+                    height=32 if (eh_rota_inv or eh_rota_ondas) else None,
                     spacing=2,
                     tight=True,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1560,6 +1575,129 @@ def criar_shell(
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     controls=[seletor_mes_cc_mobile, btn_novo_aporte_mobile],
                 )
+            elif eh_rota_ondas:
+                if isinstance(seletor_perfil_mobile, ft.Container):
+                    seletor_perfil_mobile.alignment = None
+                    seletor_perfil_mobile.height = 32
+                    seletor_perfil_mobile.bgcolor = cor_btn_top_bg
+                    if isinstance(seletor_perfil_mobile.content, ft.Row):
+                        seletor_perfil_mobile.content.height = 32
+                badge_inbox.alignment = None
+                direita_linha2_topbar = seletor_mes_cc_mobile
+            elif eh_rota_rel:
+                if isinstance(seletor_perfil_mobile, ft.Container):
+                    seletor_perfil_mobile.alignment = None
+                    seletor_perfil_mobile.height = 32
+                    seletor_perfil_mobile.bgcolor = cor_btn_top_bg
+                    if isinstance(seletor_perfil_mobile.content, ft.Row):
+                        seletor_perfil_mobile.content.height = 32
+                badge_inbox.alignment = None
+                cor_acento_rel = "#10B981" if eh_dark_m else "#047857"
+                if relatorios_periodo_text is not None:
+                    ctrl_periodo_rel = relatorios_periodo_text
+                else:
+                    d_i_rel = estado_p.get("data_inicio")
+                    d_f_rel = estado_p.get("data_fim")
+                    if isinstance(d_i_rel, str):
+                        try:
+                            d_i_rel = date.fromisoformat(d_i_rel[:10])
+                        except Exception:
+                            d_i_rel = date.today()
+                    if isinstance(d_f_rel, str):
+                        try:
+                            d_f_rel = date.fromisoformat(d_f_rel[:10])
+                        except Exception:
+                            d_f_rel = date.today()
+                    if isinstance(d_i_rel, date) and isinstance(d_f_rel, date):
+                        if d_i_rel.year != d_f_rel.year:
+                            lbl_rel_fallback = (
+                                f"{d_i_rel.day:02d}/{d_i_rel.month:02d}/{d_i_rel.year % 100:02d}"
+                                f" – {d_f_rel.day:02d}/{d_f_rel.month:02d}/{d_f_rel.year % 100:02d}"
+                            )
+                        else:
+                            lbl_rel_fallback = (
+                                f"{d_i_rel.day:02d}/{d_i_rel.month:02d} – {d_f_rel.day:02d}/{d_f_rel.month:02d}"
+                            )
+                    else:
+                        lbl_rel_fallback = _formatar_label_periodo()
+                    ctrl_periodo_rel = ft.Text(
+                        lbl_rel_fallback,
+                        size=11.5,
+                        weight=ft.FontWeight.W_600,
+                        color=tokens_m["TEXT_PRIMARY"],
+                        no_wrap=True,
+                    )
+
+                btn_periodo_rel = ft.Container(
+                    data="relatorios_btn_periodo",
+                    height=32,
+                    padding=pad(h=10, v=0),
+                    bgcolor=cor_btn_top_bg,
+                    border=borda(1, tokens_m["BORDER"]),
+                    border_radius=T.RADIUS_FULL,
+                    ink=True,
+                    tooltip="Selecionar intervalo personalizado",
+                    on_click=(
+                        (lambda _: on_relatorios_periodo_click())
+                        if callable(on_relatorios_periodo_click)
+                        else _abrir_modal_periodo
+                    ),
+                    content=ft.Row(
+                        height=32,
+                        spacing=5,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Icon(
+                                ft.Icons.CALENDAR_TODAY_ROUNDED,
+                                size=13,
+                                color=cor_acento_rel,
+                            ),
+                            ctrl_periodo_rel,
+                        ],
+                    ),
+                )
+                btn_exportar_rel = ft.Container(
+                    data="relatorios_mobile_btn_exportar",
+                    height=32,
+                    padding=pad(h=10, v=0),
+                    bgcolor=cor_btn_top_bg,
+                    border=borda(1, tokens_m["BORDER"]),
+                    border_radius=T.RADIUS_FULL,
+                    ink=True,
+                    tooltip="Exportar relatório filtrado",
+                    on_click=(
+                        (lambda _: on_relatorios_export_click())
+                        if callable(on_relatorios_export_click)
+                        else None
+                    ),
+                    content=ft.Row(
+                        height=32,
+                        spacing=4,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Icon(
+                                ft.Icons.DOWNLOAD_ROUNDED,
+                                size=14,
+                                color=cor_acento_rel,
+                            ),
+                            ft.Text(
+                                "Exportar",
+                                size=11.5,
+                                weight=ft.FontWeight.W_600,
+                                color=tokens_m["TEXT_PRIMARY"],
+                                no_wrap=True,
+                            ),
+                        ],
+                    ),
+                )
+                direita_linha2_topbar = ft.Row(
+                    spacing=6,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[btn_periodo_rel, btn_exportar_rel],
+                )
             else:
                 direita_linha2_topbar = seletor_mes_cc_mobile
 
@@ -1575,12 +1713,12 @@ def criar_shell(
 
             top_bar_mobile = ft.Container(
                 data="topbar_mobile",
-                bgcolor="#FFFFFF" if (eh_rota_inv and not eh_dark_m) else tokens_m["BG"],
+                bgcolor="#FFFFFF" if ((eh_rota_inv or eh_rota_ondas or eh_rota_rel) and not eh_dark_m) else tokens_m["BG"],
                 border=ft.Border(
                     bottom=ft.BorderSide(
                         1,
                         "#E5E7EB"
-                        if (eh_rota_inv and not eh_dark_m)
+                        if ((eh_rota_inv or eh_rota_ondas or eh_rota_rel) and not eh_dark_m)
                         else T.cor_com_opacidade(tokens_m["BORDER"], 0.7),
                     )
                 ),
@@ -1754,8 +1892,8 @@ def criar_shell(
         )
 
         area_conteudo.bgcolor = tokens_m["BG"]
-        if eh_rota_caixinhas or eh_rota_inv:
-            # DemBoxes / Investimentos Mobile: oculta barra de rolagem visual (padrão app nativo) e mantém
+        if eh_rota_caixinhas or eh_rota_inv or eh_rota_ondas or eh_rota_rel:
+            # DemBoxes / Investimentos / Plano de Ondas / Relatórios Mobile: oculta barra de rolagem visual (padrão app nativo) e mantém
             # padding horizontal interno ao scroll para jamais sobrepor subtotais à direita.
             area_conteudo.padding = pad(all_=0)
             if isinstance(area_conteudo.content, ft.Column):
@@ -1765,13 +1903,21 @@ def criar_shell(
                         data=(
                             "demboxes_mobile_scroll_padding"
                             if eh_rota_caixinhas
-                            else "investimentos_mobile_scroll_padding"
+                            else (
+                                "investimentos_mobile_scroll_padding"
+                                if eh_rota_inv
+                                else (
+                                    "ondas_mobile_scroll_padding"
+                                    if eh_rota_ondas
+                                    else "relatorios_mobile_scroll_padding"
+                                )
+                            )
                         ),
                         padding=pad(
                             left=16,
                             right=16,
-                            top=10 if eh_rota_inv else 12,
-                            bottom=112 if eh_rota_inv else 0,
+                            top=10 if (eh_rota_inv or eh_rota_ondas or eh_rota_rel) else 12,
+                            bottom=112 if (eh_rota_inv or eh_rota_ondas or eh_rota_rel) else 0,
                         ),
                         content=ctrl_filho,
                     )
@@ -1781,7 +1927,7 @@ def criar_shell(
             area_conteudo.padding = pad(left=16, right=16, top=12, bottom=0)
         ptr_mobile = None
         if isinstance(area_conteudo.content, ft.Column):
-            if not eh_rota_inv:
+            if not (eh_rota_inv or eh_rota_ondas or eh_rota_rel):
                 area_conteudo.content.controls.append(
                     ft.Container(
                         height=104 if (eh_rota_cal or eh_rota_caixinhas) else 96,

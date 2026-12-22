@@ -234,6 +234,7 @@ def test_1_e_2_fatura_paga_vs_aberta_e_reajuste_vencimento():
             ano=2026,
             valor_atual=110.16,
             novo_valor_total=120.00,
+            pote_id="pote-1",
             nova_data_vencimento="2026-12-21",
         )
         assert res_ambos["mudou_vencimento"] is True

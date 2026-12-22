@@ -1699,6 +1699,26 @@ def build_conta_modal(
         **T.campo_estilo(),
     )
 
+    panel_ajuste = None
+    if eh_edicao:
+        from views.widgets.ajuste_pote_panel import AjustePotePanel
+
+        try:
+            potes_disp_conta = db.listar_potes() or []
+        except Exception:
+            potes_disp_conta = []
+        panel_ajuste = AjustePotePanel(
+            origem="conta",
+            valor_original=saldo_base,
+            potes=potes_disp_conta,
+            is_dark=escuro,
+        )
+
+    def _ao_digitar_saldo(_=None):
+        _atualizar_preview()
+        if panel_ajuste is not None:
+            panel_ajuste.atualizar_valor(parse_moeda_seguro(txt_saldo.value), emitir_update=True)
+
     txt_saldo = ft.TextField(
         label="Saldo Atual da Conta (R$)" if eh_edicao else "Saldo Inicial (R$)",
         hint_text="0,00",
@@ -1706,9 +1726,9 @@ def build_conta_modal(
         prefix="R$ ",
         value=formatar_moeda_input(saldo_base),
         autofocus=modo_ajuste,
-        on_change=lambda _: _atualizar_preview(),
+        on_change=_ao_digitar_saldo,
         helper=(
-            "O novo saldo atualizará o card imediatamente mantendo o histórico intacto."
+            "Alterações de saldo geram automaticamente um lançamento de Ajuste de Saldo."
             if eh_edicao
             else "Saldo inicial ao cadastrar a conta (valores negativos permitidos)."
         ),
@@ -1788,19 +1808,29 @@ def build_conta_modal(
 
         try:
             if eh_edicao:
-                old_atual = _safe_float(dados_ini.get("saldo_atual", dados_ini.get("saldo_inicial", 0.0)), 0.0)
-                old_ini = _safe_float(dados_ini.get("saldo_inicial", 0.0), 0.0)
-                old_prev = _safe_float(dados_ini.get("saldo_previsto", old_atual), 0.0)
-                diff = saldo_digitado - old_atual
+                if panel_ajuste is not None:
+                    panel_ajuste.atualizar_valor(saldo_digitado, emitir_update=False)
+                    if panel_ajuste.exige_pote and not panel_ajuste.validar_selecao(emitir_update=True):
+                        return
 
-                dados["saldo_atual"] = float(round(saldo_digitado, 2))
-                dados["saldo_inicial"] = float(round(old_ini + diff, 2))
-                dados["saldo_previsto"] = float(round(old_prev + diff, 2))
-
-                resp = db.atualizar_conta(dados_ini["id"], dados)
-                if not (resp and resp.data):
-                    raise RuntimeError("O banco de dados não confirmou a atualização da conta.")
-                msg_ok = "Saldo ajustado com sucesso!" if modo_ajuste else "Conta atualizada com sucesso!"
+                res_ed = db.editar_conta_com_ajuste(
+                    conta_id=str(dados_ini["id"]),
+                    conta_atual=dados_ini,
+                    dados_meta=dados,
+                    novo_saldo=saldo_digitado,
+                    pote_id=panel_ajuste.pote_selecionado_id if panel_ajuste is not None else None,
+                    page=page,
+                )
+                if res_ed.get("criou_lancamento"):
+                    diff_v = float(res_ed.get("diferenca") or 0.0)
+                    sinal_s = "+" if diff_v > 0 else "-"
+                    pote_nm = (res_ed.get("pote") or {}).get("nome") or "Pote"
+                    msg_ok = (
+                        f"Saldo atualizado · Ajuste de Saldo ({sinal_s}{formatar_moeda(abs(diff_v))}) "
+                        f"vinculado a {pote_nm}"
+                    )
+                else:
+                    msg_ok = "Conta atualizada com sucesso!"
             else:
                 saldo_val = float(round(saldo_digitado, 2))
                 dados["saldo_inicial"] = saldo_val
@@ -1822,29 +1852,40 @@ def build_conta_modal(
                 mostrar_feedback(page, f"Erro ao salvar conta: {ex}", "erro")
 
     campos_modal: list[ft.Control] = (
-        [txt_saldo]
-        if modo_ajuste
-        else [
-            preview_host,
-            txt_nome,
-            dd_tipo,
-            txt_banco,
-            txt_saldo,
-            ft.Text(
-                "Cor do Card (tom suave)",
-                color=tk_m["on_surface_variant"],
-                size=12,
-                weight=ft.FontWeight.W_600,
-            ),
-            row_cores,
-            txt_hex,
-        ]
+        [txt_saldo, panel_ajuste.control]
+        if (modo_ajuste and panel_ajuste is not None)
+        else (
+            [txt_saldo]
+            if modo_ajuste
+            else [
+                preview_host,
+                txt_nome,
+                dd_tipo,
+                txt_banco,
+                txt_saldo,
+                *([panel_ajuste.control] if panel_ajuste is not None else []),
+                ft.Text(
+                    "Cor do Card (tom suave)",
+                    color=tk_m["on_surface_variant"],
+                    size=12,
+                    weight=ft.FontWeight.W_600,
+                ),
+                row_cores,
+                txt_hex,
+            ]
+        )
+    )
+
+    largura_modal = (
+        min(440, int(page.width - 32))
+        if (page is not None and getattr(page, "width", None) and float(page.width) < 500)
+        else 440
     )
 
     modal = ft.AlertDialog(
         title=ft.Text(titulo_modal, color=tk_m["on_surface"], size=18, weight=ft.FontWeight.BOLD),
         content=ft.Container(
-            width=440,
+            width=largura_modal,
             content=ft.Column(
                 spacing=12,
                 tight=True,
@@ -1868,6 +1909,8 @@ def build_conta_modal(
     # Expõe referências úteis para testes automatizados
     modal._txt_nome = txt_nome
     modal._txt_hex = txt_hex
+    modal._txt_saldo = txt_saldo
+    modal._ajuste_panel = panel_ajuste
     modal._preview_host = preview_host
     modal._cor_selecionada = cor_selecionada
     return modal

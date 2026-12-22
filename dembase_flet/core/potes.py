@@ -604,10 +604,10 @@ def calcular_arquitetura_unificada_potes(
         # Contas Fixas (1), Dia a Dia (2), Metas (3), Evolução (5): Auto-Ajustáveis (0 retido)
         # Liberdade (6): Alocado = Já Guardado no mês (nunca infla Prazeres nem cria meta fantasma)
         # Prazeres (4): Absorve a sobra ou estouro/déficit real do mês (único pote que pode ficar negativo)
-        modo1, lim1 = "auto", g1
-        modo2, lim2 = "auto", g2
-        modo3, lim3 = "auto", g3
-        modo5, lim5 = "auto", g5
+        modo1, lim1 = "auto", max(0.0, g1)
+        modo2, lim2 = "auto", max(0.0, g2)
+        modo3, lim3 = "auto", max(0.0, g3)
+        modo5, lim5 = "auto", max(0.0, g5)
 
         comprometido = round(lim1 + lim2 + lim3 + lim5, 2)
         sobra_mes = max(0.0, round(rec - comprometido, 2))
@@ -626,21 +626,21 @@ def calcular_arquitetura_unificada_potes(
             modo1, lim1 = "manual", round(max(manual_1, g1), 2)
             exc1 = max(0.0, round(g1 - manual_1, 2))
         else:
-            modo1, lim1 = "auto", g1
+            modo1, lim1 = "auto", max(0.0, g1)
 
         manual_3 = _resolver_override_manual(modos_potes, 3)
         if manual_3 is not None:
             modo3, lim3 = "manual", round(max(manual_3, g3), 2)
             exc3 = max(0.0, round(g3 - manual_3, 2))
         else:
-            modo3, lim3 = "auto", g3
+            modo3, lim3 = "auto", max(0.0, g3)
 
         manual_5 = _resolver_override_manual(modos_potes, 5)
         if manual_5 is not None:
             modo5, lim5 = "manual", round(max(manual_5, g5), 2)
             exc5 = max(0.0, round(g5 - manual_5, 2))
         else:
-            modo5, lim5 = "auto", g5
+            modo5, lim5 = "auto", max(0.0, g5)
 
         # ── 2. Dia a Dia (pos 2) — Base Mês Anterior (Com Colchão) ou Manual Rápido
         # Se o gasto real ultrapassar o teto base, expande automaticamente para max(teto_base, g2)
@@ -1229,6 +1229,8 @@ def calcular_cronograma_aportes(
 _TERMOS_IGNORAR_EXTRA = (
     "resgate",
     "reajuste de fatura",
+    "ajuste de fatura",
+    "ajuste de saldo",
     "transfer",
     "salário clt",
     "salario clt",

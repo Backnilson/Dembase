@@ -217,12 +217,31 @@ def criar_view_contas(
             else "Saldo de partida ao cadastrar a conta (valores negativos permitidos, ex: -150,00)."
         )
 
+        panel_ajuste = None
+        if eh_edicao:
+            from views.widgets.ajuste_pote_panel import AjustePotePanel
+
+            try:
+                potes_disp_conta = db.listar_potes() or []
+            except Exception:
+                potes_disp_conta = []
+            panel_ajuste = AjustePotePanel(
+                origem="conta",
+                valor_original=saldo_base,
+                potes=potes_disp_conta,
+            )
+
         txt_saldo = ft.TextField(
             label=lbl_saldo,
             hint_text="0,00",
             keyboard_type=ft.KeyboardType.NUMBER,
             prefix="R$ ",
             value=val_saldo,
+            on_change=(
+                (lambda _: panel_ajuste.atualizar_valor(parse_moeda_seguro(txt_saldo.value), emitir_update=True))
+                if panel_ajuste is not None
+                else None
+            ),
             helper=hlp_saldo,
             helper_style=ft.TextStyle(size=11, color=T.TEXT_MUTED),
             **T.campo_estilo(),
@@ -274,25 +293,29 @@ def criar_view_contas(
 
             try:
                 if eh_edicao:
-                    old_atual = float(conta_edicao.get("saldo_atual", conta_edicao.get("saldo_inicial", 0.0)) or 0.0)
-                    old_ini = float(conta_edicao.get("saldo_inicial", 0.0) or 0.0)
-                    old_prev = float(conta_edicao.get("saldo_previsto", old_atual) or 0.0)
+                    if panel_ajuste is not None:
+                        panel_ajuste.atualizar_valor(saldo_digitado, emitir_update=False)
+                        if panel_ajuste.exige_pote and not panel_ajuste.validar_selecao(emitir_update=True):
+                            return
 
-                    # Diferença exata entre o saldo desejado pelo usuário e o saldo atual anterior
-                    diff = saldo_digitado - old_atual
-
-                    # Atualiza os 3 saldos de forma matematicamente alinhada
-                    dados["saldo_atual"] = float(round(saldo_digitado, 2))
-                    dados["saldo_inicial"] = float(round(old_ini + diff, 2))
-                    dados["saldo_previsto"] = float(round(old_prev + diff, 2))
-
-                    resp = db.atualizar_conta(conta_edicao["id"], dados)
-                    if not (resp and resp.data):
-                        raise RuntimeError(
-                            "O banco de dados não confirmou a atualização da conta. "
-                            "Verifique suas permissões de acesso ou conexão com o Supabase."
+                    res_ed = db.editar_conta_com_ajuste(
+                        conta_id=str(conta_edicao["id"]),
+                        conta_atual=conta_edicao,
+                        dados_meta=dados,
+                        novo_saldo=saldo_digitado,
+                        pote_id=panel_ajuste.pote_selecionado_id if panel_ajuste is not None else None,
+                        page=page,
+                    )
+                    if res_ed.get("criou_lancamento"):
+                        diff_v = float(res_ed.get("diferenca") or 0.0)
+                        sinal_s = "+" if diff_v > 0 else "-"
+                        pote_nm = (res_ed.get("pote") or {}).get("nome") or "Pote"
+                        msg_ok = (
+                            f"Saldo atualizado · Ajuste de Saldo ({sinal_s}{formatar_moeda(abs(diff_v))}) "
+                            f"vinculado a {pote_nm}"
                         )
-                    msg_ok = "Conta atualizada com sucesso!"
+                    else:
+                        msg_ok = "Conta atualizada com sucesso!"
                 else:
                     saldo_val = float(round(saldo_digitado, 2))
                     dados["saldo_inicial"] = saldo_val
@@ -327,6 +350,7 @@ def criar_view_contas(
                         dd_tipo,
                         txt_banco,
                         txt_saldo,
+                        *([panel_ajuste.control] if panel_ajuste is not None else []),
                         ft.Text("Cor da Conta", color=T.TEXT_MUTED, size=12, weight=ft.FontWeight.W_500),
                         row_cores,
                     ],

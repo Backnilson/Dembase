@@ -1,0 +1,738 @@
+<!DOCTYPE html><html lang="pt-BR" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>DemBase — Análises · Aba Gráficos (Mobile Dark)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#10B981',
+        'on-primary': '#052E1E',
+        'primary-container': '#0E2923',
+        'on-primary-container': '#34D399',
+        'secondary': '#F59E0B',
+        'on-secondary': '#1F1402',
+        'secondary-container': '#2A1F0D',
+        'on-secondary-container': '#FBBF24',
+        'error': '#EF4444',
+        'on-error': '#1F0505',
+        'error-container': '#2B1418',
+        'on-error-container': '#F87171',
+        'surface': '#0B0F17',
+        'on-surface': '#F3F4F6',
+        'surface-container': '#141B26',
+        'surface-container-high': '#1C2534',
+        'on-surface-variant': '#9CA3AF',
+        'outline': '#222D3D',
+        'outline-variant': '#2E3B4E',
+        'pot-blue': '#3B82F6',
+        'pot-purple': '#A855F7',
+        'pot-cyan': '#06B6D4',
+        'pot-indigo': '#6366F1',
+        'pot-pink': '#EC4899',
+        'light-primary': '#059669',
+        'light-on-primary': '#02211A',
+        'light-primary-container': '#ECFDF5',
+        'light-on-primary-container': '#065F46',
+        'light-secondary': '#D97706',
+        'light-on-secondary': '#271400',
+        'light-secondary-container': '#FEF3C7',
+        'light-on-secondary-container': '#92400E',
+        'light-error': '#DC2626',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FEE2E2',
+        'light-on-error-container': '#991B1B',
+        'light-surface': '#F4F6F9',
+        'light-on-surface': '#0F172A',
+        'light-surface-container': '#FFFFFF',
+        'light-surface-container-high': '#F1F5F9',
+        'light-on-surface-variant': '#637289',
+        'light-outline': '#E5E7EB',
+        'light-outline-variant': '#CBD5E1',
+      },
+      borderRadius: {
+        'sm': '8px',
+        'DEFAULT': '12px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '16px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'headline': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'title': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'body': ['"Plus Jakarta Sans"', 'sans-serif'],
+        'label': ['"Plus Jakarta Sans"', 'sans-serif'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.75px', fontWeight: '700' }],
+        'display-lg-mobile': ['32px', { lineHeight: '38px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '150ms',
+        'carousel-slide': '220ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'carousel-slide': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'carousel-slide': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-surface text-on-surface font-body antialiased selection:bg-primary/20 selection:text-on-surface">
+  <div class="min-h-[884px] max-w-md mx-auto bg-surface flex flex-col" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- 1. TOP BAR + FAIXA DE CONTEXTO (PADRÃO DEMBASE) -->
+    <header class="sticky top-0 z-20 bg-surface/95 backdrop-blur border-b border-outline/70 px-gutter-lg pt-gutter-md pb-gutter-sm flex flex-col gap-gutter-sm">
+      <!-- Linha 1: Logo + "Análises" à esquerda; Olhinho, Sol, Sininho (2) à direita -->
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <!-- Logo Oficial DemBase -->
+          <div class="w-8 h-8 rounded-md bg-primary flex items-center justify-center shrink-0">
+            <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" aria-hidden="true">
+              <path d="M5 14.5L11.5 8L14.5 11L8 17.5H5V14.5Z" fill="#0B0F17"></path>
+              <path d="M11 17.5L19 9.5V14.5L15.5 18H11V17.5Z" fill="#0B0F17"></path>
+            </svg>
+          </div>
+          <h1 data-design-text-token="title-md" class="font-title text-title-md text-on-surface leading-tight">Análises</h1>
+        </div>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="cal-privacy-btn" type="button" aria-label="Ocultar ou exibir valores" class="w-8 h-8 rounded-full bg-surface-container border border-outline flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span id="cal-privacy-icon" class="material-symbols-outlined text-title-md" aria-hidden="true">visibility</span>
+          </button>
+
+          <button type="button" aria-label="Alternar tema" class="w-8 h-8 rounded-full bg-surface-container border border-outline flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">light_mode</span>
+          </button>
+
+          <button type="button" aria-label="Notificações, 2 não lidas" class="relative w-8 h-8 rounded-full bg-surface-container border border-outline flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            <span class="material-symbols-outlined text-title-md" aria-hidden="true">notifications</span>
+            <span data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" aria-hidden="true" class="absolute -top-1 -right-1 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-secondary text-on-secondary font-label text-label-sm tabular-nums">
+              <span data-design-text-token="label-sm">2</span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Linha 2: Casa à esquerda; Seletor de mês + "Hoje" à direita -->
+      <div class="flex items-center justify-between gap-2 pt-0.5">
+        <button type="button" aria-label="Selecionar perfil financeiro" class="inline-flex items-center gap-1 rounded-full bg-surface-container border border-outline px-2.5 py-1 text-on-surface hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-label-md text-primary" aria-hidden="true">home</span>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Casa</span>
+          <span class="material-symbols-outlined text-label-md text-on-surface-variant" aria-hidden="true">expand_more</span>
+        </button>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <div class="inline-flex items-center gap-1 rounded-full bg-surface-container border border-outline px-2 py-1">
+            <button type="button" aria-label="Mês anterior" class="text-on-surface-variant hover:text-on-surface flex items-center justify-center">
+              <span class="material-symbols-outlined text-label-md" aria-hidden="true">chevron_left</span>
+            </button>
+            <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface px-1 tabular-nums">Dez 2026</span>
+            <button type="button" aria-label="Próximo mês" class="text-on-surface-variant hover:text-on-surface flex items-center justify-center">
+              <span class="material-symbols-outlined text-label-md" aria-hidden="true">chevron_right</span>
+            </button>
+          </div>
+          <button type="button" class="rounded-full bg-surface-container border border-outline px-2.5 py-1 font-label text-label-sm text-primary hover:bg-surface-container-high transition-colors duration-state-change ease-state-change">
+            Hoje
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- CONTEÚDO PRINCIPAL -->
+    <main class="flex-1 px-gutter-lg pt-gutter-md pb-28 flex flex-col gap-gutter-md">
+
+      <!-- 2. CARD HERO "SALDO DO MÊS" -->
+      <section aria-label="Saldo do Mês" style="background-image: linear-gradient(180deg, rgba(16, 185, 129, 0.09) 0%, rgba(20, 27, 38, 0) 48%);" class="rounded-2xl bg-surface-container border border-outline p-4 flex flex-col gap-3">
+        <!-- Topo: "Saldo do Mês" + toggle [Movimento] | [Com Saldo] -->
+        <div class="flex items-center justify-between gap-2">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Saldo do Mês</span>
+          <div class="inline-flex items-center rounded-full bg-surface p-0.5 border border-outline shrink-0" role="tablist" aria-label="Modo de cálculo do saldo">
+            <button id="mode-movimento-btn" type="button" role="tab" aria-selected="true" class="rounded-full bg-primary text-on-primary px-2.5 py-0.5 font-label text-label-sm transition-colors">
+              Movimento
+            </button>
+            <button id="mode-saldo-btn" type="button" role="tab" aria-selected="false" class="rounded-full text-on-surface-variant hover:text-on-surface px-2.5 py-0.5 font-label text-label-sm transition-colors">
+              Com Saldo
+            </button>
+          </div>
+        </div>
+
+        <!-- Valor principal -->
+        <div class="flex flex-col gap-1.5">
+          <span id="hero-saldo-val" data-privacy-value="+R$ 962,27" data-design-text-token="display-lg-mobile" class="font-title text-display-lg-mobile text-primary tabular-nums whitespace-nowrap">+R$ 962,27</span>
+
+          <!-- Linha de badges: 76% comprometido + ⇄ vs Nov -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span id="hero-comp-pill" data-design-text-token="label-sm" class="rounded-full bg-secondary-container border border-secondary/30 px-2.5 py-0.5 font-label text-label-sm text-secondary whitespace-nowrap tabular-nums">76% comprometido</span>
+            <button type="button" aria-pressed="true" style="background-color: rgba(6, 182, 212, 0.14); border-color: rgba(34, 211, 238, 0.35); color: #22D3EE;" class="rounded-full border px-2.5 py-0.5 font-label text-label-sm whitespace-nowrap">⇄ vs Nov</button>
+          </div>
+        </div>
+
+        <!-- Barra fina de comprometimento (degradê verde -> âmbar/coral) -->
+        <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden" role="progressbar" aria-valuenow="76" aria-valuemin="0" aria-valuemax="100" aria-label="Comprometimento mensal de 76%">
+          <div id="hero-comp-bar" style="width: 76%; background: linear-gradient(90deg, #10B981 0%, #F59E0B 58%, #F87171 100%);" class="h-full rounded-full transition-all duration-carousel-slide"></div>
+        </div>
+
+        <!-- Base em 3 colunas limpas -->
+        <div class="grid grid-cols-3 divide-x divide-outline pt-1">
+          <div class="pr-2 flex flex-col gap-0.5">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">↑ Entradas</span>
+            <span data-privacy-value="R$ 4.057,08" data-design-text-token="title-sm" class="font-title text-title-sm text-primary tabular-nums whitespace-nowrap">R$ 4.057,08</span>
+          </div>
+          <div class="px-2 flex flex-col gap-0.5">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">↓ Saídas</span>
+            <span data-privacy-value="R$ 3.094,81" data-design-text-token="title-sm" class="font-title text-title-sm text-on-error-container tabular-nums whitespace-nowrap">R$ 3.094,81</span>
+          </div>
+          <div class="pl-2 flex flex-col gap-0.5">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">★ Guardado</span>
+            <span data-privacy-value="R$ 300,00" data-design-text-token="title-sm" style="color: #A78BFA;" class="font-title text-title-sm tabular-nums whitespace-nowrap">R$ 300,00</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. SELETOR PRINCIPAL EM 2 ABAS (CONTROLE SEGMENTADO PREMIUM — GRÁFICOS ATIVO) -->
+      <div class="rounded-xl bg-surface-container border border-outline p-1 grid grid-cols-2 gap-1" role="tablist" aria-label="Modo de análise">
+        <a href="../analises-calendario-mobile/AnalisesCalendarioMobile.html" role="tab" aria-selected="false" class="rounded-lg border border-transparent py-2 px-3 inline-flex items-center justify-center gap-1.5 font-label text-label-md text-on-surface-variant hover:text-on-surface transition-colors">
+          <span class="material-symbols-outlined text-title-sm" aria-hidden="true">calendar_month</span>
+          <span>Calendário</span>
+        </a>
+        <button type="button" role="tab" aria-selected="true" style="background-color: rgba(16, 185, 129, 0.16);" class="rounded-lg border border-primary/50 py-2 px-3 inline-flex items-center justify-center gap-1.5 font-label text-label-md text-primary transition-colors">
+          <span class="material-symbols-outlined text-title-sm" aria-hidden="true">donut_large</span>
+          <span>Gráficos</span>
+        </button>
+      </div>
+
+      <!-- 4. CARD "RAIO-X DE CATEGORIAS" (POLIDO E CONECTADO AOS RELATÓRIOS) -->
+      <section aria-label="Raio-X de Categorias" class="rounded-2xl bg-surface-container border border-outline p-4 flex flex-col gap-3.5">
+        <!-- Linha 1: Raio-X de Categorias + [Despesas] | [Receitas] -->
+        <div class="flex items-center justify-between gap-2">
+          <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Raio-X de Categorias</h2>
+          <div class="inline-flex items-center rounded-full bg-surface p-0.5 border border-outline shrink-0" role="tablist" aria-label="Tipo de fluxo">
+            <button type="button" role="tab" aria-selected="true" data-raiox-flow="despesas" class="raiox-flow-btn rounded-full bg-primary text-on-primary px-2.5 py-0.5 font-label text-label-sm transition-colors">
+              Despesas
+            </button>
+            <button type="button" role="tab" aria-selected="false" data-raiox-flow="receitas" class="raiox-flow-btn rounded-full text-on-surface-variant hover:text-on-surface px-2.5 py-0.5 font-label text-label-sm transition-colors">
+              Receitas
+            </button>
+          </div>
+        </div>
+
+        <!-- Linha 2: ⇄ vs Nov/26 + [Categorias] | [Subcategorias] -->
+        <div class="flex items-center justify-between gap-2">
+          <button type="button" aria-pressed="true" style="background-color: rgba(6, 182, 212, 0.14); border-color: rgba(34, 211, 238, 0.35); color: #22D3EE;" class="rounded-full border px-2.5 py-0.5 font-label text-label-sm whitespace-nowrap shrink-0">⇄ vs Nov/26</button>
+          <div class="inline-flex items-center rounded-full bg-surface p-0.5 border border-outline shrink-0" role="tablist" aria-label="Nível de agrupamento">
+            <button type="button" role="tab" aria-selected="true" data-raiox-level="categorias" class="raiox-level-btn rounded-full bg-primary text-on-primary px-2.5 py-0.5 font-label text-label-sm transition-colors">
+              Categorias
+            </button>
+            <button type="button" role="tab" aria-selected="false" data-raiox-level="subcategorias" class="raiox-level-btn rounded-full text-on-surface-variant hover:text-on-surface px-2.5 py-0.5 font-label text-label-sm transition-colors">
+              Subcategorias
+            </button>
+          </div>
+        </div>
+
+        <!-- Gráfico de Rosca Limpo e Centralizado -->
+        <div class="flex items-center justify-center py-1">
+          <div class="relative w-44 h-44 flex items-center justify-center">
+            <svg viewBox="0 0 180 180" class="w-full h-full -rotate-90" aria-hidden="true">
+              <!-- Trilha de fundo -->
+              <circle cx="90" cy="90" r="68" fill="none" stroke="#1E293B" stroke-width="18"></circle>
+              <!-- Moradia 51% (circumference = 2 * pi * 68 ≈ 427.26) -> 217.9 -->
+              <circle cx="90" cy="90" r="68" fill="none" stroke="#10B981" stroke-width="18" stroke-dasharray="214 427.26" stroke-dashoffset="0" stroke-linecap="butt"></circle>
+              <!-- Transporte 22% -> 94 -->
+              <circle cx="90" cy="90" r="68" fill="none" stroke="#38BDF8" stroke-width="18" stroke-dasharray="91 427.26" stroke-dashoffset="-217.9" stroke-linecap="butt"></circle>
+              <!-- Finanças & Investimentos 18% -> 76.9 -->
+              <circle cx="90" cy="90" r="68" fill="none" stroke="#818CF8" stroke-width="18" stroke-dasharray="73 427.26" stroke-dashoffset="-311.9" stroke-linecap="butt"></circle>
+              <!-- Lazer & Viagens 9% -> 38.4 -->
+              <circle cx="90" cy="90" r="68" fill="none" stroke="#F472B6" stroke-width="18" stroke-dasharray="35 427.26" stroke-dashoffset="-388.8" stroke-linecap="butt"></circle>
+            </svg>
+            <div class="absolute inset-0 flex flex-col items-center justify-center text-center px-4">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">Total</span>
+              <span id="raiox-donut-total" data-privacy-value="R$ 3.094,83" data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums whitespace-nowrap">R$ 3.094,83</span>
+              <span id="raiox-donut-sub" data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">em despesas</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Lista limpa das top 4 categorias -->
+        <div class="flex flex-col divide-y divide-outline">
+          <!-- Categoria 1: Moradia -->
+          <div class="py-2.5 first:pt-0 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full bg-primary shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface truncate">Moradia</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <span data-privacy-value="R$ 1.579,84" data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums">R$ 1.579,84</span>
+                <span class="font-label text-label-sm text-on-surface-variant tabular-nums">· 51%</span>
+                <span class="material-symbols-outlined text-label-md text-on-surface-variant" aria-hidden="true">expand_more</span>
+              </div>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+              <div style="width: 51%;" class="h-full rounded-full bg-primary"></div>
+            </div>
+            <div class="flex items-center justify-end">
+              <span style="background-color: rgba(16, 185, 129, 0.14);" class="rounded-full px-2 py-0.5 font-label text-label-sm text-primary tabular-nums">▼ -25,9% vs Nov/26</span>
+            </div>
+          </div>
+
+          <!-- Categoria 2: Transporte -->
+          <div class="py-2.5 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span style="background-color: #38BDF8;" class="w-2.5 h-2.5 rounded-full shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface truncate">Transporte</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <span data-privacy-value="R$ 680,86" data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums">R$ 680,86</span>
+                <span class="font-label text-label-sm text-on-surface-variant tabular-nums">· 22%</span>
+                <span class="material-symbols-outlined text-label-md text-on-surface-variant" aria-hidden="true">expand_more</span>
+              </div>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+              <div style="width: 22%; background-color: #38BDF8;" class="h-full rounded-full"></div>
+            </div>
+            <div class="flex items-center justify-end">
+              <span style="background-color: rgba(248, 113, 113, 0.14);" class="rounded-full px-2 py-0.5 font-label text-label-sm text-on-error-container tabular-nums">▲ +19,3% vs Nov/26</span>
+            </div>
+          </div>
+
+          <!-- Categoria 3: Finanças & Investimentos -->
+          <div class="py-2.5 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span style="background-color: #818CF8;" class="w-2.5 h-2.5 rounded-full shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface truncate">Finanças &amp; Investimentos</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <span data-privacy-value="R$ 557,07" data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums">R$ 557,07</span>
+                <span class="font-label text-label-sm text-on-surface-variant tabular-nums">· 18%</span>
+                <span class="material-symbols-outlined text-label-md text-on-surface-variant" aria-hidden="true">expand_more</span>
+              </div>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+              <div style="width: 18%; background-color: #818CF8;" class="h-full rounded-full"></div>
+            </div>
+            <div class="flex items-center justify-end">
+              <span style="background-color: rgba(16, 185, 129, 0.14);" class="rounded-full px-2 py-0.5 font-label text-label-sm text-primary tabular-nums">▼ -12,4% vs Nov/26</span>
+            </div>
+          </div>
+
+          <!-- Categoria 4: Lazer & Viagens -->
+          <div class="py-2.5 last:pb-0 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span style="background-color: #F472B6;" class="w-2.5 h-2.5 rounded-full shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface truncate">Lazer &amp; Viagens</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <span data-privacy-value="R$ 277,06" data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums">R$ 277,06</span>
+                <span class="font-label text-label-sm text-on-surface-variant tabular-nums">· 9%</span>
+                <span class="material-symbols-outlined text-label-md text-on-surface-variant" aria-hidden="true">expand_more</span>
+              </div>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+              <div style="width: 9%; background-color: #F472B6;" class="h-full rounded-full"></div>
+            </div>
+            <div class="flex items-center justify-end">
+              <span style="background-color: rgba(248, 113, 113, 0.14);" class="rounded-full px-2 py-0.5 font-label text-label-sm text-on-error-container tabular-nums">▲ +8,5% vs Nov/26</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Rodapé em 1 linha -->
+        <footer class="border-t border-outline pt-2.5 flex items-center justify-between gap-2">
+          <button type="button" data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant hover:text-on-surface">Ver todas (8) ›</button>
+          <a href="../relatorios-mobile/RelatoriosMobile.html" data-design-text-token="label-md" class="font-label text-label-md text-primary hover:underline">Ver nos Relatórios ›</a>
+        </footer>
+      </section>
+
+      <!-- 5. CARD "RITMO & SAÚDE DOS 6 POTES" (COM LINHA DE RITMO DO MÊS) -->
+      <section aria-label="Ritmo &amp; Saúde dos 6 Potes" class="rounded-2xl bg-surface-container border border-outline p-4 flex flex-col gap-3">
+        <header class="flex flex-col gap-1">
+          <div class="flex items-center gap-2">
+            <span style="color: #A78BFA;" class="material-symbols-outlined text-title-sm shrink-0" aria-hidden="true">more_horiz</span>
+            <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Ritmo &amp; Saúde dos 6 Potes</h2>
+          </div>
+          <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">Dia 18 · 58% do mês decorrido</span>
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-variant">
+              <span class="text-on-surface font-bold">|</span> Hoje (dia 18)
+            </span>
+            <a href="../configuracoes-mobile/ConfiguracoesMobile.html" data-design-text-token="label-md" class="font-label text-label-md text-primary hover:underline">Ajustar metas ›</a>
+          </div>
+        </header>
+
+        <!-- 6 Blocos compactos bem espaçados -->
+        <div class="flex flex-col divide-y divide-outline">
+          <!-- 1) Contas Fixas -->
+          <div class="py-3 first:pt-1 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full bg-primary shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Contas Fixas</span>
+                <span class="font-label text-label-sm text-on-surface-variant tabular-nums">28%</span>
+              </div>
+              <span style="background-color: rgba(16, 185, 129, 0.14);" class="rounded-full px-2 py-0.5 font-label text-label-sm text-primary shrink-0">Quitado</span>
+            </div>
+            <div class="relative w-full h-2 rounded-full bg-surface-container-high overflow-visible">
+              <div style="width: 100%;" class="h-full rounded-full bg-primary"></div>
+              <span style="left: 58%;" class="absolute -top-0.5 -bottom-0.5 w-0.5 bg-white rounded-full" aria-hidden="true"></span>
+            </div>
+            <div class="flex items-center justify-between gap-2 text-label-sm">
+              <span data-privacy-value="R$ 1.150 / R$ 1.150" class="font-label text-label-sm text-on-surface tabular-nums">R$ 1.150 / R$ 1.150</span>
+              <span class="font-label text-label-sm text-on-surface-variant tabular-nums">1 lançamento</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-body text-body-sm text-on-surface-variant truncate">Maior peso: Aluguel &amp; Condomínio</span>
+              <span class="rounded-full bg-surface-container-high px-2 py-0.5 font-label text-label-sm text-on-surface-variant tabular-nums shrink-0">= 0% vs Nov</span>
+            </div>
+          </div>
+
+          <!-- 2) Dia a Dia -->
+          <div class="py-3 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span style="background-color: #F59E0B;" class="w-2.5 h-2.5 rounded-full shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Dia a Dia</span>
+                <span class="font-label text-label-sm text-on-surface-variant tabular-nums">25%</span>
+              </div>
+              <span class="rounded-full bg-secondary-container px-2 py-0.5 font-label text-label-sm text-secondary shrink-0">Ritmo alto</span>
+            </div>
+            <div class="relative w-full h-2 rounded-full bg-surface-container-high overflow-visible">
+              <div style="width: 94%; background-color: #F59E0B;" class="h-full rounded-full"></div>
+              <span style="left: 58%;" class="absolute -top-0.5 -bottom-0.5 w-0.5 bg-white rounded-full" aria-hidden="true"></span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span data-privacy-value="R$ 940,59 / R$ 1.000" class="font-label text-label-sm text-on-surface tabular-nums">R$ 940,59 / R$ 1.000</span>
+              <span data-privacy-value="R$ 4,24/dia restante" class="font-label text-label-sm text-secondary tabular-nums">R$ 4,24/dia restante</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-body text-body-sm text-on-surface-variant truncate">Maior peso: Supermercado</span>
+              <span style="background-color: rgba(16, 185, 129, 0.14);" class="rounded-full px-2 py-0.5 font-label text-label-sm text-primary tabular-nums shrink-0">▼ -29,8% vs Nov</span>
+            </div>
+          </div>
+
+          <!-- 3) Metas -->
+          <div class="py-3 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span style="background-color: #A78BFA;" class="w-2.5 h-2.5 rounded-full shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Metas</span>
+                <span class="font-label text-label-sm text-on-surface-variant tabular-nums">14%</span>
+              </div>
+              <span style="background-color: rgba(167, 139, 250, 0.16); color: #A78BFA;" class="rounded-full px-2 py-0.5 font-label text-label-sm shrink-0">100% usado</span>
+            </div>
+            <div class="relative w-full h-2 rounded-full bg-surface-container-high overflow-visible">
+              <div style="width: 100%; background-color: #A78BFA;" class="h-full rounded-full"></div>
+              <span style="left: 58%;" class="absolute -top-0.5 -bottom-0.5 w-0.5 bg-white rounded-full" aria-hidden="true"></span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span data-privacy-value="R$ 582,32 / R$ 582,32" class="font-label text-label-sm text-on-surface tabular-nums">R$ 582,32 / R$ 582,32</span>
+              <span class="font-label text-label-sm text-on-surface-variant tabular-nums">3 lançamentos</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-body text-body-sm text-on-surface-variant truncate">Maior peso: Reserva Viagem</span>
+              <span style="background-color: rgba(16, 185, 129, 0.14);" class="rounded-full px-2 py-0.5 font-label text-label-sm text-primary tabular-nums shrink-0">▼ -61,8% vs Nov</span>
+            </div>
+          </div>
+
+          <!-- 4) Prazeres -->
+          <div class="py-3 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span style="background-color: #34D399;" class="w-2.5 h-2.5 rounded-full shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Prazeres</span>
+                <span class="font-label text-label-sm text-on-surface-variant tabular-nums">24%</span>
+              </div>
+              <span style="background-color: rgba(16, 185, 129, 0.14);" class="rounded-full px-2 py-0.5 font-label text-label-sm text-primary shrink-0">Folgado</span>
+            </div>
+            <div class="relative w-full h-2 rounded-full bg-surface-container-high overflow-visible">
+              <div style="width: 10%;" class="h-full rounded-full bg-primary"></div>
+              <span style="left: 58%;" class="absolute -top-0.5 -bottom-0.5 w-0.5 bg-white rounded-full" aria-hidden="true"></span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span data-privacy-value="R$ 97,91 / R$ 975,58" class="font-label text-label-sm text-on-surface tabular-nums">R$ 97,91 / R$ 975,58</span>
+              <span data-privacy-value="R$ 62,69/dia livre" class="font-label text-label-sm text-primary tabular-nums">R$ 62,69/dia livre</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-body text-body-sm text-on-surface-variant truncate">Maior peso: Restaurantes</span>
+              <span style="background-color: rgba(16, 185, 129, 0.14);" class="rounded-full px-2 py-0.5 font-label text-label-sm text-primary tabular-nums shrink-0">▼ -96,3% vs Nov</span>
+            </div>
+          </div>
+
+          <!-- 5) Evolução -->
+          <div class="py-3 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span style="background-color: #818CF8;" class="w-2.5 h-2.5 rounded-full shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Evolução</span>
+                <span class="font-label text-label-sm text-on-surface-variant tabular-nums">1%</span>
+              </div>
+              <span style="background-color: rgba(167, 139, 250, 0.16); color: #A78BFA;" class="rounded-full px-2 py-0.5 font-label text-label-sm shrink-0">100% usado</span>
+            </div>
+            <div class="relative w-full h-2 rounded-full bg-surface-container-high overflow-visible">
+              <div style="width: 100%; background-color: #818CF8;" class="h-full rounded-full"></div>
+              <span style="left: 58%;" class="absolute -top-0.5 -bottom-0.5 w-0.5 bg-white rounded-full" aria-hidden="true"></span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span data-privacy-value="R$ 23,99 / R$ 23,99" class="font-label text-label-sm text-on-surface tabular-nums">R$ 23,99 / R$ 23,99</span>
+              <span class="font-label text-label-sm text-on-surface-variant tabular-nums">1 lançamento</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-body text-body-sm text-on-surface-variant truncate">Maior peso: Livros &amp; Cursos</span>
+              <span style="background-color: rgba(16, 185, 129, 0.14);" class="rounded-full px-2 py-0.5 font-label text-label-sm text-primary tabular-nums shrink-0">▼ -63,2% vs Nov</span>
+            </div>
+          </div>
+
+          <!-- 6) Liberdade -->
+          <div class="py-3 last:pb-0 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2.5 h-2.5 rounded-full bg-on-surface-variant shrink-0" aria-hidden="true"></span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Liberdade</span>
+                <span class="font-label text-label-sm text-on-surface-variant tabular-nums">8%</span>
+              </div>
+              <span class="rounded-full bg-surface-container-high px-2 py-0.5 font-label text-label-sm text-on-surface-variant shrink-0">Pendente</span>
+            </div>
+            <div class="relative w-full h-2 rounded-full bg-surface-container-high overflow-visible">
+              <div style="width: 0%;" class="h-full rounded-full bg-primary"></div>
+              <span style="left: 58%;" class="absolute -top-0.5 -bottom-0.5 w-0.5 bg-white rounded-full" aria-hidden="true"></span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span data-privacy-value="R$ 0,00 / R$ 325,19" class="font-label text-label-sm text-on-surface tabular-nums">R$ 0,00 / R$ 325,19</span>
+              <span data-privacy-value="R$ 325,19 a aplicar" class="font-label text-label-sm text-on-surface-variant tabular-nums">R$ 325,19 a aplicar</span>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-body text-body-sm text-on-surface-variant truncate">Maior peso: Aporte Tesouro</span>
+              <span class="rounded-full bg-surface-container-high px-2 py-0.5 font-label text-label-sm text-on-surface-variant tabular-nums shrink-0">▼ -100% vs Nov</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. CARD "RAIO-X DO CRÉDITO" (ENXUTO E SEM SUB-CAIXAS PESADAS) -->
+      <section aria-label="Raio-X do Crédito" class="rounded-2xl bg-surface-container border border-outline p-4 flex flex-col gap-3">
+        <header class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-title-sm text-secondary shrink-0" aria-hidden="true">credit_card</span>
+            <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Raio-X do Crédito</h2>
+          </div>
+          <a href="../contas-cartoes-mobile-lista/ContasCartoesMobileLista.html" data-design-text-token="label-md" class="font-label text-label-md text-primary hover:underline shrink-0">Ver todos ›</a>
+        </header>
+
+        <!-- Barra dupla de proporção -->
+        <div class="flex flex-col gap-1.5">
+          <div class="flex items-center justify-between gap-2 text-label-sm">
+            <span data-privacy-value="● À vista 30% (R$ 260,68)" style="color: #38BDF8;" class="font-label text-label-sm tabular-nums">● À vista 30% (R$ 260,68)</span>
+            <span data-privacy-value="Parcelado 70% (R$ 599,22) ●" class="font-label text-label-sm text-secondary tabular-nums">Parcelado 70% (R$ 599,22) ●</span>
+          </div>
+          <div class="w-full h-2 rounded-full bg-surface-container-high overflow-hidden flex gap-0.5">
+            <div style="width: 30%; background-color: #38BDF8;" class="h-full rounded-l-full"></div>
+            <div style="width: 70%; background-color: #F59E0B;" class="h-full rounded-r-full"></div>
+          </div>
+        </div>
+
+        <!-- Lista limpa dos cartões com divisores finos -->
+        <div class="flex flex-col divide-y divide-outline">
+          <div class="py-2.5 first:pt-1 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Itaú</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Vence dia 23</span>
+              </div>
+              <span data-privacy-value="R$ 383,89" data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums shrink-0">R$ 383,89</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+              <div style="width: 52%; background-color: #F59E0B;" class="h-full rounded-full"></div>
+            </div>
+          </div>
+
+          <div class="py-2.5 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Santander Master</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Vence dia 07</span>
+              </div>
+              <span data-privacy-value="R$ 226,84" data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums shrink-0">R$ 226,84</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+              <div style="width: 31%; background-color: #F59E0B;" class="h-full rounded-full"></div>
+            </div>
+          </div>
+
+          <div class="py-2.5 last:pb-0 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Inter</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Vence dia 30</span>
+              </div>
+              <span data-privacy-value="R$ 120,90" data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums shrink-0">R$ 120,90</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-surface-container-high overflow-hidden">
+              <div style="width: 17%; background-color: #F59E0B;" class="h-full rounded-full"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- 8. BOTTOM NAV FIXA INFERIOR (INALTERÁVEL — ANÁLISES ATIVO EM VERDE ESMERALDA) -->
+    <nav aria-label="Navegação principal" class="fixed bottom-0 inset-x-0 z-30 max-w-md mx-auto bg-surface-container border-t border-outline px-2 pt-2 pb-3">
+      <div class="grid grid-cols-5 items-end">
+        <a href="../inicio/Inicio.html" class="flex flex-col items-center justify-center gap-1 py-1 text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">home</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Início</span>
+        </a>
+
+        <a href="../contas-cartoes-mobile-lista/ContasCartoesMobileLista.html" class="flex flex-col items-center justify-center gap-1 py-1 text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">credit_card</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Cartões</span>
+        </a>
+
+        <div class="flex flex-col items-center justify-center -mt-6">
+          <button type="button" aria-label="Novo lançamento rápido" class="w-14 h-14 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-lg shadow-primary/30 ring-4 ring-surface transition-transform duration-state-change ease-state-change hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span class="material-symbols-outlined text-display-lg-mobile" aria-hidden="true">add</span>
+          </button>
+        </div>
+
+        <a href="../analises-graficos-mobile/AnalisesGraficosMobile.html" aria-current="page" class="flex flex-col items-center justify-center gap-1 py-1 text-primary">
+          <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">calendar_today</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Análises</span>
+        </a>
+
+        <a href="../menu-lateral-drawer-mobile/MenuLateralDrawerMobile.html" class="flex flex-col items-center justify-center gap-1 py-1 text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change">
+          <span class="material-symbols-outlined text-headline-md" aria-hidden="true">menu</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Mais</span>
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+  <script>
+    (function () {
+      var privBtn = document.getElementById('cal-privacy-btn');
+      var privIcon = document.getElementById('cal-privacy-icon');
+      var hiddenMode = false;
+      if (privBtn) {
+        privBtn.addEventListener('click', function () {
+          hiddenMode = !hiddenMode;
+          privIcon.textContent = hiddenMode ? 'visibility_off' : 'visibility';
+          document.querySelectorAll('[data-privacy-value]').forEach(function (el) {
+            el.textContent = hiddenMode ? 'R$ •••' : el.dataset.privacyValue;
+          });
+        });
+      }
+
+      var movBtn = document.getElementById('mode-movimento-btn');
+      var saldoBtn = document.getElementById('mode-saldo-btn');
+      var heroVal = document.getElementById('hero-saldo-val');
+      var heroPill = document.getElementById('hero-comp-pill');
+      var heroBar = document.getElementById('hero-comp-bar');
+      if (movBtn && saldoBtn) {
+        movBtn.addEventListener('click', function () {
+          movBtn.className = 'rounded-full bg-primary text-on-primary px-2.5 py-0.5 font-label text-label-sm transition-colors';
+          movBtn.setAttribute('aria-selected', 'true');
+          saldoBtn.className = 'rounded-full text-on-surface-variant hover:text-on-surface px-2.5 py-0.5 font-label text-label-sm transition-colors';
+          saldoBtn.setAttribute('aria-selected', 'false');
+          heroVal.dataset.privacyValue = '+R$ 962,27';
+          heroVal.textContent = hiddenMode ? 'R$ •••' : '+R$ 962,27';
+          heroPill.textContent = '76% comprometido';
+          heroBar.style.width = '76%';
+        });
+        saldoBtn.addEventListener('click', function () {
+          saldoBtn.className = 'rounded-full bg-primary text-on-primary px-2.5 py-0.5 font-label text-label-sm transition-colors';
+          saldoBtn.setAttribute('aria-selected', 'true');
+          movBtn.className = 'rounded-full text-on-surface-variant hover:text-on-surface px-2.5 py-0.5 font-label text-label-sm transition-colors';
+          movBtn.setAttribute('aria-selected', 'false');
+          heroVal.dataset.privacyValue = '+R$ 2.812,27';
+          heroVal.textContent = hiddenMode ? 'R$ •••' : '+R$ 2.812,27';
+          heroPill.textContent = '52% comprometido';
+          heroBar.style.width = '52%';
+        });
+      }
+
+      document.querySelectorAll('.raiox-flow-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          document.querySelectorAll('.raiox-flow-btn').forEach(function (b) {
+            var active = b === btn;
+            b.setAttribute('aria-selected', active ? 'true' : 'false');
+            b.className = active
+              ? 'raiox-flow-btn rounded-full bg-primary text-on-primary px-2.5 py-0.5 font-label text-label-sm transition-colors'
+              : 'raiox-flow-btn rounded-full text-on-surface-variant hover:text-on-surface px-2.5 py-0.5 font-label text-label-sm transition-colors';
+          });
+          var isDesp = btn.dataset.raioxFlow === 'despesas';
+          var tot = document.getElementById('raiox-donut-total');
+          var sub = document.getElementById('raiox-donut-sub');
+          if (tot && sub) {
+            tot.dataset.privacyValue = isDesp ? 'R$ 3.094,83' : 'R$ 4.057,08';
+            tot.textContent = hiddenMode ? 'R$ •••' : tot.dataset.privacyValue;
+            sub.textContent = isDesp ? 'em despesas' : 'em receitas';
+          }
+        });
+      });
+
+      document.querySelectorAll('.raiox-level-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          document.querySelectorAll('.raiox-level-btn').forEach(function (b) {
+            var active = b === btn;
+            b.setAttribute('aria-selected', active ? 'true' : 'false');
+            b.className = active
+              ? 'raiox-level-btn rounded-full bg-primary text-on-primary px-2.5 py-0.5 font-label text-label-sm transition-colors'
+              : 'raiox-level-btn rounded-full text-on-surface-variant hover:text-on-surface px-2.5 py-0.5 font-label text-label-sm transition-colors';
+          });
+        });
+      });
+    })();
+  </script>
+
+
+</body></html>

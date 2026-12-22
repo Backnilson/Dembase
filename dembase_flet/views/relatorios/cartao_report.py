@@ -1199,29 +1199,16 @@ def criar_view_relatorio_cartao(
                 if not potes_disp:
                     potes_disp = list(_POTES_PADRAO)
 
-                def _pid(p):
-                    val = getattr(p, "id", None) or (p.get("id") if isinstance(p, dict) else "")
-                    return str(val or "")
-
-                def _pnome(p):
-                    val = getattr(p, "nome", None) or (p.get("nome") if isinstance(p, dict) else "Pote")
-                    return str(val or "Pote")
-
-                def _pcor(p):
-                    val = getattr(p, "cor", None) or (p.get("cor") if isinstance(p, dict) else "#00E676")
-                    c_str = str(val or "#00E676")
-                    return "#A855F7" if c_str.upper() == "#800080" else c_str
-
-                pote_padrao = potes_disp[0] if potes_disp else None
-                for p_cand in potes_disp:
-                    if any(k in _pnome(p_cand).lower() for k in ("semi", "fixo", "prazer")):
-                        pote_padrao = p_cand
-                        break
-                pote_sel_ref = [_pid(pote_padrao) if pote_padrao else None]
+                from views.widgets.ajuste_pote_panel import AjustePotePanel
 
                 valor_atual_fatura = round(float(gasto_per or 0.0), 2)
                 novo_valor_ref = [valor_atual_fatura]
                 formatando_lock = [False]
+                panel_ajuste = AjustePotePanel(
+                    origem="fatura",
+                    valor_original=valor_atual_fatura,
+                    potes=potes_disp,
+                )
 
                 def _fmt_moeda_input(v: float) -> str:
                     centavos = int(round(abs(v or 0.0) * 100))
@@ -1347,60 +1334,11 @@ def criar_view_relatorio_cartao(
                             except Exception:
                                 pass
                         _atualizar_preview_diferenca(emitir_update=True)
+                        panel_ajuste.atualizar_valor(val_num, emitir_update=True)
                     finally:
                         formatando_lock[0] = False
 
                 txt_novo_total.on_change = _ao_digitar_novo_total
-
-                row_chips_potes = ft.Row(spacing=6, run_spacing=6, wrap=True)
-
-                def _construir_chips_potes_reajuste(emitir_update: bool = False):
-                    chips = []
-                    for p in potes_disp:
-                        pid = _pid(p)
-                        pnome = _pnome(p)
-                        pcor = _pcor(p)
-                        ativo = (pid == pote_sel_ref[0])
-                        chips.append(
-                            ft.Container(
-                                content=ft.Row(
-                                    spacing=5,
-                                    tight=True,
-                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                    controls=[
-                                        ft.Icon(
-                                            ft.Icons.CHECK_CIRCLE_ROUNDED if ativo else ft.Icons.PIE_CHART_ROUNDED,
-                                            size=13,
-                                            color=pcor,
-                                        ),
-                                        ft.Text(
-                                            pnome,
-                                            size=11.5,
-                                            weight=ft.FontWeight.BOLD if ativo else ft.FontWeight.W_500,
-                                            color=T.TEXT_PRIMARY if ativo else T.TEXT_MUTED,
-                                        ),
-                                    ],
-                                ),
-                                padding=pad(h=10, v=6),
-                                bgcolor=T.cor_com_opacidade(pcor, 0.16) if ativo else T.SURFACE_ALT,
-                                border_radius=10,
-                                border=borda(1.6 if ativo else 1, pcor if ativo else T.cor_com_opacidade(pcor, 0.25)),
-                                ink=True,
-                                on_click=lambda _, k_p=pid: _selecionar_pote_reajuste(k_p),
-                            )
-                        )
-                    row_chips_potes.controls = chips
-                    if emitir_update:
-                        try:
-                            row_chips_potes.update()
-                        except Exception:
-                            pass
-
-                def _selecionar_pote_reajuste(pid_novo: str):
-                    pote_sel_ref[0] = pid_novo
-                    _construir_chips_potes_reajuste(emitir_update=True)
-
-                _construir_chips_potes_reajuste(emitir_update=False)
 
                 if eh_fatura_paga:
                     mostrar_feedback(page, "Esta fatura já foi paga. Estorne o pagamento caso precise reajustar valores ou vencimento.", "aviso")
@@ -1583,6 +1521,11 @@ def criar_view_relatorio_cartao(
                         mostrar_feedback(page, "Altere o valor total ou a data de vencimento da fatura para confirmar.", "aviso")
                         return
 
+                    if abs(diff) >= 0.01:
+                        panel_ajuste.atualizar_valor(novo_valor_ref[0], emitir_update=False)
+                        if not panel_ajuste.validar_selecao(emitir_update=True):
+                            return
+
                     btn_salvar_reajuste.disabled = True
                     btn_salvar_reajuste.content = ft.Row(
                         spacing=6,
@@ -1606,7 +1549,7 @@ def criar_view_relatorio_cartao(
                             int(f_ano_alvo),
                             valor_atual_fatura,
                             novo_valor_ref[0],
-                            pote_sel_ref[0],
+                            panel_ajuste.pote_selecionado_id if abs(diff) >= 0.01 else None,
                             None,
                             txt_desc_ajuste.value,
                             cartao_info.get("membro_id"),
@@ -1693,15 +1636,8 @@ def criar_view_relatorio_cartao(
                                 ),
                                 box_seletor_vencimento,
                                 txt_novo_total,
+                                panel_ajuste.control,
                                 box_preview_diff,
-                                ft.Column(
-                                    spacing=5,
-                                    tight=True,
-                                    controls=[
-                                        ft.Text("Pote Financeiro do Ajuste (1 clique):", size=11.5, weight=ft.FontWeight.W_600, color=T.TEXT_MUTED),
-                                        row_chips_potes,
-                                    ],
-                                ),
                                 txt_desc_ajuste,
                             ],
                         ),
@@ -1715,6 +1651,7 @@ def criar_view_relatorio_cartao(
                     ],
                     actions_alignment=ft.MainAxisAlignment.END,
                 )
+                modal_reajuste._ajuste_panel = panel_ajuste
                 abrir_dialogo(page, modal_reajuste)
 
             btn_reajustar_fatura = ft.OutlinedButton(
