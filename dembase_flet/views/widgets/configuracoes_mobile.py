@@ -39,6 +39,7 @@ from core.nav import ir_notificacoes
 from core.theme import abrir_dialogo, borda, fechar_dialogo, mostrar_feedback, pad
 from services import potes_service as svc
 from views.widgets.configuracoes_ui import obter_paleta_config
+from core import security as _sec
 
 MASCARA_PRIVACIDADE_MOBILE = "R$ •••"
 
@@ -1554,7 +1555,7 @@ def construir_aba_metas_mobile(
         except Exception as ex:
             mostrar_feedback(
                 page,
-                f"Erro ao carregar metas de {E.formatar_mes_ano_pt(ano, mes)}: {ex}",
+                _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar metas de {E.formatar_mes_ano_pt(ano, mes)}. Tente novamente."),
                 "erro",
             )
 
@@ -1617,7 +1618,7 @@ def construir_aba_metas_mobile(
                 pass
             mostrar_feedback(page, f"Metas de {rot} salvas e sincronizadas!", "sucesso")
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao salvar metas: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar metas. Tente novamente."), "erro")
 
     # Inicializa valores nos inputs
     _syncing[0] = True

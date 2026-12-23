@@ -63,12 +63,17 @@ def _norm_texto(valor: Any) -> str:
 
 
 def para_decimal_moeda(valor: Any, default: Decimal = Decimal("0.00")) -> Decimal:
-    """Converte número ou string monetária para Decimal com 2 casas decimais."""
-    if valor is None or valor == "":
+    """Converte número ou string monetária para Decimal finito com 2 casas decimais."""
+    if valor is None or valor == "" or isinstance(valor, bool):
         return default.quantize(CENTAVO)
     if isinstance(valor, Decimal):
+        if not valor.is_finite():
+            return default.quantize(CENTAVO)
         return valor.quantize(CENTAVO, rounding=ROUND_HALF_UP)
     if isinstance(valor, (int, float)):
+        import math as _math
+        if isinstance(valor, float) and not _math.isfinite(valor):
+            return default.quantize(CENTAVO)
         return Decimal(str(valor)).quantize(CENTAVO, rounding=ROUND_HALF_UP)
     txt = str(valor).replace("R$", "").strip()
     if not txt:
@@ -78,7 +83,10 @@ def para_decimal_moeda(valor: Any, default: Decimal = Decimal("0.00")) -> Decima
     elif "," in txt:
         txt = txt.replace(",", ".")
     try:
-        return Decimal(txt).quantize(CENTAVO, rounding=ROUND_HALF_UP)
+        dec = Decimal(txt)
+        if not dec.is_finite():
+            return default.quantize(CENTAVO)
+        return dec.quantize(CENTAVO, rounding=ROUND_HALF_UP)
     except (InvalidOperation, ValueError):
         return default.quantize(CENTAVO)
 

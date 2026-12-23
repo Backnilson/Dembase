@@ -31,8 +31,10 @@ from core.theme import (
     botao_outline,
     mostrar_feedback,
 )
+from core import security as _sec
 from core import theme_tokens as TT
 from core.constants import formatar_moeda, formatar_data_br
+from core.router import navegar as navegar_rota
 from core.responsive import is_mobile
 from core.periodo import (
     obter_estado_periodo_atual,
@@ -298,7 +300,7 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
         try:
             raw = trabalho_svc.obter_painel_trabalho_periodo(perfil_trabalho_id, di, df)
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao carregar painel: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar painel. Tente novamente."), "erro")
             raw = None
         return _normalizar_painel(raw, estado["perfil"])
 
@@ -353,7 +355,7 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
             mostrar_feedback(page, "Recebimento confirmado e creditado no saldo!", "sucesso")
             _recarregar_tudo()
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao confirmar repasse: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao confirmar repasse. Tente novamente."), "erro")
 
     def _abrir_fechamento(data_iso: str | None = None) -> None:
         perfil = estado["perfil"] or {}
@@ -406,7 +408,7 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
                 perfil["campos_extras_config"] = dict(cfg_atual)
                 _recarregar_tudo()
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao salvar preferência: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar preferência. Tente novamente."), "erro")
 
         for ch, lbl, sub in _CAMPOS_TOGGLE_RAPIDO:
             switches_ui.append(
@@ -593,6 +595,10 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
             content=ft.Column(spacing=10, tight=True, controls=linhas),
         )
 
+    def _fmt_val(v: float) -> str:
+        from core import storage as _st
+        return "R$ •••••" if _st.obter_modo_privacidade(page) else formatar_moeda(v)
+
     def _construir_visao_geral(painel: dict) -> ft.Control:
         k = painel["kpis"]
         extras = painel["metricas_extras"] or {}
@@ -611,7 +617,7 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
                 border_radius=999,
                 bgcolor=bg_rec,
                 content=ft.Text(
-                    f"Recebido {formatar_moeda(k['receita_recebida'])}",
+                    f"Recebido {_fmt_val(k['receita_recebida'])}",
                     size=10.5,
                     weight=ft.FontWeight.W_600,
                     color=txt_rec,
@@ -626,7 +632,7 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
                     border_radius=999,
                     bgcolor=bg_p,
                     content=ft.Text(
-                        f"⏳ A receber {formatar_moeda(k['receita_pendente'])}",
+                        f"⏳ A receber {_fmt_val(k['receita_pendente'])}",
                         size=10.5,
                         weight=ft.FontWeight.W_600,
                         color=txt_p,
@@ -643,21 +649,21 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
         kpi_cards = [
             _card_kpi(
                 "Faturamento Bruto",
-                formatar_moeda(k["receita_bruta"]),
+                _fmt_val(k["receita_bruta"]),
                 T.RECEITA,
                 sub_ctrl=ft.Row(controls=sub_bruto_ctrls, wrap=True, spacing=6, run_spacing=4),
                 icone=ft.Icons.TRENDING_UP_ROUNDED,
             ),
             _card_kpi(
                 "Despesas Operacionais",
-                formatar_moeda(k["despesas_operacionais"]),
+                _fmt_val(k["despesas_operacionais"]),
                 T.DESPESA,
                 sub_ctrl=ft.Text("Categoria âncora no período", size=11, color=T.TEXT_MUTED),
                 icone=ft.Icons.TRENDING_DOWN_ROUNDED,
             ),
             _card_kpi(
                 "Lucro Real",
-                formatar_moeda(k["lucro_liquido"]),
+                _fmt_val(k["lucro_liquido"]),
                 cor_lucro,
                 sub_ctrl=ft.Text(
                     f"Margem líquida: {k['margem_liquida_pct']:.1f}%".replace(".", ","),
@@ -672,7 +678,7 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
                 str(k["dias_trabalhados"]),
                 T.INFO,
                 sub_ctrl=ft.Text(
-                    f"Média {formatar_moeda(media_dia)}/dia",
+                    f"Média {_fmt_val(media_dia)}/dia",
                     size=11.5,
                     color=T.TEXT_MUTED,
                 ),
@@ -953,7 +959,7 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                     controls=[
                                         ft.Text(
-                                            formatar_moeda(r_val),
+                                            _fmt_val(r_val),
                                             size=14,
                                             weight=ft.FontWeight.W_800,
                                             color=txt_w,
@@ -1022,7 +1028,7 @@ def criar_trabalho_view(page: ft.Page, perfil_trabalho_id: str) -> ft.View:
                             ft.Text("Perfil de Trabalho não encontrado.", size=16, weight=ft.FontWeight.W_700, color=T.TEXT_PRIMARY),
                             botao_outline(
                                 "Voltar ao Dashboard",
-                                on_click=lambda _: __import__("core.router", fromlist=["navegar"]).navegar(page, "/dashboard"),
+                                on_click=lambda _: navegar_rota(page, "/dashboard"),
                             ),
                         ],
                     ),

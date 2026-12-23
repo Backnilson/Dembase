@@ -11,6 +11,7 @@ from array import array
 import io
 import math
 import os
+import re
 import sys
 import tempfile
 import wave
@@ -18,6 +19,8 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from services.voice_ai.base import VoiceAIError
+
+_TEMP_AUDIO_PREFIX = "dembase_voz_"
 
 _MIME_POR_EXTENSAO: dict[str, str] = {
     ".m4a": "audio/mp4",
@@ -55,8 +58,9 @@ def criar_caminho_audio_temp(extensao: str = ".wav") -> str:
     Cria um caminho temporário exclusivo para gravação efêmera de áudio.
     O chamador (ou `ler_e_apagar_audio_temp`) deve garantir a remoção após o uso.
     """
-    ext = extensao if extensao.startswith(".") else f".{extensao}"
-    fd, temp_path = tempfile.mkstemp(prefix="dembase_voz_", suffix=ext)
+    ext_limpa = re.sub(r"[^a-z0-9]", "", str(extensao or "wav").strip().lower().lstrip("."))
+    ext = f".{ext_limpa or 'wav'}"
+    fd, temp_path = tempfile.mkstemp(prefix=_TEMP_AUDIO_PREFIX, suffix=ext)
     try:
         os.close(fd)
     except OSError:
@@ -64,13 +68,39 @@ def criar_caminho_audio_temp(extensao: str = ".wav") -> str:
     return temp_path
 
 
+def _validar_caminho_audio_temp(path: Optional[str]) -> Optional[Path]:
+    """
+    Garante que `path` aponta estritamente para um arquivo no diretório temporário
+    do sistema (`tempfile.gettempdir()`) cujo nome inicia com `dembase_voz_`.
+    """
+    if not path or not isinstance(path, (str, os.PathLike)):
+        return None
+    raw = str(path).strip()
+    if not raw or "\x00" in raw:
+        return None
+    try:
+        temp_dir_resolvido = Path(tempfile.gettempdir()).resolve()
+        caminho_bruto = Path(raw)
+        caminho_resolvido = caminho_bruto.resolve()
+    except (OSError, ValueError):
+        return None
+    if caminho_resolvido.parent != temp_dir_resolvido:
+        return None
+    if not caminho_resolvido.name.startswith(_TEMP_AUDIO_PREFIX):
+        return None
+    if not caminho_bruto.name.startswith(_TEMP_AUDIO_PREFIX):
+        return None
+    return caminho_resolvido
+
+
 def apagar_arquivo_silencioso(path: Optional[str]) -> bool:
-    """Remove um arquivo temporário sem propagar erro caso já não exista."""
-    if not path:
+    """Remove um arquivo temporário de áudio válido sem propagar erro caso já não exista."""
+    caminho_valido = _validar_caminho_audio_temp(path)
+    if caminho_valido is None:
         return False
     try:
-        if os.path.exists(path):
-            os.remove(path)
+        if caminho_valido.is_file():
+            caminho_valido.unlink()
             return True
     except OSError:
         return False
@@ -79,7 +109,8 @@ def apagar_arquivo_silencioso(path: Optional[str]) -> bool:
 
 def ler_e_apagar_audio_temp(path: str) -> tuple[bytes, str]:
     """
-    Lê os bytes de um arquivo temporário de áudio e SEMPRE o apaga em seguida.
+    Lê os bytes de um arquivo temporário de áudio válido (`dembase_voz_*` em tempdir)
+    e SEMPRE o apaga em seguida. Rejeita caminhos fora do diretório temporário sem ler nem apagar.
     Retorna `(audio_bytes, mime_type)`.
     """
     if not path:
@@ -88,14 +119,20 @@ def ler_e_apagar_audio_temp(path: str) -> tuple[bytes, str]:
             codigo="audio_vazio",
         )
 
-    mime_type = detectar_mime_audio(path)
+    caminho_valido = _validar_caminho_audio_temp(path)
+    if caminho_valido is None:
+        raise ValueError(
+            "Caminho de arquivo temporário de áudio não permitido."
+        )
+
+    mime_type = detectar_mime_audio(str(caminho_valido))
     try:
-        if not os.path.exists(path):
+        if not caminho_valido.is_file():
             raise VoiceAIError(
                 "O áudio gravado não foi encontrado. Tente gravar novamente.",
                 codigo="audio_vazio",
             )
-        with open(path, "rb") as f:
+        with open(caminho_valido, "rb") as f:
             audio_bytes = f.read()
     except VoiceAIError:
         raise
@@ -105,7 +142,7 @@ def ler_e_apagar_audio_temp(path: str) -> tuple[bytes, str]:
             codigo="erro_leitura_audio",
         ) from exc
     finally:
-        apagar_arquivo_silencioso(path)
+        apagar_arquivo_silencioso(str(caminho_valido))
 
     if not audio_bytes:
         raise VoiceAIError(

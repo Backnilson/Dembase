@@ -442,7 +442,11 @@ def _build_investimentos(page: ft.Page, match: RouteMatch) -> ft.View:
 
 def _build_trabalho(page: ft.Page, match: RouteMatch) -> ft.View:
     from views.trabalho_view import criar_trabalho_view
-    pt_id = match.params_path.get("perfil_trabalho_id") or ""
+    raw_id = match.params_path.get("perfil_trabalho_id") or ""
+    try:
+        pt_id = security.validar_uuid(raw_id, obrigatorio=False) or ""
+    except ValueError:
+        pt_id = ""
     v = criar_trabalho_view(page, pt_id)
     v.route = match.rota_completa
     return v
@@ -578,12 +582,20 @@ def _pai_relatorio_dinamico(match: RouteMatch) -> str:
         return ROTA_DASHBOARD
 
     if origem == "contas" and match.query.get("conta"):
-
-        return f"/contas/{match.query['conta']}"
+        try:
+            cid = security.validar_uuid(match.query["conta"], obrigatorio=False)
+        except ValueError:
+            cid = None
+        if cid:
+            return f"/contas/{cid}"
 
     if origem == "cartoes" and match.query.get("cartao"):
-
-        return f"/cartoes/{match.query['cartao']}"
+        try:
+            cart_id = security.validar_uuid(match.query["cartao"], obrigatorio=False)
+        except ValueError:
+            cart_id = None
+        if cart_id:
+            return f"/cartoes/{cart_id}"
 
     if origem in ("analises", "calendario"):
 
@@ -964,19 +976,34 @@ def configurar_rotas(page: ft.Page):
         return False
 
     def _registrar_sessao_expirada(rota_atual: str):
-        """R6/R7: avisa o usuário e guarda (validada) a rota para retorno após novo login."""
+        """R6/R7: avisa o usuário, limpa caches/tokens e guarda (validada) a rota para retorno."""
         from core import auth_flow
+        from core.constants import session_remove
         session_set(page, "aviso_login", auth_flow.MSG_SESSAO_EXPIRADA)
         segura = auth_flow.rota_pos_login_segura(rota_atual)
         if segura:
             session_set(page, "rota_pos_login", segura)
         session_set(page, "autenticado_antes", False)
-        for k in ("auth_access_token", "auth_refresh_token"):
+        for k in ("auth_access_token", "auth_refresh_token", "auth_email", "auth_user_id", "manter_conectado"):
             try:
-                from core.constants import session_remove
                 session_remove(page, k)
             except Exception:
                 pass
+        try:
+            storage.expurgar_tokens_locais(page)
+        except Exception:
+            pass
+        try:
+            ctx = getattr(page, "_dembase_session_ctx", None)
+            if ctx is not None:
+                ctx.limpar_caches()
+        except Exception:
+            pass
+        try:
+            if hasattr(page, "run_task"):
+                page.run_task(storage.limpar_sessao_autenticada, page)
+        except Exception:
+            pass
 
     def on_route_change(e: ft.RouteChangeEvent | None = None, forcar_rebuild: bool = False):
         # Garante isolamento multi-sessão antes de qualquer consulta de sessão/dados

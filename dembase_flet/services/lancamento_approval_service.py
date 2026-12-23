@@ -23,6 +23,7 @@ import uuid
 from datetime import date, datetime
 from typing import Any, Optional
 
+from core import security as _sec
 from core.lancamento_state import (
     LancamentoFormState,
     is_caixinha_str,
@@ -123,7 +124,12 @@ def _montar_payload_canonico(
     eh_despesa = tipo_db == "Despesa"
     eh_receita = tipo_db == "Receita"
 
-    valor = round(float(dados_validados.get("valor") or 0.0), 2)
+    valor = _sec.validar_valor_monetario(
+        dados_validados.get("valor"),
+        permitir_zero=False,
+        permitir_negativo=False,
+        nome_campo="Valor",
+    )
     data_lanc = _parse_data_iso(dados_validados.get("data"))
     descricao = str(dados_validados.get("descricao") or "").strip()
 
@@ -187,15 +193,16 @@ def _montar_payload_canonico(
     regra_final: Optional[str] = None
 
     if eh_despesa:
+        ids_reais = {
+            str(p.get("id")).strip().lower(): str(p.get("id")).strip()
+            for p in potes_disp
+            if isinstance(p, dict) and p.get("id") and _eh_uuid_valido(p.get("id"))
+        }
         cand_pote = str(dados_validados.get("pote_id") or "").strip()
         if cand_pote and _eh_uuid_valido(cand_pote):
-            ids_reais = {
-                str(p.get("id")).strip().lower(): str(p.get("id")).strip()
-                for p in potes_disp
-                if isinstance(p, dict) and p.get("id")
-            }
-            pote_id_final = ids_reais.get(cand_pote.lower(), cand_pote)
-        elif potes_disp:
+            # Aceita apenas pote_id real pertencente ao usuário (nunca ecoa UUID externo)
+            pote_id_final = ids_reais.get(cand_pote.lower())
+        if not pote_id_final and potes_disp:
             regra_alvo = str(dados_validados.get("regra") or "").strip().lower()
             for p in potes_disp:
                 p_id_cand = str(p.get("id") or "").strip() if isinstance(p, dict) else ""
@@ -232,7 +239,7 @@ def _montar_payload_canonico(
     total_parcelas = 1
     if eh_credito:
         try:
-            total_parcelas = max(1, int(dados_validados.get("total_parcelas") or 1))
+            total_parcelas = min(240, max(1, int(dados_validados.get("total_parcelas") or 1)))
         except (ValueError, TypeError):
             total_parcelas = 1
 
@@ -347,7 +354,12 @@ def aprovar_rascunho_inbox(
         valor_modo=valor_modo,
     )
     if isinstance(res_db, dict) and not res_db.get("sucesso", True):
-        raise RuntimeError(res_db.get("erro", "Falha ao gravar lançamento."))
+        raise RuntimeError(
+            _sec.mensagem_erro_amigavel(
+                res_db.get("erro"),
+                fallback="Falha ao gravar lançamento.",
+            )
+        )
 
     lanc_id = _extrair_lancamento_id(res_db)
 
@@ -370,14 +382,14 @@ def aprovar_rascunho_inbox(
             dist = potes_svc.P.distribuir_valor(dados_db["valor"], potes)
             db.registrar_distribuicao_receita(lanc_id, dist)
         except Exception as ex_rec:
-            print(f"[ApprovalService] Aviso ao distribuir receita nos potes: {ex_rec}")
+            print(f"[ApprovalService] Aviso ao distribuir receita nos potes: {_sec.sanitizar_mensagem_log(ex_rec)}")
 
     # 3. Pós-hook DemBox -> recálculo de saldo da caixinha
     if caixinha_id_final:
         try:
             db.recalcular_saldo_caixinha(caixinha_id_final)
         except Exception as ex_cx:
-            print(f"[ApprovalService] Aviso ao recalcular saldo do DemBox: {ex_cx}")
+            print(f"[ApprovalService] Aviso ao recalcular saldo do DemBox: {_sec.sanitizar_mensagem_log(ex_cx)}")
 
     # 4. Invalidação completa de caches em RAM
     db.invalidar_cache("lancamentos")
@@ -438,7 +450,10 @@ def aprovar_rascunhos_em_lote(
             falhas.append({
                 "item_id": str(item.get("id") or ""),
                 "descricao": str((item.get("dados_estruturados") or {}).get("descricao") or ""),
-                "erro": str(exc),
+                "erro": _sec.mensagem_erro_amigavel(
+                    exc,
+                    fallback="Não foi possível aprovar este rascunho.",
+                ),
             })
 
     return {

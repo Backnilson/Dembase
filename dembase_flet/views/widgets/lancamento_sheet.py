@@ -25,6 +25,7 @@ from core.theme import pad, borda, mostrar_feedback
 import services.supabase_client as db
 import services.potes_service as potes_svc
 from views.widgets.lancamento_form import LancamentoForm
+from core import security as _sec
 
 
 def _cache_formulario_quente(lancamento: Optional[dict] = None) -> bool:
@@ -195,7 +196,7 @@ def abrir_lancamento(
                         if not state.fatura_id and curr.get("fatura_id"):
                             state.fatura_id = str(curr.get("fatura_id"))
             except Exception as ex_load_serie:
-                print(f"[LancamentoSheet] Aviso ao carregar detalhes da série: {ex_load_serie}")
+                print(f"[LancamentoSheet] Aviso ao carregar detalhes da série: {_sec.sanitizar_mensagem_log(ex_load_serie)}")
 
         state.fatura_id_original = state.fatura_id
 
@@ -586,7 +587,7 @@ def abrir_lancamento(
                             fatura_id_final = str(fat_obj["id"])
                             fatura_destino_obj = fat_obj
                     except Exception as ex_fat:
-                        print(f"[LancamentoSheet] Aviso ao criar fatura futura: {ex_fat}")
+                        print(f"[LancamentoSheet] Aviso ao criar fatura futura: {_sec.sanitizar_mensagem_log(ex_fat)}")
                 else:
                     fatura_id_final = fat_str
                     try:
@@ -782,7 +783,7 @@ def abrir_lancamento(
                             a_partir_de=str(state.data_selecionada),
                         )
                     except Exception as ex_serie:
-                        print(f"[LancamentoSheet] Aviso ao atualizar série: {ex_serie}")
+                        print(f"[LancamentoSheet] Aviso ao atualizar série: {_sec.sanitizar_mensagem_log(ex_serie)}")
 
                 if state.eh_receita:
                     try:
@@ -867,7 +868,7 @@ def abrir_lancamento(
                         db.recalcular_saldo_caixinha(caixinha_id_final)
                         db.invalidar_cache("caixinhas")
                     except Exception as ex_cx:
-                        print(f"[LancamentoSheet] Aviso ao atualizar saldo da caixinha: {ex_cx}")
+                        print(f"[LancamentoSheet] Aviso ao atualizar saldo da caixinha: {_sec.sanitizar_mensagem_log(ex_cx)}")
 
                 db.aquecer_cache()
                 lanc_id_final = (
@@ -908,7 +909,7 @@ def abrir_lancamento(
                         page.update()
                     except Exception:
                         pass
-                    mostrar_feedback(page, f"Erro ao salvar: {ex}", "erro")
+                    mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar. Tente novamente."), "erro")
                 finally:
                     salvando_lock[0] = False
 
@@ -935,7 +936,7 @@ def abrir_lancamento(
                     page.update()
                 except Exception:
                     pass
-                mostrar_feedback(page, f"Erro ao salvar: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar. Tente novamente."), "erro")
             finally:
                 salvando_lock[0] = False
     def ao_clicar_salvar(_):
@@ -1000,7 +1001,7 @@ def abrir_lancamento(
                 if callable(on_saved):
                     on_saved()
             except Exception as ex_pul:
-                mostrar_feedback(page, f"Erro ao pular mês da dívida: {ex_pul}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex_pul, fallback="Erro ao pular mês da dívida. Tente novamente."), "erro")
             return
 
         valido, erro_msg = state.validar()
@@ -1052,7 +1053,7 @@ def abrir_lancamento(
                     if callable(on_saved):
                         on_saved()
                 except Exception as ex_desl:
-                    mostrar_feedback(page, f"Erro ao mover parcela da dívida: {ex_desl}", "erro")
+                    mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex_desl, fallback="Erro ao mover parcela da dívida. Tente novamente."), "erro")
 
             dlg_desloc_div = ft.AlertDialog(
                 modal=False,

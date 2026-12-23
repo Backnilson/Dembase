@@ -953,6 +953,7 @@ def test_servicos_de_dominio_invalidam_cache_dashboard_real(monkeypatch):
         _assert_invalidado("potes_service.salvar_config_dinamica_db")
 
         _popular()
+        monkeypatch.setattr(db, "usuario_atual", lambda: SimpleNamespace(id="user-svc", email="svc@exemplo.com"))
         alertas_service.dispensar_aviso(page, "user-svc", "aviso-123")
         _assert_invalidado("alertas_service.dispensar_aviso")
 

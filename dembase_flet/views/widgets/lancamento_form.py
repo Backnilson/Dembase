@@ -37,6 +37,7 @@ from core.constants import (
     SUBTIPOS_DESPESA,
     SUBTIPOS_TRANSFERENCIA,
 )
+from core import security as _sec
 from core.lancamento_state import LancamentoFormState, is_caixinha_str, is_credito_str
 from core.recorrencia import resumo_parcelas
 from core.potes import obter_regra_pote, POTES_PADRAO, eh_pote_investimento
@@ -4023,7 +4024,7 @@ class LancamentoForm(ft.Column):
                 self._atualizar_opcoes_conta_ou_cartao()
                 mostrar_feedback(self._page, f"Conta '{nome}' criada!", "sucesso")
             except Exception as ex:
-                mostrar_feedback(self._page, f"Erro ao criar conta: {ex}", "erro")
+                mostrar_feedback(self._page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao criar conta. Tente novamente."), "erro")
 
         modal = ft.AlertDialog(
             title=ft.Text("Nova Conta", weight=ft.FontWeight.BOLD),
@@ -4074,7 +4075,7 @@ class LancamentoForm(ft.Column):
                 self._atualizar_opcoes_conta_ou_cartao()
                 mostrar_feedback(self._page, f"Cartão '{nome}' criado!", "sucesso")
             except Exception as ex:
-                mostrar_feedback(self._page, f"Erro ao criar cartão: {ex}", "erro")
+                mostrar_feedback(self._page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao criar cartão. Tente novamente."), "erro")
 
         modal = ft.AlertDialog(
             title=ft.Text("Novo Cartão de Crédito", weight=ft.FontWeight.BOLD),
@@ -4110,7 +4111,7 @@ class LancamentoForm(ft.Column):
                     self._carregar_subcategorias(self.state.categoria_id)
                 mostrar_feedback(self._page, f"Categoria '{nome}' criada!", "sucesso")
             except Exception as ex:
-                mostrar_feedback(self._page, f"Erro ao criar categoria: {ex}", "erro")
+                mostrar_feedback(self._page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao criar categoria. Tente novamente."), "erro")
 
         modal = ft.AlertDialog(
             title=ft.Text("Nova Categoria Universal", weight=ft.FontWeight.BOLD),
@@ -4149,7 +4150,7 @@ class LancamentoForm(ft.Column):
                 self._carregar_subcategorias(cat_uuid)
                 mostrar_feedback(self._page, f"Subcategoria '{nome}' criada!", "sucesso")
             except Exception as ex:
-                mostrar_feedback(self._page, f"Erro ao criar subcategoria: {ex}", "erro")
+                mostrar_feedback(self._page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao criar subcategoria. Tente novamente."), "erro")
 
         modal = ft.AlertDialog(
             title=ft.Text("Nova Subcategoria", weight=ft.FontWeight.BOLD),
@@ -4305,7 +4306,7 @@ class LancamentoForm(ft.Column):
                     "sucesso",
                 )
             except Exception as ex:
-                mostrar_feedback(self._page, f"Erro ao criar DemBox: {ex}", "erro")
+                mostrar_feedback(self._page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao criar DemBox. Tente novamente."), "erro")
 
         modal = ft.AlertDialog(
             title=ft.Row(

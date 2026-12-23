@@ -23,6 +23,7 @@ from core.nav import (
     ir_relatorio_categoria,
     ir_relatorio_fluxo,
 )
+from core import security as _sec
 from core.router import navegar, ROTA_CAIXINHAS
 from core.theme import mostrar_feedback, abrir_dialogo, fechar_dialogo
 from datetime import datetime
@@ -384,7 +385,7 @@ def _abrir_modal_abastecer_rapido(page: ft.Page, caixinha: dict, pacote: dict):
             mostrar_feedback(page, f"DemBox '{nome}' abastecido com {formatar_moeda(val_num)}!", "sucesso")
             _notificar_refresh_dashboard(page, pacote)
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao guardar no DemBox: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao guardar no DemBox. Tente novamente."), "erro")
 
     modal_ab = ft.AlertDialog(
         modal=True,
@@ -468,7 +469,7 @@ def _abrir_modal_gastar_rapido(page: ft.Page, caixinha: dict, pacote: dict):
             mostrar_feedback(page, f"{formatar_moeda(val)} deduzidos da caixinha '{nome}'!", "sucesso")
             _notificar_refresh_dashboard(page, pacote)
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao deduzir saldo: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao deduzir saldo. Tente novamente."), "erro")
 
     modal_g = ft.AlertDialog(
         modal=True,
@@ -731,7 +732,7 @@ def _render_minhas_caixinhas(page: ft.Page, pacote: dict, meta: dict) -> ft.Cont
                 if callable(cb_r):
                     cb_r()
             except Exception as ex_d:
-                mostrar_feedback(page, f"Erro ao confirmar provisão: {ex_d}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex_d, fallback="Erro ao confirmar provisão. Tente novamente."), "erro")
 
         acoes_rapidas_item = []
         if saldo_c < -0.005:

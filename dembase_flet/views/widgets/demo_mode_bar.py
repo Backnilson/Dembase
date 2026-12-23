@@ -26,15 +26,47 @@ from core.periodo import (
     persistir_estado_periodo,
 )
 from core.theme import borda, pad
-from services.demo_seed_service import (
-    DEMO_EMAIL,
-    DemoOperationInProgressError,
-    DemoSecurityError,
-    avancar_datas_demo,
-    eh_conta_demo_atual,
-    operacao_demo_em_andamento,
-    resetar_conta_demo,
-)
+import os as _os
+
+
+def eh_conta_demo_atual() -> bool:
+    """
+    Checagem leve de conta demo sem importar `demo_seed_service` (84 KB + voice_ai)
+    no startup de usuários reais. Delega para `demo_seed_service` apenas se houver
+    chance de ser a conta demo configurada.
+    """
+    try:
+        from services import supabase_client as _db
+        user = _db.usuario_atual()
+        email = (getattr(user, "email", None) or "").strip().lower() if user else ""
+        if not email:
+            return False
+        demo_env = (_os.environ.get("DEMBASE_DEMO_EMAIL") or "demo@dembase.app").strip().lower()
+        if email != demo_env:
+            return False
+        from services.demo_seed_service import eh_conta_demo_atual as _eh_demo_real
+        return bool(_eh_demo_real())
+    except Exception:
+        return False
+
+
+def _carregar_demo_seed():
+    from services import demo_seed_service as _dss
+    return _dss
+
+
+def __getattr__(name: str):
+    """Compatibilidade retroativa lazy para símbolos de `demo_seed_service`."""
+    if name in (
+        "DEMO_EMAIL",
+        "DemoOperationInProgressError",
+        "DemoSecurityError",
+        "avancar_datas_demo",
+        "operacao_demo_em_andamento",
+        "resetar_conta_demo",
+    ):
+        return getattr(_carregar_demo_seed(), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _cores_badge_demo() -> tuple[str, str, str]:
@@ -57,7 +89,7 @@ def _mostrar_toast(page: ft.Page, mensagem: str, *, erro: bool = False) -> None:
                 size=13,
                 weight=ft.FontWeight.W_500,
             ),
-            bgcolor=T.DANGER if erro else T.PRIMARY,
+            bgcolor=T.ERROR if erro else T.PRIMARY,
             duration=3500,
         )
         page.show_dialog(sb)
@@ -81,6 +113,14 @@ def abrir_modal_controle_demo(
     """
     if not eh_conta_demo_atual():
         return
+
+    _dss = _carregar_demo_seed()
+    DEMO_EMAIL = _dss.DEMO_EMAIL
+    DemoOperationInProgressError = _dss.DemoOperationInProgressError
+    DemoSecurityError = _dss.DemoSecurityError
+    avancar_datas_demo = _dss.avancar_datas_demo
+    operacao_demo_em_andamento = _dss.operacao_demo_em_andamento
+    resetar_conta_demo = _dss.resetar_conta_demo
 
     accent, bg_pill, border_pill = _cores_badge_demo()
     confirmacao_ativa: dict[str, Optional[str]] = {"acao": None}
@@ -261,24 +301,35 @@ def abrir_modal_controle_demo(
                 try:
                     on_demo_updated(acao)
                 except Exception as ex_cb:
-                    print(f"[DemoModeBar] Aviso ao recarregar tela após {acao}: {ex_cb}")
+                    from core import security as _sec
+                    print(f"[DemoModeBar] Aviso ao recarregar tela após {acao}: {_sec.sanitizar_mensagem_log(ex_cb)}")
 
             _mostrar_toast(page, msg_ok, erro=False)
 
         except (DemoSecurityError, DemoOperationInProgressError) as ex_sec:
+            from core import security as _sec
             em_execucao["ativo"] = False
             btn_fechar.disabled = False
             box_loading.visible = False
             box_acoes.visible = True
             page.update()
-            _mostrar_toast(page, str(ex_sec), erro=True)
+            _mostrar_toast(
+                page,
+                _sec.mensagem_erro_amigavel(ex_sec, fallback="Operação restrita à conta de demonstração."),
+                erro=True,
+            )
         except Exception as ex:
+            from core import security as _sec
             em_execucao["ativo"] = False
             btn_fechar.disabled = False
             box_loading.visible = False
             box_acoes.visible = True
             page.update()
-            _mostrar_toast(page, f"Não foi possível atualizar a conta demo: {ex}", erro=True)
+            _mostrar_toast(
+                page,
+                _sec.mensagem_erro_amigavel(ex, fallback="Não foi possível atualizar a conta demo. Tente novamente."),
+                erro=True,
+            )
 
     btn_confirmar_exec.on_click = _executar_acao_confirmada
 

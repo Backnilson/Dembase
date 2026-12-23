@@ -28,6 +28,7 @@ from core.dembox_divida import (
     gerar_cronograma_provisao_divida,
     resumir_cronograma_divida,
 )
+from core import security as _sec
 from core.responsive import is_mobile
 import core.theme as T
 from core.theme import abrir_dialogo, borda, fechar_dialogo, mostrar_feedback, pad
@@ -792,7 +793,7 @@ def abrir_modal_abastecer_dembox(
             estado["salvando"] = False
             _atualizar_box_e_botao()
             _safe_update()
-            mostrar_feedback(page, f"Erro ao salvar abastecimento: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar abastecimento. Tente novamente."), "erro")
 
     btn_confirmar.on_click = _confirmar
     btn_cancelar = ft.TextButton(

@@ -627,6 +627,8 @@ def verificar_permissao_modo_demo(uid: str | None, email: str | None) -> tuple[b
         validar_seguranca_demo(str(uid), str(email or ""))
         return True, "Conta de testes autorizada (teste@dembase.com)."
     except SecurityDemoError as ex:
-        return False, str(ex)
+        from core import security as _sec
+        return False, _sec.mensagem_erro_amigavel(ex, fallback="Operação restrita à conta de demonstração.")
     except Exception as ex:
-        return False, f"Erro ao validar permissão demo: {ex}"
+        from core import security as _sec
+        return False, _sec.mensagem_erro_amigavel(ex, fallback="Não foi possível validar a permissão do Modo Demo.")

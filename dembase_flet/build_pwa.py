@@ -18,12 +18,79 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, ".."))
 ASSETS_DIR = os.path.join(CURRENT_DIR, "assets")
 ICONS_DIR = os.path.join(ASSETS_DIR, "icons")
 DIST_DIR = os.path.join(PROJECT_ROOT, "dist")
+
+# Allowlist estrita de arquivos/pastas de runtime incluídos no staging do PWA.
+# Garante que .env*, Arquivos/, scripts/, migrations/, *.sql, *.xlsx, tests/,
+# test_*.py, run_migrations.py, seed_demo_user.py e *.bat NUNCA entrem em dist/app.tar.gz.
+PWA_ALLOWLIST_FILES = (
+    "main.py",
+    "requirements.txt",
+)
+PWA_ALLOWLIST_DIRS = (
+    "core",
+    "services",
+    "views",
+    "assets",
+)
+PWA_IGNORE_PATTERNS = (
+    "__pycache__",
+    "*.pyc",
+    "*.pyo",
+    ".pytest_cache",
+    ".flet",
+    ".env",
+    ".env.*",
+    "*.sql",
+    "*.xlsx",
+    "*.bat",
+    "*.pem",
+    "*.key",
+    "*.db",
+    "*.sqlite*",
+    "backup_*.json",
+    "test_*.py",
+    "_teste_*.py",
+    "tests",
+    "Arquivos",
+    "scripts",
+    "migrations",
+    "run_migrations.py",
+    "seed_demo_user.py",
+    "build_pwa.py",
+)
+
+
+def montar_staging_pwa(origem_dir: str, staging_dir: str) -> list[str]:
+    """
+    Copia somente os arquivos/diretórios da allowlist de runtime para `staging_dir`,
+    impedindo vazamento de dados pessoais, segredos, migrations ou scripts em `app.tar.gz`.
+    Retorna a lista relativa dos itens copiados no nível raiz do staging.
+    """
+    os.makedirs(staging_dir, exist_ok=True)
+    copiados: list[str] = []
+    ignore_fn = shutil.ignore_patterns(*PWA_IGNORE_PATTERNS)
+
+    for nome_arq in PWA_ALLOWLIST_FILES:
+        src = os.path.join(origem_dir, nome_arq)
+        if os.path.isfile(src):
+            shutil.copy2(src, os.path.join(staging_dir, nome_arq))
+            copiados.append(nome_arq)
+
+    for nome_dir in PWA_ALLOWLIST_DIRS:
+        src_dir = os.path.join(origem_dir, nome_dir)
+        if os.path.isdir(src_dir):
+            dst_dir = os.path.join(staging_dir, nome_dir)
+            shutil.copytree(src_dir, dst_dir, ignore=ignore_fn)
+            copiados.append(nome_dir)
+
+    return copiados
 
 
 def _gerar_html_atalho_voz(html_index: str) -> str:
@@ -168,27 +235,31 @@ def main():
     else:
         print("\n[1/4] Ícones PWA já presentes em assets/icons/.")
 
-    # 2. Executa o flet publish
-    print("\n[2/4] Executando 'flet publish' com WebAssembly e CanvasKit...")
-    main_py = os.path.join(CURRENT_DIR, "main.py")
+    # 2. Monta staging limpo (allowlist estrita) e executa o flet publish
+    print("\n[2/4] Montando staging limpo (allowlist) e executando 'flet publish' com WebAssembly e CanvasKit...")
     flet_bin = shutil.which("flet")
     base_cmd = [flet_bin] if flet_bin else [sys.executable, "-c", "from flet.cli import main; main()"]
-    cmd = base_cmd + [
-        "publish", main_py,
-        "--distpath", DIST_DIR,
-        "-a", ASSETS_DIR,
-        "--app-name", "DemBase Finanças",
-        "--app-short-name", "DemBase Finanças",
-        "--app-description", "Controle financeiro pessoal com regra 50/30/20",
-        "--pwa-background-color", "#0F172A",
-        "--pwa-theme-color", "#0F172A",
-        "--web-renderer", "canvaskit",
-        "--route-url-strategy", "path"
-    ]
-    res = subprocess.run(cmd, check=True)
-    if res.returncode != 0:
-        print("[ERRO] Falha na compilação do flet publish.")
-        sys.exit(1)
+    with tempfile.TemporaryDirectory(prefix="dembase_pwa_stage_") as staging_dir:
+        itens_stage = montar_staging_pwa(CURRENT_DIR, staging_dir)
+        print(f"  Staging seguro preparado ({len(itens_stage)} entradas): {', '.join(itens_stage)}")
+        main_py = os.path.join(staging_dir, "main.py")
+        staging_assets = os.path.join(staging_dir, "assets")
+        cmd = base_cmd + [
+            "publish", main_py,
+            "--distpath", DIST_DIR,
+            "-a", staging_assets,
+            "--app-name", "DemBase Finanças",
+            "--app-short-name", "DemBase Finanças",
+            "--app-description", "Controle financeiro pessoal com regra 50/30/20",
+            "--pwa-background-color", "#0F172A",
+            "--pwa-theme-color", "#0F172A",
+            "--web-renderer", "canvaskit",
+            "--route-url-strategy", "path"
+        ]
+        res = subprocess.run(cmd, check=True)
+        if res.returncode != 0:
+            print("[ERRO] Falha na compilação do flet publish.")
+            sys.exit(1)
 
     # 3. Injeta ícones customizados, manifests 1-toque (/voz) e fallbacks SPA no dist
     print("\n[3/4] Injetando ícones, manifests 1-toque (/voz) e fallbacks SPA em dist/...")

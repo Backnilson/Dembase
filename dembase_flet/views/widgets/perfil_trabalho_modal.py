@@ -26,6 +26,7 @@ from core.theme import (
     botao_outline,
     mostrar_feedback,
 )
+from core import security as _sec
 from core import theme_tokens as TT
 from core.responsive import is_mobile
 import services.supabase_client as db
@@ -306,7 +307,7 @@ def abrir_modal_perfil_trabalho(
             mostrar_feedback(page, f"Categoria '{nome_c}' criada!", "sucesso")
             page.update()
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao criar categoria: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao criar categoria. Tente novamente."), "erro")
 
     box_nova_cat.content = ft.Container(
         padding=pad(all_=10),
@@ -353,7 +354,7 @@ def abrir_modal_perfil_trabalho(
             mostrar_feedback(page, f"Subcategoria '{nome_s}' criada!", "sucesso")
             page.update()
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao criar subcategoria: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao criar subcategoria. Tente novamente."), "erro")
 
     box_nova_subcat.content = ft.Container(
         padding=pad(all_=10),
@@ -766,7 +767,7 @@ def abrir_modal_perfil_trabalho(
         except Exception as ex:
             estado["salvando"] = False
             btn_salvar.disabled = False
-            mostrar_feedback(page, f"Não foi possível salvar: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Não foi possível salvar. Tente novamente."), "erro")
             try:
                 page.update()
             except Exception:
@@ -784,7 +785,7 @@ def abrir_modal_perfil_trabalho(
             if callable(on_salvo):
                 on_salvo(None)
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao desativar perfil: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao desativar perfil. Tente novamente."), "erro")
 
     _renderizar_tipos()
     _renderizar_emojis()

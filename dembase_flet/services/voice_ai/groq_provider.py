@@ -15,6 +15,8 @@ from typing import Any, Optional
 
 from services.voice_ai.base import VoiceAIError, VoiceUserContext
 from services.voice_ai.gemini_provider import (
+    _MAX_AUDIO_ENTRADA_BYTES,
+    _MAX_TEXTO_ENTRADA_CHARS,
     _construir_prompt,
     _decodificar_aliases_resposta,
     _extrair_json_resposta,
@@ -54,7 +56,7 @@ def _traduzir_erro_groq(status_code: Optional[int], exc_ou_texto: Any) -> VoiceA
         )
     if status_code in (401, 403) or any(k in msg for k in ("invalid api key", "unauthorized", "authentication")):
         return VoiceAIError(
-            "Chave da IA (GROQ_API_KEY) inválida ou sem permissão. Verifique o arquivo .env.",
+            "Falha de autenticação com o serviço de IA (Groq). Contate o suporte ou verifique a configuração do servidor.",
             codigo="chave_invalida",
         )
     if status_code == 400:
@@ -72,12 +74,10 @@ def _traduzir_erro_groq(status_code: Optional[int], exc_ou_texto: Any) -> VoiceA
             "Sem conexão com o serviço de IA (Groq). Verifique sua internet e tente novamente.",
             codigo="erro_rede",
         )
-    detalhe = _sanitizar_detalhe_erro(
-        exc_ou_texto if isinstance(exc_ou_texto, Exception) else RuntimeError(str(exc_ou_texto))
-    )
-    sufixo = f" [{detalhe}]" if detalhe else ""
+    detalhe_log = _sanitizar_detalhe_erro(exc_ou_texto, 240)
+    print(f"[DemBase Voz] Erro Groq ({status_code or 'rede'}): {detalhe_log}")
     return VoiceAIError(
-        f"Não foi possível processar seu comando agora{sufixo}. Tente novamente em instantes.",
+        "Não foi possível processar seu comando agora. Tente novamente em instantes.",
         codigo="erro_api",
     )
 
@@ -234,8 +234,15 @@ class GroqVoiceProvider:
                 "Áudio vazio ou inaudível. Tente gravar novamente.",
                 codigo="audio_vazio",
             )
+        if len(audio_bytes) > _MAX_AUDIO_ENTRADA_BYTES:
+            raise VoiceAIError(
+                "O áudio excede o tamanho máximo permitido (10 MB). Grave um comando mais curto.",
+                codigo="audio_grande",
+            )
         api_key = self._obter_api_key()
         transcricao = self._transcrever_audio(audio_bytes, mime_type, api_key)
+        if len(transcricao) > _MAX_TEXTO_ENTRADA_CHARS:
+            transcricao = transcricao[:_MAX_TEXTO_ENTRADA_CHARS]
         prompt, alias_map = _construir_prompt(contexto, modo_texto=transcricao)
         dados = self._chamar_llm_json(prompt, api_key, alias_map=alias_map)
         if not dados.get("transcricao"):
@@ -253,6 +260,8 @@ class GroqVoiceProvider:
                 "Digite ou fale um lançamento antes de enviar.",
                 codigo="texto_vazio",
             )
+        if len(texto_limpo) > _MAX_TEXTO_ENTRADA_CHARS:
+            texto_limpo = texto_limpo[:_MAX_TEXTO_ENTRADA_CHARS]
         api_key = self._obter_api_key()
         prompt, alias_map = _construir_prompt(contexto, modo_texto=texto_limpo)
         dados = self._chamar_llm_json(prompt, api_key, alias_map=alias_map)

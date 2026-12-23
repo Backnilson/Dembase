@@ -4,6 +4,8 @@
 .pytest_cache
 .env
 **/.env
+.env.*
+**/.env.*
 dist
 **/dist
 **/__pycache__
@@ -16,6 +18,10 @@ scripts
 *.xlsx
 *.sql
 *.bat
+dembase_flet/*.bat
+dembase_flet/run_migrations.py
+dembase_flet/seed_demo_user.py
+dembase_flet/build_pwa.py
 backup_*.json
 **/Arquivos
 dembase_flet/Arquivos/

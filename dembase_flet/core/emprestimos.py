@@ -43,8 +43,12 @@ def _parse_date(valor) -> Optional[date]:
 
 
 def _to_float(valor) -> float:
+    if valor is None or isinstance(valor, bool):
+        return 0.0
     try:
-        return float(valor or 0)
+        import math as _math
+        f = float(valor or 0)
+        return f if _math.isfinite(f) else 0.0
     except (TypeError, ValueError):
         return 0.0
 

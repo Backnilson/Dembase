@@ -8,13 +8,10 @@ echo ========================================================
 echo.
 echo Se ainda não compilou o PWA, execute primeiro: build_pwa.bat
 echo.
-echo Para testar no celular conectado no mesmo Wi-Fi, acesse:
-echo http://192.168.15.96:8000
-echo.
-echo Para testar no computador:
-echo http://localhost:8000
+echo Para testar no computador (loopback local):
+echo http://127.0.0.1:8000
 echo ========================================================
 echo.
 cd /d "%~dp0.."
-flet serve dist --port 8000
+flet serve dist --host 127.0.0.1 --port 8000
 pause

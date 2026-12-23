@@ -336,6 +336,7 @@ def test_desfazer_ajustes_mes_remove_apenas_ajustes_manuais_sem_tocar_lancamento
 
     with (
         patch.object(db, "supabase", fake),
+        patch.object(db, "usuario_atual", return_value=SimpleNamespace(id="u1")),
         patch.object(db, "recalcular_saldo_caixinha", return_value={"sucesso": True}),
         patch.object(db, "invalidar_cache"),
     ):

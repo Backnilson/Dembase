@@ -48,6 +48,7 @@ from core.periodo import (
     persistir_estado_periodo as _persistir_estado_periodo,
 
 )
+from core import security as _sec
 
 from core.nav import ir_voz, voltar
 
@@ -160,10 +161,6 @@ _MESES_CURTOS = [
     "Jul", "Ago", "Set", "Out", "Nov", "Dez",
 
 ]
-
-
-
-_sidebar_expandida: bool = False
 
 
 
@@ -280,10 +277,6 @@ def criar_shell(
     on_relatorios_periodo_click=None,
     on_relatorios_export_click=None,
 ) -> ft.View:
-
-    global _sidebar_expandida
-
-
 
     rota_efetiva = rota_view or rota_ativa
 
@@ -505,7 +498,22 @@ def criar_shell(
         elif txt_subtitulo_desktop is not None and not subtitulo_fixo_desktop:
             txt_subtitulo_desktop.value = _formatar_subtitulo_mes_ano()
 
-        page.update()
+        # Atualiza localmente os labels do cabeçalho sem disparar page.update() global antes do callback
+        atualizou_local = False
+        for ctrl_lbl in (txt_mes_ano, txt_subtitulo_mobile_cc, txt_subtitulo_desktop):
+            if ctrl_lbl is None:
+                continue
+            try:
+                if getattr(ctrl_lbl, "page", None) is not None:
+                    ctrl_lbl.update()
+                    atualizou_local = True
+            except Exception:
+                pass
+        if not atualizou_local:
+            try:
+                page.update()
+            except Exception:
+                pass
 
         if callable(on_periodo_change):
 
@@ -721,13 +729,13 @@ def criar_shell(
             try:
                 navegar(page, ROTA_DASHBOARD)
             except Exception as ex:
-                print(f"[ShellView] Erro ao sair de /trabalho para dashboard: {ex}")
+                print(f"[ShellView] Erro ao sair de /trabalho para dashboard: {_sec.sanitizar_mensagem_log(ex)}")
             return
         if callable(on_perfil_change):
             try:
                 on_perfil_change(novo_membro_id)
             except Exception as ex:
-                print(f"[ShellView] Erro no on_perfil_change: {ex}")
+                print(f"[ShellView] Erro no on_perfil_change: {_sec.sanitizar_mensagem_log(ex)}")
         elif callable(on_periodo_change):
             try:
                 on_periodo_change(
@@ -737,12 +745,12 @@ def criar_shell(
                     estado_p["ano"],
                 )
             except Exception as ex:
-                print(f"[ShellView] Erro ao recarregar periodo apos troca de perfil: {ex}")
+                print(f"[ShellView] Erro ao recarregar periodo apos troca de perfil: {_sec.sanitizar_mensagem_log(ex)}")
         else:
             try:
                 navegar(page, rota_efetiva)
             except Exception as ex:
-                print(f"[ShellView] Erro ao navegar apos troca de perfil: {ex}")
+                print(f"[ShellView] Erro ao navegar apos troca de perfil: {_sec.sanitizar_mensagem_log(ex)}")
 
     def _ao_selecionar_trabalho(perfil_trabalho: dict):
         from core.nav import ir_trabalho
@@ -1005,7 +1013,7 @@ def criar_shell(
                 )
                 return
             except Exception as ex_demo:
-                print(f"[ShellView] Aviso ao recarregar período após {acao} demo: {ex_demo}")
+                print(f"[ShellView] Aviso ao recarregar período após {acao} demo: {_sec.sanitizar_mensagem_log(ex_demo)}")
         if callable(on_lancamento_saved):
             try:
                 on_lancamento_saved()
@@ -1045,16 +1053,8 @@ def criar_shell(
             return f"Perfil: {nome_p}"
 
         async def _fazer_logout_mobile():
-            limpar_drawers_mobile_overlay(page)
-            try:
-                db.fazer_logout()
-                await storage.limpar_sessao_autenticada(page)
-                await storage.salvar_ultima_rota(page, ROTA_AUTH)
-                session_clear(page)
-            except Exception:
-                pass
-            await ajustar_janela_login(page)
-            navegar(page, ROTA_AUTH)
+            from core import auth_flow
+            await auth_flow.realizar_logout_completo(page)
 
         def _abrir_gerenciar_home_drawer():
             on_saved_cb = (
@@ -1259,7 +1259,7 @@ def criar_shell(
                         on_privacy_change()
                         return
                     except Exception as ex_pm:
-                        print(f"[ShellView] Erro em on_privacy_change mobile: {ex_pm}")
+                        print(f"[ShellView] Erro em on_privacy_change mobile: {_sec.sanitizar_mensagem_log(ex_pm)}")
                 hook_m = getattr(page, "_shell_on_privacy_change", None)
                 if callable(hook_m):
                     try:
@@ -1269,7 +1269,7 @@ def criar_shell(
                         hook_m()
                         return
                     except Exception as ex_hm:
-                        print(f"[ShellView] Erro em _shell_on_privacy_change mobile: {ex_hm}")
+                        print(f"[ShellView] Erro em _shell_on_privacy_change mobile: {_sec.sanitizar_mensagem_log(ex_hm)}")
                 from core.router import reconstruir_rota_atual
                 reconstruir_rota_atual(page)
 
@@ -1995,7 +1995,6 @@ def criar_shell(
         W_COLLAPSED = 72
 
         recolhida_init = storage.obter_sidebar_recolhida(page)
-        _sidebar_expandida = not recolhida_init
 
         textos_colapsaveis: list[ft.Control] = []
         rows_colapsaveis: list[ft.Row] = []
@@ -2054,15 +2053,8 @@ def criar_shell(
 
             async def _on_click(_):
                 if rota == ROTA_AUTH:
-                    try:
-                        db.fazer_logout()
-                        await storage.limpar_sessao_autenticada(page)
-                        await storage.salvar_ultima_rota(page, ROTA_AUTH)
-                        session_clear(page)
-                    except Exception:
-                        pass
-                    await ajustar_janela_login(page)
-                    navegar(page, rota)
+                    from core import auth_flow
+                    await auth_flow.realizar_logout_completo(page)
                     return
                 if rota == ROTA_LANCAMENTO:
                     await _abrir_novo_lancamento()
@@ -2209,9 +2201,7 @@ def criar_shell(
         rows_colapsaveis.append(row_collapse)
 
         def _toggle_sidebar(_=None):
-            global _sidebar_expandida
             nova_recolhida = storage.alternar_sidebar_recolhida(page)
-            _sidebar_expandida = not nova_recolhida
 
             sidebar.width = W_COLLAPSED if nova_recolhida else W_EXPANDED
             sidebar.padding = pad(h=10 if nova_recolhida else 16, v=16)
@@ -2405,7 +2395,7 @@ def criar_shell(
                     on_privacy_change()
                     return
                 except Exception as ex_p:
-                    print(f"[ShellView] Erro em on_privacy_change: {ex_p}")
+                    print(f"[ShellView] Erro em on_privacy_change: {_sec.sanitizar_mensagem_log(ex_p)}")
             hook = getattr(page, "_shell_on_privacy_change", None)
             if callable(hook):
                 try:
@@ -2415,7 +2405,7 @@ def criar_shell(
                     hook()
                     return
                 except Exception as ex_h:
-                    print(f"[ShellView] Erro em _shell_on_privacy_change: {ex_h}")
+                    print(f"[ShellView] Erro em _shell_on_privacy_change: {_sec.sanitizar_mensagem_log(ex_h)}")
             from core.router import reconstruir_rota_atual
             reconstruir_rota_atual(page)
 

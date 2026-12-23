@@ -22,10 +22,20 @@ from typing import Any
 import flet as ft
 import flet.canvas as cv
 
-try:
-    import flet_charts as fch
-except Exception:  # pragma: no cover - fallback defensivo
-    fch = None
+_FCH_UNSET = object()
+fch: Any = _FCH_UNSET
+
+
+def _obter_fch() -> Any:
+    """Lazy import de `flet_charts` apenas quando o gráfico de curva for renderizado."""
+    global fch
+    if fch is _FCH_UNSET:
+        try:
+            import flet_charts as _fch
+            fch = _fch
+        except Exception:  # pragma: no cover - fallback defensivo
+            fch = None
+    return fch
 
 from core import theme as T
 from core.theme import pad, borda
@@ -392,11 +402,13 @@ def construir_grafico_curva_comparativa(
             ),
         )
 
-    if fch is None:
+    _fch = _obter_fch()
+    if _fch is None:
         grafico_ctrl: ft.Control = _construir_fallback_canvas_curva(
             pts_atual, pts_comp, pal, h_chart
         )
     else:
+        fch = _fch
         todos_y = [y for _, y in pts_atual] + [y for _, y in pts_comp]
         raw_min_y = min(todos_y) if todos_y else 0.0
         raw_max_y = max(todos_y) if todos_y else 100.0

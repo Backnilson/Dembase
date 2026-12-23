@@ -41,11 +41,12 @@ def _inbox_cache() -> dict[str, Any]:
 
 def invalidar_cache_inbox() -> None:
     """Invalida o cache local da Caixa de Entrada (Sininho) da sessão ativa."""
-    c = _inbox_cache()
-    c["pendentes"] = None
-    c["pendentes_expira"] = 0.0
-    c["contagem"] = None
-    c["contagem_expira"] = 0.0
+    with _sec.obter_sessao_ativa().lock:
+        c = _inbox_cache()
+        c["pendentes"] = None
+        c["pendentes_expira"] = 0.0
+        c["contagem"] = None
+        c["contagem_expira"] = 0.0
 
 
 def _obter_user_id() -> Optional[str]:
@@ -59,10 +60,11 @@ def _obter_user_id() -> Optional[str]:
 
 
 def _garantir_cache_do_usuario(uid: Optional[str]) -> None:
-    c = _inbox_cache()
-    if c.get("user_id") != uid:
-        invalidar_cache_inbox()
-        c["user_id"] = uid
+    with _sec.obter_sessao_ativa().lock:
+        c = _inbox_cache()
+        if c.get("user_id") != uid:
+            invalidar_cache_inbox()
+            c["user_id"] = uid
 
 
 def _norm_chave(texto: Any) -> str:
@@ -110,7 +112,7 @@ def _resumir_historico_recente(bruto: list[dict[str, Any]], limite: int = 25) ->
 
 
 def _carregar_fontes_dos_perfis(perfis_trabalho: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Carrega fontes/apps ativas vinculadas aos Perfis de Trabalho ativos."""
+    """Carrega fontes/apps ativas vinculadas aos Perfis de Trabalho ativos em lote (sem N+1)."""
     ids_perfis = [
         str(p["id"]).strip()
         for p in (perfis_trabalho or [])
@@ -123,10 +125,17 @@ def _carregar_fontes_dos_perfis(perfis_trabalho: list[dict[str, Any]]) -> list[d
     except Exception:
         return []
 
-    fontes: list[dict[str, Any]] = []
     if len(ids_perfis) == 1:
         return list(_chamar_seguro(lambda: trab_svc.listar_fontes_trabalho(ids_perfis[0], apenas_ativos=True), []))
 
+    # Busca em lote único (.in_) para eliminar N+1 quando há múltiplos perfis de trabalho
+    fn_lote = getattr(trab_svc, "listar_fontes_trabalho_lote", None)
+    if callable(fn_lote):
+        res_lote = _chamar_seguro(lambda: fn_lote(ids_perfis, apenas_ativos=True), None)
+        if isinstance(res_lote, list):
+            return res_lote
+
+    fontes: list[dict[str, Any]] = []
     with ThreadPoolExecutor(max_workers=min(4, len(ids_perfis))) as pool:
         futs = [
             pool.submit(
@@ -278,29 +287,37 @@ def listar_inbox_pendentes(forcar_atualizacao: bool = False) -> list[dict]:
         return []
 
     _garantir_cache_do_usuario(uid)
-    c = _inbox_cache()
     agora = time.monotonic()
-    if (
-        not forcar_atualizacao
-        and c["pendentes"] is not None
-        and agora < c["pendentes_expira"]
-    ):
-        return [dict(item) for item in c["pendentes"]]
+    with _sec.obter_sessao_ativa().lock:
+        c = _inbox_cache()
+        if (
+            not forcar_atualizacao
+            and c["pendentes"] is not None
+            and agora < c["pendentes_expira"]
+        ):
+            return [dict(item) for item in c["pendentes"]]
 
     try:
-        resp = (
+        q_inbox = (
             db.supabase.table("lancamentos_inbox")
-            .select("*")
+            .select(
+                "id, user_id, transcricao, origem, status, dados_estruturados, "
+                "campos_faltantes, avisos, completo, lancamento_id, criado_em, atualizado_em"
+            )
             .eq("user_id", uid)
             .eq("status", "pendente")
             .order("criado_em", desc=True)
-            .execute()
         )
+        if hasattr(q_inbox, "limit"):
+            q_inbox = q_inbox.limit(100)
+        resp = q_inbox.execute()
         itens = list(resp.data or [])
-        c["pendentes"] = itens
-        c["pendentes_expira"] = agora + _INBOX_CACHE_TTL
-        c["contagem"] = len(itens)
-        c["contagem_expira"] = agora + _INBOX_CACHE_TTL
+        with _sec.obter_sessao_ativa().lock:
+            c = _inbox_cache()
+            c["pendentes"] = itens
+            c["pendentes_expira"] = agora + _INBOX_CACHE_TTL
+            c["contagem"] = len(itens)
+            c["contagem_expira"] = agora + _INBOX_CACHE_TTL
         return [dict(item) for item in itens]
     except Exception as ex:
         print(f"[InboxService] Aviso ao listar inbox pendente: {_sec.sanitizar_mensagem_log(ex)}")
@@ -317,14 +334,15 @@ def contar_inbox_pendentes(forcar_atualizacao: bool = False) -> int:
         return 0
 
     _garantir_cache_do_usuario(uid)
-    c = _inbox_cache()
     agora = time.monotonic()
-    if (
-        not forcar_atualizacao
-        and c["contagem"] is not None
-        and agora < c["contagem_expira"]
-    ):
-        return int(c["contagem"])
+    with _sec.obter_sessao_ativa().lock:
+        c = _inbox_cache()
+        if (
+            not forcar_atualizacao
+            and c["contagem"] is not None
+            and agora < c["contagem_expira"]
+        ):
+            return int(c["contagem"])
 
     try:
         resp = (
@@ -336,8 +354,10 @@ def contar_inbox_pendentes(forcar_atualizacao: bool = False) -> int:
         )
         total = resp.count if getattr(resp, "count", None) is not None else len(resp.data or [])
         total_int = max(0, int(total or 0))
-        c["contagem"] = total_int
-        c["contagem_expira"] = agora + _INBOX_CACHE_TTL
+        with _sec.obter_sessao_ativa().lock:
+            c = _inbox_cache()
+            c["contagem"] = total_int
+            c["contagem_expira"] = agora + _INBOX_CACHE_TTL
         return total_int
     except Exception as ex:
         print(f"[InboxService] Aviso ao contar inbox pendente: {_sec.sanitizar_mensagem_log(ex)}")
@@ -372,7 +392,7 @@ def marcar_inbox_aprovado(
             pass
         return True
     except Exception as ex:
-        print(f"[InboxService] Erro ao marcar inbox aprovado ({inbox_id}): {ex}")
+        print(f"[InboxService] Erro ao marcar inbox aprovado ({inbox_id}): {_sec.sanitizar_mensagem_log(ex)}")
         return False
 
 
@@ -397,5 +417,5 @@ def descartar_inbox(inbox_id: str) -> bool:
             pass
         return True
     except Exception as ex:
-        print(f"[InboxService] Erro ao descartar inbox ({inbox_id}): {ex}")
+        print(f"[InboxService] Erro ao descartar inbox ({inbox_id}): {_sec.sanitizar_mensagem_log(ex)}")
         return False

@@ -23,6 +23,7 @@ from core.responsive import is_mobile
 import core.theme as T
 from core.theme import abrir_dialogo, borda, fechar_dialogo, mostrar_feedback, pad
 from core.theme_tokens import estilo_badge_adaptativo, estilo_banner_adaptativo
+from core import security as _sec
 
 
 def _parse_valor_br(raw: str) -> float:
@@ -114,7 +115,7 @@ def abrir_modal_cronograma_divida(
             _recarregar()
             _disparar_callback(page, on_sucesso)
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao rebalancear parcela: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao rebalancear parcela. Tente novamente."), "erro")
         finally:
             estado["ocupado"] = False
             _safe_update()
@@ -238,7 +239,7 @@ def abrir_modal_cronograma_divida(
                 _recarregar()
                 _disparar_callback(page, on_sucesso)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao redistribuir: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao redistribuir. Tente novamente."), "erro")
 
         dlg_rst = ft.AlertDialog(
             modal=False,
@@ -265,7 +266,7 @@ def abrir_modal_cronograma_divida(
             visao = db.obter_cronograma_divida(cx_id) or {}
         except Exception as ex:
             visao = {}
-            mostrar_feedback(page, f"Erro ao carregar cronograma: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar cronograma. Tente novamente."), "erro")
 
         meta = float(visao.get("valor_total_divida") or cx.get("valor_meta") or 0.0)
         guardado = float(visao.get("total_guardado") or 0.0)

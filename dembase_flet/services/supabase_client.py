@@ -540,199 +540,29 @@ load_dotenv()
 
 
 
+from core import security as _sec
+
 _DEFAULT_URL = "https://ieljnrkxxopqzpnlodfk.supabase.co"
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 _DEFAULT_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImllbGpucmt4eG9wcXpwbmxvZGZrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAyMjUzNjQsImV4cCI6MjEwNTgwMTM2NH0.0mAJi0XgEJmjmLu3TrsDoKjVkejHZ3aof8dBhnZIzV0"
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-_URL = os.environ.get("SUPABASE_URL") or _DEFAULT_URL
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-_KEY = os.environ.get("SUPABASE_KEY") or _DEFAULT_KEY
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-if not _URL or not _KEY:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    raise EnvironmentError(
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        "Credenciais do Supabase não encontradas. "
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        "Verifique o arquivo .env (SUPABASE_URL e SUPABASE_KEY)."
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-from core import security as _sec
+_URL_ENV = (os.environ.get("SUPABASE_URL") or "").strip()
+_KEY_ENV = (os.environ.get("SUPABASE_KEY") or "").strip()
+
+if _sec.eh_modo_web():
+    _URL = _URL_ENV
+    _KEY = _KEY_ENV
+    if not _URL or not _KEY:
+        raise EnvironmentError(
+            "SUPABASE_URL e SUPABASE_KEY são obrigatórios em modo Web."
+        )
+else:
+    _URL = _URL_ENV or _DEFAULT_URL
+    _KEY = _KEY_ENV or _DEFAULT_KEY
+    if not _URL or not _KEY:
+        raise EnvironmentError(
+            "Credenciais do Supabase não encontradas. "
+            "Verifique o arquivo .env (SUPABASE_URL e SUPABASE_KEY)."
+        )
 
 
 def _criar_cliente_supabase_isolado() -> Client:
@@ -745,13 +575,7 @@ def _criar_cliente_supabase_isolado() -> Client:
 def _blindar_refresh_token(cliente) -> None:
     """
     Serializa `_call_refresh_token` do GoTrue por cliente (= por sessão Flet).
-
-    CAUSA RAIZ S2: telas que disparam várias consultas paralelas (asyncio.gather +
-    to_thread: Cartões, Dashboard) chamam `get_session()` simultaneamente; com o JWT
-    expirado, cada thread tenta renovar com o MESMO refresh_token (uso único). A 1ª
-    vence; as demais recebem 'refresh token already used' e o GoTrue derruba a
-    sessão (SIGNED_OUT) -> `_logado()` False -> redirecionamento para /login.
-    Aqui as renovações são serializadas e a repetida reaproveita o resultado.
+    Expõe `_dembase_reset_refresh()` para limpar o estado de debounce no logout.
     """
     import threading as _th
 
@@ -771,7 +595,13 @@ def _blindar_refresh_token(cliente) -> None:
                 ultimo["entrada"], ultimo["saida"] = refresh_token, sessao
                 return sessao
 
+        def _reset_debounce():
+            with trava:
+                ultimo["entrada"] = None
+                ultimo["saida"] = None
+
         _refresh_serializado._dembase_blindado = True  # type: ignore[attr-defined]
+        _refresh_serializado._dembase_reset = _reset_debounce  # type: ignore[attr-defined]
         auth._call_refresh_token = _refresh_serializado
     except Exception:
         pass
@@ -784,7 +614,7 @@ class _SessionAwareSupabaseProxy:
     """
     Proxy transparente que roteia todas as operações para o `Client` Supabase
     isolado da sessão Flet ativa (`ContextVar`), eliminando compartilhamento
-    de JWT/sessão entre usuários simultâneos no modo web (Fly.io).
+    de JWT/sessão entre usuários simultâneos no modo web.
     """
 
     def _client(self) -> Client:
@@ -808,65 +638,182 @@ class _SessionAwareCacheProxy(dict):
         return _sec.obter_sessao_ativa().cache_ram
 
     def __getitem__(self, key):
-        return self._backing()[key]
+        with _sec.obter_sessao_ativa().lock:
+            return self._backing()[key]
 
     def __setitem__(self, key, value):
-        self._backing()[key] = value
+        with _sec.obter_sessao_ativa().lock:
+            self._backing()[key] = value
 
     def __delitem__(self, key):
-        del self._backing()[key]
+        with _sec.obter_sessao_ativa().lock:
+            del self._backing()[key]
 
     def __contains__(self, key):
-        return key in self._backing()
+        with _sec.obter_sessao_ativa().lock:
+            return key in self._backing()
 
     def __iter__(self):
-        return iter(self._backing())
+        with _sec.obter_sessao_ativa().lock:
+            return iter(list(self._backing().keys()))
 
     def __len__(self):
-        return len(self._backing())
+        with _sec.obter_sessao_ativa().lock:
+            return len(self._backing())
 
     def __bool__(self):
-        return bool(self._backing())
+        with _sec.obter_sessao_ativa().lock:
+            return bool(self._backing())
 
     def get(self, key, default=None):
-        return self._backing().get(key, default)
+        with _sec.obter_sessao_ativa().lock:
+            return self._backing().get(key, default)
 
     def pop(self, key, *args):
-        return self._backing().pop(key, *args)
+        with _sec.obter_sessao_ativa().lock:
+            return self._backing().pop(key, *args)
 
     def keys(self):
-        return self._backing().keys()
+        with _sec.obter_sessao_ativa().lock:
+            return list(self._backing().keys())
 
     def values(self):
-        return self._backing().values()
+        with _sec.obter_sessao_ativa().lock:
+            return list(self._backing().values())
 
     def items(self):
-        return self._backing().items()
+        with _sec.obter_sessao_ativa().lock:
+            return list(self._backing().items())
 
     def clear(self):
-        self._backing().clear()
+        with _sec.obter_sessao_ativa().lock:
+            self._backing().clear()
 
     def update(self, *args, **kwargs):
-        self._backing().update(*args, **kwargs)
+        with _sec.obter_sessao_ativa().lock:
+            self._backing().update(*args, **kwargs)
 
     def setdefault(self, key, default=None):
-        return self._backing().setdefault(key, default)
+        with _sec.obter_sessao_ativa().lock:
+            return self._backing().setdefault(key, default)
 
 
 def _sanitizar_payload_update(dados: dict) -> dict:
-    """Remove chaves de ownership imutáveis (`id`, `user_id`) para defesa Anti-IDOR."""
+    """Remove chaves de ownership imutáveis (`id`, `user_id`, `perfil_id`) para defesa Anti-IDOR."""
     payload = dict(dados or {})
     payload.pop("user_id", None)
+    payload.pop("perfil_id", None)
     payload.pop("id", None)
     return payload
 
 
-def _aplicar_filtro_dono(query):
-    """Adiciona `.eq('user_id', uid)` como defesa em profundidade (além do RLS)."""
+def _exigir_user_id() -> str:
+    """Retorna o `user_id` da sessão autenticada no servidor; falha fechado (`PermissionError`) se ausente."""
     user = usuario_atual()
-    if user and getattr(user, "id", None):
-        return query.eq("user_id", str(user.id))
-    return query
+    uid = str(getattr(user, "id", "") or "").strip() if user else ""
+    if not uid:
+        raise PermissionError("Sessão autenticada obrigatória para esta operação.")
+    return uid
+
+
+def _aplicar_filtro_dono(query):
+    """Adiciona `.eq('user_id', uid)` como defesa em profundidade (fail-closed além do RLS)."""
+    uid = _exigir_user_id()
+    return query.eq("user_id", uid)
+
+
+def _forcar_owner_payload(payload: dict, *, incluir_perfil_id: bool = False) -> str:
+    """Sobrescreve `user_id` (e opcionalmente `perfil_id`) com o usuário autenticado (Anti-IDOR)."""
+    uid = _exigir_user_id()
+    payload["user_id"] = uid
+    if incluir_perfil_id:
+        payload["perfil_id"] = uid
+    return uid
+
+
+_FILTROS_LANCAMENTOS_PERMITIDOS = frozenset({
+    "tipo",
+    "subtipo",
+    "status",
+    "conta_id",
+    "destino_id",
+    "cartao_id",
+    "fatura_id",
+    "categoria_id",
+    "subcategoria_id",
+    "pote_id",
+    "caixinha_id",
+    "membro_id",
+    "regra",
+    "forma_movimentacao",
+    "serie_id",
+    "recorrente_id",
+    "tipo_recorrencia",
+    "is_emprestimo",
+    "is_reembolso",
+    "emprestimo_origem_id",
+    "fonte_importacao",
+    "perfil_trabalho_id",
+})
+
+_MAX_PARCELAS_RECORRENCIA = 240
+_MAX_LOTE_LANCAMENTOS = 200
+_PROVEDORES_OAUTH_PERMITIDOS = frozenset({"google", "apple", "github", "azure"})
+
+
+def _validar_url_segura(url: str, *, exigir_https_web: bool = False) -> str:
+    """Valida esquema http/https em URLs externas (anti-open-redirect / anti-file://)."""
+    from urllib.parse import urlparse
+    u = str(url or "").strip()
+    if not u or any(ch in u for ch in ("\r", "\n", "\x00")):
+        raise ValueError("URL inválida.")
+    parsed = urlparse(u)
+    esquemas = ("https",) if (exigir_https_web and _sec.eh_modo_web()) else ("https", "http")
+    if parsed.scheme.lower() not in esquemas or not parsed.netloc:
+        raise ValueError("URL com esquema ou destino não permitido.")
+    return u
+
+
+def _validar_valor_payload(
+    valor: Any,
+    *,
+    permitir_zero: bool = False,
+    permitir_negativo: bool = False,
+    maximo: float = 1e11,
+    nome_campo: str = "Valor",
+) -> float:
+    return _sec.validar_valor_monetario(
+        valor,
+        permitir_zero=permitir_zero,
+        permitir_negativo=permitir_negativo,
+        maximo=maximo,
+        nome_campo=nome_campo,
+    )
+
+
+def _validar_payload_lancamento(payload: dict, *, parcial: bool = False) -> None:
+    """Valida integridade financeira de payloads de lançamento (valor, datas, auto-transferência)."""
+    if not parcial or ("valor" in payload and payload["valor"] is not None):
+        if "valor" in payload and payload["valor"] is not None:
+            payload["valor"] = _validar_valor_payload(
+                payload["valor"],
+                permitir_zero=False,
+                permitir_negativo=False,
+                nome_campo="Valor do lançamento",
+            )
+    for campo_dt in ("data", "data_vencimento", "data_pagamento"):
+        if campo_dt in payload and payload[campo_dt] is not None and str(payload[campo_dt]).strip():
+            raw_dt = payload[campo_dt]
+            dt_str = raw_dt.isoformat()[:10] if hasattr(raw_dt, "isoformat") else str(raw_dt).strip()[:10]
+            payload[campo_dt] = _sec.validar_data_iso(dt_str, obrigatorio=True, nome_campo=campo_dt)
+    cta = str(payload.get("conta_id") or "").strip()
+    dst = str(payload.get("destino_id") or "").strip()
+    if cta and dst and cta == dst:
+        raise ValueError("A conta de origem e a conta de destino não podem ser iguais.")
+
+
+def _log_aviso(prefixo: str, ex: Exception) -> None:
+    print(f"{prefixo}: {_sec.sanitizar_mensagem_log(ex)}")
 
 
 supabase: Client = _SessionAwareSupabaseProxy()  # type: ignore[assignment]
@@ -982,1018 +929,329 @@ _CACHE_RAM: dict[str, Any] = _SessionAwareCacheProxy()
 
 
 TTL_CADASTROS_BASE = 600.0   # 10 minutos para potes, categorias, contas e cartões
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 TTL_RESUMO_POTES   = 120.0   # 2 minutos para potes do período
+TTL_DADOS_VOLATEIS = 90.0    # 90 segundos para calendário, resumos de período e faturas
 
 
+def _visao_cache_key() -> str:
+    """Chave determinística `(user_id|visao_ativa)` isolada por sessão para particionar caches."""
+    try:
+        ctx = _sec.obter_sessao_ativa()
+        visao = getattr(ctx, "visao_membros_chave", "casa") or "casa"
+    except Exception:
+        visao = "casa"
+    try:
+        u = usuario_atual()
+        uid = str(u.id) if (u and getattr(u, "id", None)) else "anon"
+    except Exception:
+        uid = "anon"
+    return f"{uid}|{visao}"
 
 
+def _executar_paralelo_sessao(tarefas: dict[str, Callable[[], Any]], max_workers: int = 4) -> dict[str, Any]:
+    """Executa consultas independentes em paralelo preservando o ContextVar da sessão."""
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
+    if not tarefas:
+        return {}
+    if len(tarefas) == 1:
+        k, fn = next(iter(tarefas.items()))
+        try:
+            return {k: fn()}
+        except Exception:
+            return {k: None}
+    out: dict[str, Any] = {}
+    with ThreadPoolExecutor(
+        max_workers=max(1, min(int(max_workers), len(tarefas))),
+        thread_name_prefix="dembase-sb",
+    ) as pool:
+        futs = {
+            k: pool.submit(contextvars.copy_context().run, fn)
+            for k, fn in tarefas.items()
+        }
+        for k, fut in futs.items():
+            try:
+                out[k] = fut.result()
+            except Exception:
+                out[k] = None
+    return out
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+_COLS_PERFIS = "id, nome, criado_em, renda_referencia"
+_COLS_CONTAS = (
+    "id, perfil_id, user_id, membro_id, nome, tipo_conta, banco, cor, icone, "
+    "saldo_inicial, saldo_atual, saldo_previsto, ativo, criado_em"
+)
+_COLS_CATEGORIAS = "id, perfil_id, user_id, nome, tipo, cor, icone, ativo, criado_em"
+_COLS_SUBCATEGORIAS = "id, categoria_id, user_id, nome, cor, ativo, criado_em, categorias(nome)"
+_COLS_CARTOES = (
+    "id, user_id, membro_id, nome, bandeira, cor, icone, limite_total, limite_disponivel, "
+    "dia_vencimento, dia_fechamento, conta_debito_id, conta_id, ultimos_digitos, "
+    "cor_primaria, cor_secundaria, cor_terciaria, ativo, criado_em, atualizado_em"
+)
+_COLS_FATURAS_COM_CARTAO = (
+    "id, cartao_id, user_id, mes, ano, valor_total, valor_pago, data_fechamento, "
+    "data_vencimento, status, conta_pagamento_id, data_pagamento, pagamento_lancamento_id, "
+    "criado_em, atualizado_em, "
+    "cartoes(nome, bandeira, cor, limite_total, limite_disponivel, dia_fechamento, dia_vencimento, conta_debito_id)"
+)
+_COLS_LANCAMENTOS_BASE = (
+    "id, perfil_id, user_id, tipo, subtipo, forma_movimentacao, conta_id, categoria_id, "
+    "subcategoria_id, destino_id, cartao_id, fatura_id, pote_id, caixinha_id, membro_id, "
+    "valor, data, data_vencimento, data_pagamento, competencia_mes, hora, descricao, status, "
+    "parcela_atual, total_parcelas, fatura, regra, serie_id, recorrente_id, tipo_recorrencia, "
+    "lancamento_pai_id, external_id, fonte_importacao, perfil_trabalho_id, fonte_trabalho_id, "
+    "data_trabalho, abater_ao_confirmar, provisao_origem_id, valor_personalizado, "
+    "is_emprestimo, is_reembolso, emprestimo_pessoa, emprestimo_origem_id, criado_em, atualizado_em"
+)
+_COLS_RECORRENTES = (
+    "id, user_id, conta_id, cartao_id, categoria_id, subcategoria_id, tipo, forma_movimentacao, "
+    "valor, descricao, regra, frequencia, dia_vencimento, data_inicio, data_fim, ultimo_lancamento, "
+    "ativo, criado_em, subtipo, status_padrao, hora, modo, quantidade, pote_id, caixinha_id, "
+    "abater_ao_confirmar, contas(nome), categorias(nome,cor), cartoes(nome)"
+)
+_COLS_MEMBROS = "id, user_id, nome, cor, icone, principal, ativo, ordem, criado_em, atualizado_em"
+_COLS_CAIXINHA_MOVS = (
+    "id, caixinha_id, user_id, tipo, valor, saldo_anterior, saldo_posterior, "
+    "descricao, data, criado_em, lancamento_id"
+)
+_COLS_DEMBOX_FATURA_MOVS = (
+    "id, user_id, caixinha_id, membro_id, tipo, valor, data_prevista, status, "
+    "efetivado_em, fatura_id, grupo_id, descricao, criado_em, conta_id, lancamento_id"
+)
+_COLS_COFRES_MOVS = (
+    "id, cofre_id, user_id, tipo, valor, saldo_anterior, saldo_posterior, descricao, "
+    "data, conta_origem_id, lancamento_id, criado_em, cofres_investimento(nome, tipo, cor, icone)"
+)
 
 
 def obter_cache(chave: str, subchave: Any = None) -> Any | None:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    """Recupera dados em memória se válidos e dentro do TTL."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    """Recupera dados em memória se válidos e dentro do TTL (thread-safe por sessão, LRU)."""
     agora = time.monotonic()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if subchave is not None:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        subdict = _CACHE_RAM.get(chave)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        if isinstance(subdict, dict) and subchave in subdict:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            item = subdict[subchave]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            if isinstance(item, dict) and agora < item.get("expira_em", 0.0):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    with _sec.obter_sessao_ativa().lock:
+        if subchave is not None:
+            subdict = _CACHE_RAM.get(chave)
+            if isinstance(subdict, dict) and subchave in subdict:
+                item = subdict[subchave]
+                if isinstance(item, dict) and agora < item.get("expira_em", 0.0):
+                    _sec.touch_lru_key(subdict, subchave)
+                    return item.get("dados")
+                subdict.pop(subchave, None)
+            return None
+        item = _CACHE_RAM.get(chave)
+        if isinstance(item, dict) and item.get("dados") is not None:
+            if agora < item.get("expira_em", 0.0):
                 return item.get("dados")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         return None
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-    item = _CACHE_RAM.get(chave)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if isinstance(item, dict) and item.get("dados") is not None:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        if agora < item.get("expira_em", 0.0):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            return item.get("dados")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def salvar_cache(chave: str, dados: Any, subchave: Any = None, ttl: float = TTL_CADASTROS_BASE) -> None:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    """Armazena dados em memória com TTL calculado."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def salvar_cache(
+    chave: str,
+    dados: Any,
+    subchave: Any = None,
+    ttl: float = TTL_CADASTROS_BASE,
+    max_entries: int | None = None,
+) -> None:
+    """Armazena dados em memória com TTL calculado e eviction LRU (thread-safe por sessão)."""
     expira_em = time.monotonic() + ttl
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if subchave is not None:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        if chave not in _CACHE_RAM or not isinstance(_CACHE_RAM[chave], dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            _CACHE_RAM[chave] = {}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM[chave][subchave] = {"dados": dados, "expira_em": expira_em}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    else:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM[chave] = {"dados": dados, "expira_em": expira_em}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    with _sec.obter_sessao_ativa().lock:
+        if subchave is not None:
+            if chave not in _CACHE_RAM or not isinstance(_CACHE_RAM[chave], dict):
+                _CACHE_RAM[chave] = {}
+            subdict = _CACHE_RAM[chave]
+            subdict[subchave] = {"dados": dados, "expira_em": expira_em}
+            _sec.touch_lru_key(subdict, subchave)
+            limite = int(max_entries or _sec.MAX_SESSION_CACHE_ENTRIES_PERIOD)
+            _sec.evict_lru_dict(subdict, max_entries=limite)
+        else:
+            _CACHE_RAM[chave] = {"dados": dados, "expira_em": expira_em}
 
 
 def invalidar_cache(tipo: str | None = None) -> None:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    """Invalida cirurgicamente ou totalmente o cache em memória."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if tipo == "potes":
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["potes"] = {"dados": None, "expira_em": 0.0}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["potes_resumo"].clear()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    elif tipo == "categorias":
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["categorias"] = {"dados": None, "expira_em": 0.0}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["categorias_por_tipo"].clear()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["subcategorias"].clear()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    elif tipo == "contas":
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["contas"] = {"dados": None, "expira_em": 0.0}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    elif tipo == "cartoes":
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["cartoes"] = {"dados": None, "expira_em": 0.0}
-        _CACHE_RAM.pop("faturas_opcoes", None)
-        _CACHE_RAM.pop("trabalho_painel", None)
-        _CACHE_RAM.pop("trabalho_dashboard", None)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    elif tipo == "lancamentos":
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["potes_resumo"].clear()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["contas"] = {"dados": None, "expira_em": 0.0}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["cartoes"] = {"dados": None, "expira_em": 0.0}
-        _CACHE_RAM.pop("faturas_opcoes", None)
-        _CACHE_RAM.pop("trabalho_painel", None)
-        _CACHE_RAM.pop("trabalho_dashboard", None)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    elif tipo == "caixinhas":
-        _CACHE_RAM["caixinhas"] = {}
-        _CACHE_RAM.pop("caixinhas_opcoes", None)
-        _CACHE_RAM.pop("resumo_caixinhas", None)
-
-    elif tipo == "faturas":
-        _CACHE_RAM.pop("faturas_opcoes", None)
-
-    elif tipo == "subcategorias":
-        if isinstance(_CACHE_RAM.get("subcategorias"), dict):
+    """Invalida cirurgicamente por domínio ou totalmente o cache em memória (thread-safe por sessão)."""
+    ctx = _sec.obter_sessao_ativa()
+    with ctx.lock:
+        if tipo in ("potes", "metas"):
+            _CACHE_RAM["potes"] = {"dados": None, "expira_em": 0.0}
+            _CACHE_RAM["potes_resumo"].clear()
+            _CACHE_RAM.pop("caixa_livre_config", None)
+            ctx.potes_ui_cache.clear()
+        elif tipo == "categorias":
+            _CACHE_RAM["categorias"] = {"dados": None, "expira_em": 0.0}
+            _CACHE_RAM["categorias_por_tipo"].clear()
             _CACHE_RAM["subcategorias"].clear()
-        else:
-            _CACHE_RAM["subcategorias"] = {}
+        elif tipo == "contas":
+            _CACHE_RAM["contas"] = {"dados": None, "expira_em": 0.0}
+            _CACHE_RAM.pop("resumo_contas", None)
+            _CACHE_RAM.pop("lista_contas_resumo", None)
+            _CACHE_RAM.pop("dashboard_periodo", None)
+            _CACHE_RAM.pop("calendario", None)
+        elif tipo == "cartoes":
+            _CACHE_RAM["cartoes"] = {"dados": None, "expira_em": 0.0}
+            _CACHE_RAM.pop("faturas", None)
+            _CACHE_RAM.pop("faturas_opcoes", None)
+            _CACHE_RAM.pop("boxes_fatura", None)
+            _CACHE_RAM.pop("resumo_cartoes", None)
+            _CACHE_RAM.pop("trabalho_painel", None)
+            _CACHE_RAM.pop("trabalho_dashboard", None)
+        elif tipo == "lancamentos":
+            _CACHE_RAM["potes_resumo"].clear()
+            ctx.potes_ui_cache.clear()
+            _CACHE_RAM["contas"] = {"dados": None, "expira_em": 0.0}
+            _CACHE_RAM["cartoes"] = {"dados": None, "expira_em": 0.0}
+            _CACHE_RAM["caixinhas"] = {}
+            _CACHE_RAM.pop("resumo_caixinhas", None)
+            _CACHE_RAM.pop("caixinhas_opcoes", None)
+            _CACHE_RAM.pop("boxes_fatura", None)
+            _CACHE_RAM.pop("faturas", None)
+            _CACHE_RAM.pop("faturas_opcoes", None)
+            _CACHE_RAM.pop("resumo_cartoes", None)
+            _CACHE_RAM.pop("resumo_contas", None)
+            _CACHE_RAM.pop("lista_contas_resumo", None)
+            _CACHE_RAM.pop("calendario", None)
+            _CACHE_RAM.pop("dashboard_periodo", None)
+            _CACHE_RAM.pop("balanco_meses", None)
+            _CACHE_RAM.pop("lancamentos", None)
+            _CACHE_RAM.pop("trabalho_painel", None)
+            _CACHE_RAM.pop("trabalho_dashboard", None)
+            ctx.alertas_cache["brutos"] = None
+            ctx.alertas_cache["expira"] = 0.0
+        elif tipo in ("caixinhas", "resumo_caixinhas"):
+            _CACHE_RAM["caixinhas"] = {}
+            _CACHE_RAM.pop("caixinhas_opcoes", None)
+            _CACHE_RAM.pop("resumo_caixinhas", None)
+            _CACHE_RAM.pop("boxes_fatura", None)
+            _CACHE_RAM["potes_resumo"].clear()
+            ctx.potes_ui_cache.clear()
+        elif tipo == "faturas":
+            _CACHE_RAM.pop("faturas", None)
+            _CACHE_RAM.pop("faturas_opcoes", None)
+            _CACHE_RAM.pop("boxes_fatura", None)
+            _CACHE_RAM.pop("resumo_cartoes", None)
+            _CACHE_RAM.pop("calendario", None)
+            _CACHE_RAM.pop("dashboard_periodo", None)
+        elif tipo == "subcategorias":
+            if isinstance(_CACHE_RAM.get("subcategorias"), dict):
+                _CACHE_RAM["subcategorias"].clear()
+            else:
+                _CACHE_RAM["subcategorias"] = {}
+        elif tipo == "perfil":
+            _CACHE_RAM["perfil"] = {"dados": None, "expira_em": 0.0}
+        elif tipo in ("dashboard", "potes_resumo"):
+            _CACHE_RAM["potes_resumo"].clear()
+            ctx.potes_ui_cache.clear()
+            _CACHE_RAM.pop("dashboard_periodo", None)
+            _CACHE_RAM.pop("calendario", None)
+            _CACHE_RAM.pop("balanco_meses", None)
+            _CACHE_RAM.pop("trabalho_dashboard", None)
+        elif tipo in ("perfis_trabalho", "trabalho"):
+            _CACHE_RAM.pop("perfis_trabalho", None)
+            _CACHE_RAM.pop("trabalho_fontes", None)
+            _CACHE_RAM.pop("trabalho_painel", None)
+            _CACHE_RAM.pop("trabalho_dashboard", None)
+        elif tipo == "calendario":
+            _CACHE_RAM.pop("calendario", None)
+            _CACHE_RAM.pop("trabalho_painel", None)
+        elif tipo in ("ondas", "ondas_config"):
+            _CACHE_RAM.pop("ondas_config", None)
+        elif tipo == "alertas":
+            ctx.alertas_cache["brutos"] = None
+            ctx.alertas_cache["expira"] = 0.0
+        elif tipo == "recorrentes":
+            _CACHE_RAM.pop("recorrentes", None)
+        elif tipo == "visao_ativa":
+            _CACHE_RAM.pop("visao_ativa", None)
+        elif tipo in ("cofres", "investimentos") or (tipo and str(tipo).startswith("cofres_investimento")):
+            for k_cf in [
+                k for k in list(_CACHE_RAM.keys())
+                if str(k).startswith("cofres_investimento") or k == "cofres_config"
+            ]:
+                _CACHE_RAM.pop(k_cf, None)
+        elif tipo and tipo in _CACHE_RAM:
+            val_c = _CACHE_RAM.get(tipo)
+            if isinstance(val_c, dict) and "expira_em" in val_c:
+                _CACHE_RAM[tipo] = {"dados": None, "expira_em": 0.0}
+            elif isinstance(val_c, dict):
+                val_c.clear()
+            else:
+                _CACHE_RAM.pop(tipo, None)
+        elif tipo is None:
+            for k_dyn in [
+                k for k in list(_CACHE_RAM.keys())
+                if str(k).startswith("cofres_investimento")
+                or k in (
+                    "membros",
+                    "caixa_livre_config",
+                    "caixinhas_opcoes",
+                    "resumo_caixinhas",
+                    "boxes_fatura",
+                    "faturas",
+                    "faturas_opcoes",
+                    "resumo_cartoes",
+                    "resumo_contas",
+                    "lista_contas_resumo",
+                    "dashboard_periodo",
+                    "balanco_meses",
+                    "recorrentes",
+                    "cofres_config",
+                    "visao_ativa",
+                    "lancamentos",
+                    "perfis_trabalho",
+                    "trabalho_fontes",
+                    "trabalho_painel",
+                    "trabalho_dashboard",
+                    "calendario",
+                    "ondas_config",
+                )
+            ]:
+                _CACHE_RAM.pop(k_dyn, None)
+            _CACHE_RAM["caixinhas"] = {}
+            _CACHE_RAM["potes"] = {"dados": None, "expira_em": 0.0}
+            _CACHE_RAM["potes_resumo"].clear()
+            _CACHE_RAM["categorias"] = {"dados": None, "expira_em": 0.0}
+            _CACHE_RAM["categorias_por_tipo"].clear()
+            _CACHE_RAM["subcategorias"].clear()
+            _CACHE_RAM["contas"] = {"dados": None, "expira_em": 0.0}
+            _CACHE_RAM["cartoes"] = {"dados": None, "expira_em": 0.0}
+            _CACHE_RAM["perfil"] = {"dados": None, "expira_em": 0.0}
+            ctx.potes_ui_cache.clear()
+            ctx.alertas_cache["brutos"] = None
+            ctx.alertas_cache["expira"] = 0.0
+            ctx.inbox_cache["pendentes"] = None
+            ctx.inbox_cache["pendentes_expira"] = 0.0
+            ctx.inbox_cache["contagem"] = None
+            ctx.inbox_cache["contagem_expira"] = 0.0
 
-    elif tipo == "perfil":
-        _CACHE_RAM["perfil"] = {"dados": None, "expira_em": 0.0}
-
-    elif tipo in ("dashboard", "potes_resumo"):
-        _CACHE_RAM["potes_resumo"].clear()
-        _CACHE_RAM.pop("trabalho_dashboard", None)
-
-    elif tipo in ("perfis_trabalho", "trabalho"):
-        _CACHE_RAM.pop("perfis_trabalho", None)
-        _CACHE_RAM.pop("trabalho_fontes", None)
-        _CACHE_RAM.pop("trabalho_painel", None)
-        _CACHE_RAM.pop("trabalho_dashboard", None)
-
-    elif tipo == "calendario":
-        _CACHE_RAM.pop("calendario", None)
-        _CACHE_RAM.pop("trabalho_painel", None)
-
-    elif tipo and tipo in _CACHE_RAM:
-        val_c = _CACHE_RAM.get(tipo)
-        if isinstance(val_c, dict) and "expira_em" in val_c:
-            _CACHE_RAM[tipo] = {"dados": None, "expira_em": 0.0}
-        elif isinstance(val_c, dict):
-            val_c.clear()
-        else:
-            _CACHE_RAM.pop(tipo, None)
-
-    elif tipo and str(tipo).startswith("cofres_investimento"):
-        _CACHE_RAM.pop(str(tipo), None)
-
-    elif tipo is None:
-        for k_dyn in [
-            k for k in list(_CACHE_RAM.keys())
-            if str(k).startswith("cofres_investimento")
-            or k in (
-                "membros",
-                "caixa_livre_config",
-                "caixinhas_opcoes",
-                "resumo_caixinhas",
-                "faturas_opcoes",
+        # Invalidação cirúrgica do snapshot do Dashboard (preserva cofres/investimentos/categorias/subcategorias/recorrentes)
+        if (
+            tipo is None
+            or tipo in (
+                "dashboard",
                 "lancamentos",
-                "perfis_trabalho",
-                "trabalho_fontes",
-                "trabalho_painel",
-                "trabalho_dashboard",
+                "caixinhas",
+                "resumo_caixinhas",
+                "potes",
+                "metas",
+                "potes_resumo",
+                "cartoes",
+                "faturas",
+                "contas",
                 "calendario",
+                "perfil",
+                "membros",
+                "perfis_trabalho",
+                "trabalho",
+                "ondas",
+                "ondas_config",
+                "alertas",
+                "visao_ativa",
             )
-        ]:
-            _CACHE_RAM.pop(k_dyn, None)
-        _CACHE_RAM["caixinhas"] = {}
-
-        # Invalidação total (ex: logout)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["potes"] = {"dados": None, "expira_em": 0.0}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["potes_resumo"].clear()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["categorias"] = {"dados": None, "expira_em": 0.0}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["categorias_por_tipo"].clear()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["subcategorias"].clear()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["contas"] = {"dados": None, "expira_em": 0.0}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["cartoes"] = {"dados": None, "expira_em": 0.0}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        _CACHE_RAM["perfil"] = {"dados": None, "expira_em": 0.0}
-
-    # Invalidação determinística do snapshot consolidado do Dashboard na sessão ativa
-    if (
-        tipo is None
-        or tipo in (
-            "dashboard",
-            "lancamentos",
-            "caixinhas",
-            "resumo_caixinhas",
-            "potes",
-            "potes_resumo",
-            "cartoes",
-            "faturas",
-            "contas",
-            "categorias",
-            "subcategorias",
-            "calendario",
-            "perfil",
-            "membros",
-            "perfis_trabalho",
-            "trabalho",
-            "ondas",
-            "alertas",
-        )
-        or str(tipo).startswith("cofres_investimento")
-    ):
-        _snaps_dash = _CACHE_RAM.get("dashboard_snapshots")
-        if isinstance(_snaps_dash, dict):
-            _snaps_dash.clear()
-        _CACHE_RAM["_dashboard_cache_epoch"] = int(_CACHE_RAM.get("_dashboard_cache_epoch") or 0) + 1
+        ):
+            _snaps_dash = _CACHE_RAM.get("dashboard_snapshots")
+            if isinstance(_snaps_dash, dict):
+                _snaps_dash.clear()
+            _CACHE_RAM["_dashboard_cache_epoch"] = int(_CACHE_RAM.get("_dashboard_cache_epoch") or 0) + 1
 
 
 
@@ -2056,6 +1314,8 @@ def aquecer_cache() -> None:
             pass
 
     def _worker():
+        # Warmup enxuto: apenas metadados leves (evita disparar listar_caixinhas 5-query
+        # e obter_memoria_lancamentos 250-rows competindo com o cold start do Dashboard)
         tarefas = [
             listar_potes,
             listar_categorias,
@@ -2064,8 +1324,6 @@ def aquecer_cache() -> None:
             ler_perfil,
             listar_membros,
             listar_subcategorias,
-            listar_caixinhas_opcoes,
-            obter_memoria_lancamentos,
         ]
         try:
             with ThreadPoolExecutor(max_workers=4) as pool:
@@ -2392,182 +1650,61 @@ async def listar_categorias_async(tipo: str = None) -> list:
 
 
 async def obter_resumo_potes_async(data_inicio: str, data_fim: str, piso_custos_fixos: float = 1150.00) -> dict:
-
-
-
-    chave_p = f"{data_inicio}_{data_fim}_{float(piso_custos_fixos)}"
-
-
-
+    piso_val = _validar_valor_payload(piso_custos_fixos, permitir_zero=True, permitir_negativo=False, nome_campo="Piso custos fixos")
+    chave_p = f"{_visao_cache_key()}|{data_inicio}_{data_fim}_{piso_val}"
     cached = obter_cache("potes_resumo", subchave=chave_p)
-
-
-
     if cached is not None:
-
-
-
         return dict(cached)
 
-
-
-
-
-
-
     padrao = {"renda": 0, "total_gasto": 0, "saldo": 0,
-
-
-
               "percentual_renda_usado": 0, "potes": [],
-
-
-
               "sem_pote": {"qtd": 0, "total": 0}}
-
-
-
+    rpc_ok = False
     try:
-
-
-
         resp = await asyncio.to_thread(
-
-
-
             lambda: supabase.rpc(
-
-
-
                 "get_potes_resumo",
-
-
-
-                {"p_data_inicio": data_inicio, "p_data_fim": data_fim, "p_piso_fixos": float(piso_custos_fixos)}
-
-
-
+                {"p_data_inicio": data_inicio, "p_data_fim": data_fim, "p_piso_fixos": piso_val}
             ).execute()
-
-
-
         )
-
-
-
-        dados = resp.data or padrao
-
-
-
-    except Exception as ex:
-
-
-
+        if resp and resp.data:
+            dados = resp.data
+            rpc_ok = True
+        else:
+            dados = padrao
+    except Exception:
         try:
-
-
-
             resp = await asyncio.to_thread(
-
-
-
                 lambda: supabase.rpc("get_potes_resumo", {"p_data_inicio": data_inicio, "p_data_fim": data_fim}).execute()
-
-
-
             )
-
-
-
-            dados = resp.data or padrao
-
-
-
-        except Exception:
-
-
-
-            pass
-
-
-
+            if resp and resp.data:
+                dados = resp.data
+                rpc_ok = True
+            else:
+                dados = padrao
+        except Exception as ex_rpc:
+            _log_aviso("[SupabaseClient] Falha em get_potes_resumo (async, cache não gravado)", ex_rpc)
             dados = padrao
 
-
-
-
-
-
-
     if not dados.get("potes"):
-
-
-
         try:
-
-
-
             from datetime import date as _dt_d
-
-
-
             d_obj = _dt_d.fromisoformat(str(data_inicio)[:10])
-
-
-
             m_ref, a_ref = d_obj.month, d_obj.year
-
-
-
         except Exception:
-
-
-
             m_ref, a_ref = None, None
-
-
-
         try:
-
-
-
             potes_lista = await asyncio.to_thread(listar_potes, False, m_ref, a_ref)
-
-
-
         except Exception:
-
-
-
             potes_lista = []
-
-
-
         if isinstance(dados, dict):
-
-
-
             dados["potes"] = potes_lista or []
-
-
-
             dados["mes_ref"] = m_ref
-
-
-
             dados["ano_ref"] = a_ref
 
-
-
-
-
-
-
-    if isinstance(dados, dict) and dados.get("potes"):
+    # Regra 7.1 (Anti-Cache Poisoning): NUNCA gravar fallback zerado em cache se a RPC falhou.
+    if rpc_ok and isinstance(dados, dict) and dados.get("potes"):
         salvar_cache("potes_resumo", dados, subchave=chave_p, ttl=TTL_RESUMO_POTES)
-
-
-
     return dados
 
 
@@ -4270,7 +3407,7 @@ def obter_ou_criar_fatura_por_mes_ano(cartao_id: str, mes: int, ano: int) -> dic
 
 
 
-        cartao_resp = supabase.table("cartoes").select("*").eq("id", cartao_id).maybe_single().execute()
+        cartao_resp = _aplicar_filtro_dono(supabase.table("cartoes").select("*").eq("id", cartao_id)).maybe_single().execute()
 
 
 
@@ -4596,6 +3733,16 @@ def fazer_login(email: str, password: str, *, client_id: str | None = None):
     _sec.LOGIN_RATE_LIMITER.registrar_sucesso(chave_email)
     _sec.LOGIN_RATE_LIMITER.registrar_sucesso(chave_client)
     try:
+        sess_ctx = _sec.obter_sessao_ativa()
+        sess_ctx.sessao_revogada = False
+        sess_ctx.limpar_caches()
+    except Exception:
+        pass
+    try:
+        limpar_memoria_evolutiva_lancamentos()
+    except Exception:
+        pass
+    try:
         invalidar_cache(None)
     except Exception:
         pass
@@ -4604,11 +3751,28 @@ def fazer_login(email: str, password: str, *, client_id: str | None = None):
 
 def fazer_logout():
     """
-    Executa logout definitivo no Supabase (tolerante a falhas de rede) e limpa
-    todos os caches em memória da sessão ativa para evitar vazamento de dados entre contas.
+    Executa logout definitivo no Supabase (tolerante a falhas de rede), limpa
+    a sessão local do cliente GoTrue mesmo em erro de rede, reseta o debounce
+    de refresh e limpa todos os caches em memória da sessão ativa.
     """
     try:
         supabase.auth.sign_out()
+    except Exception:
+        pass
+    # Garante limpeza local da sessão do GoTrue mesmo quando sign_out() falha por rede
+    try:
+        auth = supabase.auth
+        remover = getattr(auth, "_remove_session", None)
+        if callable(remover):
+            remover()
+    except Exception:
+        pass
+    # Reseta estado de debounce do refresh serializado
+    try:
+        fn_ref = getattr(supabase.auth, "_call_refresh_token", None)
+        reset_fn = getattr(fn_ref, "_dembase_reset", None)
+        if callable(reset_fn):
+            reset_fn()
     except Exception:
         pass
     try:
@@ -4620,425 +3784,54 @@ def fazer_logout():
     except Exception:
         pass
     try:
-        _sec.obter_sessao_ativa().limpar_caches()
+        sess_ctx = _sec.obter_sessao_ativa()
+        sess_ctx.sessao_revogada = False
+        sess_ctx.limpar_caches()
     except Exception:
         pass
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def recuperar_senha(email: str):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    """Solicita envio de e-mail de recuperação de senha pelo Supabase."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.auth.reset_password_for_email(email.strip())
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def recuperar_senha(email: str, *, client_id: str | None = None):
+    """Solicita envio de e-mail de recuperação de senha pelo Supabase com rate limiting."""
+    em = (email or "").strip().lower()
+    if not em or "@" not in em:
+        raise ValueError("Informe um e-mail válido para recuperação.")
+    chave_em = f"rec_email:{em}"
+    chave_cli = f"rec_cli:{client_id or _sec.obter_identificador_cliente()}"
+    _sec.RECOVERY_RATE_LIMITER.consumir(chave_em)
+    _sec.RECOVERY_RATE_LIMITER.consumir(chave_cli)
+    return supabase.auth.reset_password_for_email(em)
 
 
 def login_social(provider: str, redirect_to: str = None) -> str:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     """
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     Inicia autenticação OAuth (Google / Apple) via Supabase signInWithOAuth.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    Retorna a URL de redirecionamento/autorização pronta para abertura no navegador.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    Valida allowlist de provedores e sanitiza redirect_to contra open redirect.
     """
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    prov = provider.lower().strip()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    creds = {"provider": prov}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    prov = str(provider or "").lower().strip()
+    if prov not in _PROVEDORES_OAUTH_PERMITIDOS:
+        raise ValueError("Provedor de autenticação social não permitido.")
+    creds: dict[str, Any] = {"provider": prov}
     if redirect_to:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        creds["options"] = {"redirect_to": redirect_to}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        url_ok = _validar_url_segura(redirect_to, exigir_https_web=True)
+        creds["options"] = {"redirect_to": url_ok}
     resp = supabase.auth.sign_in_with_oauth(creds)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return getattr(resp, "url", "") or ""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    url_ret = getattr(resp, "url", "") or ""
+    if url_ret:
+        _validar_url_segura(url_ret, exigir_https_web=False)
+    return url_ret
 
 
 def abrir_url_navegador(url: str) -> bool:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    """Abre a URL de autenticação no navegador padrão do sistema operacional."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    """Abre uma URL http/https validada no navegador padrão (apenas Desktop)."""
     import webbrowser
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if url:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        return webbrowser.open(url)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return False
+    if not url:
+        return False
+    try:
+        url_ok = _validar_url_segura(url, exigir_https_web=False)
+    except ValueError:
+        return False
+    return webbrowser.open(url_ok)
 
 
 
@@ -5210,10 +4003,19 @@ def restaurar_sessao_resiliente(access_token: str, refresh_token: str) -> Option
     return None
 
 
+def sessao_foi_revogada() -> bool:
+    """Indica se a sessão ativa foi marcada como revogada/inválida pelo servidor Auth."""
+    try:
+        return bool(getattr(_sec.obter_sessao_ativa(), "sessao_revogada", False))
+    except Exception:
+        return False
+
+
 def renovar_sessao_se_necessario(margem_segundos: int = 600) -> Optional[dict]:
     """
     Verifica se o JWT atual está próximo de expirar (ou já expirou) e renova silenciosamente.
     Retorna o dict com os novos tokens se houve renovação, ou None caso não tenha sido necessário.
+    Se o GoTrue rejeitar o refresh token (revogado/inválido), marca `sessao_revogada = True`.
     """
     try:
         sess = supabase.auth.get_session()
@@ -5226,53 +4028,40 @@ def renovar_sessao_se_necessario(margem_segundos: int = 600) -> Optional[dict]:
         ref = getattr(sess, "refresh_token", None)
         resp = supabase.auth.refresh_session(ref) if ref else supabase.auth.refresh_session()
         nova_sess = getattr(resp, "session", None) or supabase.auth.get_session()
-        return _extrair_tokens_sessao(nova_sess)
-    except Exception:
+        dados = _extrair_tokens_sessao(nova_sess)
+        if dados:
+            try:
+                _sec.obter_sessao_ativa().sessao_revogada = False
+            except Exception:
+                pass
+        return dados
+    except Exception as ex:
+        low = str(ex or "").lower()
+        revogada = any(
+            tok in low
+            for tok in (
+                "invalid refresh token",
+                "refresh token not found",
+                "already used",
+                "session_not_found",
+                "session from session_id claim in jwt does not exist",
+                "jwt expired",
+                "user_banned",
+                "revoked",
+            )
+        )
+        if revogada:
+            try:
+                _sec.obter_sessao_ativa().sessao_revogada = True
+            except Exception:
+                pass
+            try:
+                remover = getattr(supabase.auth, "_remove_session", None)
+                if callable(remover):
+                    remover()
+            except Exception:
+                pass
         return None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
@@ -5592,7 +4381,7 @@ def ler_perfil(forcar_atualizacao: bool = False) -> dict | None:
 
 
 
-    resp = supabase.table("perfis").select("*").eq("id", user.id).single().execute()
+    resp = supabase.table("perfis").select(_COLS_PERFIS).eq("id", user.id).single().execute()
 
 
 
@@ -5807,213 +4596,18 @@ def atualizar_perfil(dados: dict):
 
 
 def listar_contas(forcar_atualizacao: bool = False) -> list:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     if not forcar_atualizacao:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         cached = obter_cache("contas")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         if cached is not None:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             return list(cached)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    resp = (
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    q = (
         supabase.table("contas")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        .select("*")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        .select(_COLS_CONTAS)
         .eq("ativo", True)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         .order("nome")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        .execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    resp = _aplicar_filtro_dono(q).execute()
     dados = resp.data or []
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     salvar_cache("contas", dados, ttl=TTL_CADASTROS_BASE)
 
 
@@ -6507,346 +5101,29 @@ def _normalizar_cor_conta(valor) -> str:
 
 
 def criar_conta(dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     """
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     dados deve conter: nome, tipo_conta, banco (opcional), cor, icone,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    saldo_inicial. user_id é injetado pelo RLS.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    saldo_inicial. user_id é sempre derivado da sessão autenticada.
     """
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    payload = dict(dados)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    payload = _sanitizar_payload_update(dados)
     if "tipo" in payload:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         tipo_legado = payload.pop("tipo")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         payload.setdefault("tipo_conta", tipo_legado)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     payload["tipo_conta"] = normalizar_tipo_conta(payload.get("tipo_conta"))
-
     if "cor" in payload:
         payload["cor"] = _normalizar_cor_conta(payload.get("cor"))
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    saldo_ini = float(payload.get("saldo_inicial", 0) or 0)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    payload.setdefault("saldo_inicial", saldo_ini)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    saldo_ini = _validar_valor_payload(
+        payload.get("saldo_inicial", 0) if payload.get("saldo_inicial") is not None else 0.0,
+        permitir_zero=True,
+        permitir_negativo=True,
+        nome_campo="Saldo inicial",
+    )
+    payload["saldo_inicial"] = saldo_ini
     payload.setdefault("saldo_atual", saldo_ini)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     payload.setdefault("saldo_previsto", saldo_ini)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    user = usuario_atual()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if user:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        payload["user_id"] = user.id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        payload["perfil_id"] = user.id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    uid = _forcar_owner_payload(payload, incluir_perfil_id=True)
     resp = supabase.table("contas").insert(payload).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if user:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        recalcular_saldos_usuario(user.id)
-
+    recalcular_saldos_usuario(uid)
     invalidar_cache("contas")
     invalidar_cache("dashboard")
     return resp
@@ -6900,17 +5177,19 @@ def criar_conta(dados: dict):
 def recalcular_saldos_usuario(user_id: str = None) -> bool:
     """
     Invoca a RPC atômica fn_recalcular_saldos_usuario no PostgreSQL (Anti-IDOR).
-    Jamais permite recalcular saldos de um `user_id` diferente do usuário autenticado.
+    Jamais permite recalcular saldos de um `user_id` diferente do usuário autenticado
+    nem aceita `user_id` externo sem sessão ativa.
     """
     u = usuario_atual()
     uid_auth = str(u.id) if (u and getattr(u, "id", None)) else None
-    if user_id and uid_auth and str(user_id).strip() != uid_auth:
-        raise PermissionError("Acesso negado: não é permitido recalcular saldos de outro usuário.")
-    uid = uid_auth or (str(user_id).strip() if user_id else None)
-    if not uid:
+    if not uid_auth:
+        if user_id:
+            raise PermissionError("Acesso negado: sessão autenticada obrigatória.")
         return False
+    if user_id and str(user_id).strip() != uid_auth:
+        raise PermissionError("Acesso negado: não é permitido recalcular saldos de outro usuário.")
     try:
-        supabase.rpc("fn_recalcular_saldos_usuario", {"p_user_id": str(uid)}).execute()
+        supabase.rpc("fn_recalcular_saldos_usuario", {"p_user_id": uid_auth}).execute()
         return True
     except Exception:
         return False
@@ -6962,479 +5241,33 @@ def recalcular_saldos_usuario(user_id: str = None) -> bool:
 
 
 def atualizar_conta(conta_id: str, dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     """
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    Atualiza dados de uma conta com invalidação de cache, tipagem segura de números
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    e sincronização automática de saldos.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    Atualiza dados de uma conta com sanitização Anti-IDOR, filtro de dono,
+    tipagem segura de números e sincronização automática de saldos.
     """
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     invalidar_cache('contas')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    payload = dict(dados)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    payload = _sanitizar_payload_update(dados)
     if "tipo" in payload:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         tipo_legado = payload.pop("tipo")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         payload.setdefault("tipo_conta", tipo_legado)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     if "tipo_conta" in payload:
         payload["tipo_conta"] = normalizar_tipo_conta(payload["tipo_conta"])
-
     if "cor" in payload:
         payload["cor"] = _normalizar_cor_conta(payload.get("cor"))
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    # Conversão estrita de tipos para números decimais
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     for campo_num in ("saldo_inicial", "saldo_atual", "saldo_previsto"):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         if campo_num in payload and payload[campo_num] is not None:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            try:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                payload[campo_num] = float(round(float(payload[campo_num]), 2))
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            except (ValueError, TypeError):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                pass
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    user = usuario_atual()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    resp = supabase.table("contas").update(payload).eq("id", conta_id).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    # Se resp.data vier vazio, tenta associar user_id caso tenha sido criado sem ele
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if not (resp and resp.data) and user:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        payload_rec = dict(payload)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        payload_rec["user_id"] = user.id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        resp = supabase.table("contas").update(payload_rec).eq("id", conta_id).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if user:
-        recalcular_saldos_usuario(user.id)
-
+            payload[campo_num] = _validar_valor_payload(
+                payload[campo_num],
+                permitir_zero=True,
+                permitir_negativo=True,
+                nome_campo=campo_num,
+            )
+    uid = _exigir_user_id()
+    q_upd = supabase.table("contas").update(payload).eq("id", conta_id)
+    resp = _aplicar_filtro_dono(q_upd).execute()
+    recalcular_saldos_usuario(uid)
     invalidar_cache("contas")
     invalidar_cache("dashboard")
-
     return resp
 
 
@@ -7538,41 +5371,14 @@ def deletar_conta(conta_id: str):
 
 
 def atualizar_saldo_conta(conta_id: str, saldo_atual: float, saldo_previsto: float):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    """Atualiza os saldos calculados de uma conta."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    resp = supabase.table("contas").update({
-        "saldo_atual": saldo_atual,
-        "saldo_previsto": saldo_previsto,
-    }).eq("id", conta_id).execute()
+    """Atualiza os saldos calculados de uma conta (validados + filtro de dono)."""
+    sa = _validar_valor_payload(saldo_atual, permitir_zero=True, permitir_negativo=True, nome_campo="Saldo atual")
+    sp = _validar_valor_payload(saldo_previsto, permitir_zero=True, permitir_negativo=True, nome_campo="Saldo previsto")
+    q = supabase.table("contas").update({
+        "saldo_atual": sa,
+        "saldo_previsto": sp,
+    }).eq("id", conta_id)
+    resp = _aplicar_filtro_dono(q).execute()
     invalidar_cache("contas")
     invalidar_cache("dashboard")
     return resp
@@ -7863,7 +5669,7 @@ def listar_categorias(tipo: str = None, forcar_atualizacao: bool = False) -> lis
 
 
 
-    query = supabase.table("categorias").select("*").eq("ativo", True)
+    query = _aplicar_filtro_dono(supabase.table("categorias").select(_COLS_CATEGORIAS).eq("ativo", True))
 
 
 
@@ -8184,149 +5990,11 @@ def normalizar_tipo_categoria(tipo: str | None) -> str:
 
 
 def criar_categoria(dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     """dados: nome, tipo, cor, icone"""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     invalidar_cache('categorias')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    payload = dict(dados)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    payload = _sanitizar_payload_update(dados)
     payload["tipo"] = normalizar_tipo_categoria(payload.get("tipo"))
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    user = usuario_atual()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if user:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        payload["user_id"] = user.id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        payload["perfil_id"] = user.id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    _forcar_owner_payload(payload, incluir_perfil_id=True)
     return supabase.table("categorias").insert(payload).execute()
 
 
@@ -8376,86 +6044,12 @@ def criar_categoria(dados: dict):
 
 
 def atualizar_categoria(categoria_id: str, dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     invalidar_cache('categorias')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    payload = dict(dados)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    payload = _sanitizar_payload_update(dados)
     if "tipo" in payload:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         payload["tipo"] = normalizar_tipo_categoria(payload["tipo"])
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("categorias").update(payload).eq("id", categoria_id).execute()
+    q = supabase.table("categorias").update(payload).eq("id", categoria_id)
+    return _aplicar_filtro_dono(q).execute()
 
 
 
@@ -8504,38 +6098,9 @@ def atualizar_categoria(categoria_id: str, dados: dict):
 
 
 def deletar_categoria(categoria_id: str):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     invalidar_cache('categorias')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("categorias").update({"ativo": False}).eq("id", categoria_id).execute()
+    q = supabase.table("categorias").update({"ativo": False}).eq("id", categoria_id)
+    return _aplicar_filtro_dono(q).execute()
 
 
 
@@ -8640,13 +6205,13 @@ def listar_subcategorias(categoria_id: str = None, forcar_atualizacao: bool = Fa
             cached_todas = obter_cache("subcategorias", subchave="__todas__")
             if cached_todas is not None:
                 return list(cached_todas)
-        resp = (
+        q_todas = (
             supabase.table("subcategorias")
-            .select("*, categorias(nome)")
+            .select(_COLS_SUBCATEGORIAS)
             .eq("ativo", True)
             .order("nome")
-            .execute()
         )
+        resp = _aplicar_filtro_dono(q_todas).execute()
         dados = resp.data or []
         salvar_cache("subcategorias", dados, subchave="__todas__", ttl=TTL_CADASTROS_BASE)
         return list(dados)
@@ -8670,11 +6235,20 @@ def listar_subcategorias(categoria_id: str = None, forcar_atualizacao: bool = Fa
                 salvar_cache("subcategorias", filtradas, subchave=cat_id_str, ttl=TTL_CADASTROS_BASE)
                 return list(filtradas)
 
-    query = supabase.table("subcategorias").select("*, categorias(nome)").eq("ativo", True)
+    query = _aplicar_filtro_dono(
+        supabase.table("subcategorias").select(_COLS_SUBCATEGORIAS).eq("ativo", True)
+    )
     if is_uuid:
         query = query.eq("categoria_id", cat_id_str)
     else:
-        cat_resp = supabase.table("categorias").select("id").ilike("nome", cat_id_str).eq("ativo", True).execute()
+        cat_pat = _sec.escapar_ilike_postgrest(cat_id_str)
+        cat_q = (
+            supabase.table("categorias")
+            .select("id")
+            .ilike("nome", cat_pat)
+            .eq("ativo", True)
+        )
+        cat_resp = _aplicar_filtro_dono(cat_q).execute()
         if cat_resp.data:
             query = query.eq("categoria_id", cat_resp.data[0]["id"])
         else:
@@ -8732,213 +6306,18 @@ def listar_subcategorias(categoria_id: str = None, forcar_atualizacao: bool = Fa
 
 
 def criar_subcategoria(categoria_id: str, nome: str, cor: str = "#94A3B8"):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    user = usuario_atual()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    uid = _exigir_user_id()
     cat_id_str = str(categoria_id).strip()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     try:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         import uuid
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         uuid.UUID(cat_id_str)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     except Exception:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        c = supabase.table("categorias").select("id").ilike("nome", cat_id_str).eq("ativo", True).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        cat_pat = _sec.escapar_ilike_postgrest(cat_id_str)
+        c_q = supabase.table("categorias").select("id").ilike("nome", cat_pat).eq("ativo", True)
+        c = _aplicar_filtro_dono(c_q).execute()
         if c.data:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             cat_id_str = c.data[0]["id"]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    dados = {"categoria_id": cat_id_str, "nome": nome, "cor": cor}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if user:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        dados["user_id"] = user.id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    dados = {"categoria_id": cat_id_str, "nome": str(nome or "").strip(), "cor": cor, "user_id": uid}
     res = supabase.table("subcategorias").insert(dados).execute()
     invalidar_cache("subcategorias")
     return res
@@ -8990,38 +6369,10 @@ def criar_subcategoria(categoria_id: str, nome: str, cor: str = "#94A3B8"):
 
 
 def atualizar_subcategoria(subcategoria_id: str, dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     invalidar_cache('categorias')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("subcategorias").update(dados).eq("id", subcategoria_id).execute()
+    payload = _sanitizar_payload_update(dados)
+    q = supabase.table("subcategorias").update(payload).eq("id", subcategoria_id)
+    return _aplicar_filtro_dono(q).execute()
 
 
 
@@ -9070,309 +6421,32 @@ def atualizar_subcategoria(subcategoria_id: str, dados: dict):
 
 
 def obter_ou_criar_subcategoria(categoria_id: str, nome: str) -> dict:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     """Busca subcategoria pelo nome (case insensitive) na categoria. Se não existir, cria e retorna."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     if not nome or not nome.strip():
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         return None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     nome = nome.strip()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     cat_id_str = str(categoria_id).strip()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     try:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         import uuid
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         uuid.UUID(cat_id_str)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     except Exception:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        c = supabase.table("categorias").select("id").ilike("nome", cat_id_str).eq("ativo", True).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        cat_pat = _sec.escapar_ilike_postgrest(cat_id_str)
+        c_q = supabase.table("categorias").select("id").ilike("nome", cat_pat).eq("ativo", True)
+        c = _aplicar_filtro_dono(c_q).execute()
         if c.data:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             cat_id_str = c.data[0]["id"]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    # Tenta buscar
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    resp = supabase.table("subcategorias").select("*").eq("categoria_id", cat_id_str).ilike("nome", nome).eq("ativo", True).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    nome_pat = _sec.escapar_ilike_postgrest(nome)
+    q_sub = (
+        supabase.table("subcategorias")
+        .select("*")
+        .eq("categoria_id", cat_id_str)
+        .ilike("nome", nome_pat)
+        .eq("ativo", True)
+    )
+    resp = _aplicar_filtro_dono(q_sub).execute()
     if resp.data:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         return resp.data[0]
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    # Se não existe, cria
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     c_resp = criar_subcategoria(cat_id_str, nome)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     return c_resp.data[0] if c_resp.data else None
 
 
@@ -9422,38 +6496,9 @@ def obter_ou_criar_subcategoria(categoria_id: str, nome: str) -> dict:
 
 
 def deletar_subcategoria(subcategoria_id: str):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     invalidar_cache('categorias')
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("subcategorias").update({"ativo": False}).eq("id", subcategoria_id).execute()
+    q = supabase.table("subcategorias").update({"ativo": False}).eq("id", subcategoria_id)
+    return _aplicar_filtro_dono(q).execute()
 
 
 
@@ -9550,37 +6595,8 @@ def deletar_subcategoria(subcategoria_id: str):
 
 
 def listar_destinos() -> list:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    resp = supabase.table("destinos").select("*").eq("ativo", True).order("nome").execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    q = supabase.table("destinos").select("*").eq("ativo", True).order("nome")
+    resp = _aplicar_filtro_dono(q).execute()
     return resp.data or []
 
 
@@ -9630,85 +6646,8 @@ def listar_destinos() -> list:
 
 
 def criar_destino(nome: str):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    user = usuario_atual()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    dados: dict = {"nome": nome}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if user:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        dados["user_id"] = user.id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    uid = _exigir_user_id()
+    dados: dict = {"nome": str(nome or "").strip(), "user_id": uid}
     return supabase.table("destinos").insert(dados).execute()
 
 
@@ -9758,22 +6697,9 @@ def criar_destino(nome: str):
 
 
 def atualizar_destino(destino_id: str, dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("destinos").update(dados).eq("id", destino_id).execute()
+    payload = _sanitizar_payload_update(dados)
+    q = supabase.table("destinos").update(payload).eq("id", destino_id)
+    return _aplicar_filtro_dono(q).execute()
 
 
 
@@ -9822,22 +6748,8 @@ def atualizar_destino(destino_id: str, dados: dict):
 
 
 def deletar_destino(destino_id: str):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("destinos").update({"ativo": False}).eq("id", destino_id).execute()
+    q = supabase.table("destinos").update({"ativo": False}).eq("id", destino_id)
+    return _aplicar_filtro_dono(q).execute()
 
 
 
@@ -9934,201 +6846,19 @@ def deletar_destino(destino_id: str):
 
 
 def listar_cartoes(forcar_atualizacao: bool = False) -> list:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     if not forcar_atualizacao:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         cached = obter_cache("cartoes")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         if cached is not None:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             return list(cached)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    resp = (
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    q = (
         supabase.table("cartoes")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        .select("*")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        .select(_COLS_CARTOES)
         .eq("ativo", True)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         .order("nome")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        .execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    resp = _aplicar_filtro_dono(q).execute()
     dados = [_normalizar_campos_cartao_dict(item) for item in (resp.data or [])]
-
     salvar_cache("cartoes", dados, ttl=TTL_CADASTROS_BASE)
-
     return dados
 
 
@@ -10611,29 +7341,22 @@ def _preparar_payload_cartao(dados: dict, is_create: bool = False) -> dict:
 
 
 def criar_cartao(dados: dict):
-    """
-    dados: nome, bandeira, cor, icone, limite_total,
-           dia_vencimento, dia_fechamento,
-           conta_id / conta_debito_id (opcional),
-           ultimos_digitos (opcional),
-           cor_primaria, cor_secundaria, cor_terciaria (opcionais)
-    """
-    payload = _preparar_payload_cartao(dados, is_create=True)
-
-    user = usuario_atual()
-
-    if user:
-        payload["user_id"] = user.id
-
-    # limite_disponivel começa igual ao limite_total
+    """Cria cartão com validação numérica e ownership forçado no servidor."""
+    payload = _preparar_payload_cartao(_sanitizar_payload_update(dados), is_create=True)
+    if "limite_total" in payload and payload["limite_total"] is not None:
+        payload["limite_total"] = _validar_valor_payload(
+            payload["limite_total"], permitir_zero=True, permitir_negativo=False, nome_campo="Limite total"
+        )
+    if "limite_disponivel" in payload and payload["limite_disponivel"] is not None:
+        payload["limite_disponivel"] = _validar_valor_payload(
+            payload["limite_disponivel"], permitir_zero=True, permitir_negativo=True, nome_campo="Limite disponível"
+        )
+    _forcar_owner_payload(payload, incluir_perfil_id=False)
     payload.setdefault("limite_disponivel", payload.get("limite_total", 0))
-
     resp = supabase.table("cartoes").insert(payload).execute()
-
     invalidar_cache("cartoes")
     invalidar_cache("contas")
     invalidar_cache("dashboard")
-
     return resp
 
 
@@ -10641,24 +7364,28 @@ def atualizar_cartao(cartao_id: str, dados: dict):
     invalidar_cache("cartoes")
     invalidar_cache("contas")
     invalidar_cache("dashboard")
-
-    payload = _preparar_payload_cartao(dados, is_create=False)
-
-    resp = supabase.table("cartoes").update(payload).eq("id", cartao_id).execute()
-
-    # Cascata: se alterou dia de vencimento ou fechamento, sincroniza faturas abertas/fechadas
+    payload = _preparar_payload_cartao(_sanitizar_payload_update(dados), is_create=False)
+    if "limite_total" in payload and payload["limite_total"] is not None:
+        payload["limite_total"] = _validar_valor_payload(
+            payload["limite_total"], permitir_zero=True, permitir_negativo=False, nome_campo="Limite total"
+        )
+    if "limite_disponivel" in payload and payload["limite_disponivel"] is not None:
+        payload["limite_disponivel"] = _validar_valor_payload(
+            payload["limite_disponivel"], permitir_zero=True, permitir_negativo=True, nome_campo="Limite disponível"
+        )
+    q = supabase.table("cartoes").update(payload).eq("id", cartao_id)
+    resp = _aplicar_filtro_dono(q).execute()
     if "dia_vencimento" in payload or "dia_fechamento" in payload:
         try:
             sincronizar_faturas_do_cartao(cartao_id)
         except Exception as ex:
-            print(f"[atualizar_cartao] Falha na cascata de faturas: {ex}")
+            _log_aviso("[atualizar_cartao] Falha na cascata de faturas", ex)
             raise
         invalidar_cache()
     else:
         invalidar_cache("cartoes")
         invalidar_cache("contas")
         invalidar_cache("dashboard")
-
     return resp
 
 
@@ -10680,18 +7407,27 @@ def sincronizar_faturas_do_cartao(cartao_id: str, cliente=None) -> int:
     de um cartão de acordo com os dias atuais cadastrados. Preserva faturas pagas/históricas.
     """
     cli = cliente or supabase
-    c = (cli.table("cartoes").select("dia_fechamento,dia_vencimento").eq("id", cartao_id).single().execute().data) or {}
+    q_c = cli.table("cartoes").select("dia_fechamento,dia_vencimento").eq("id", cartao_id)
+    if cliente is None:
+        q_c = _aplicar_filtro_dono(q_c)
+    c = (q_c.single().execute().data) or {}
     dia_fech = int(c.get("dia_fechamento") or 1)
     dia_venc = int(c.get("dia_vencimento") or 10)
-    faturas = (
+    q_f = (
         cli.table("faturas").select("id,mes,ano,data_vencimento,data_fechamento,status")
-        .eq("cartao_id", cartao_id).in_("status", ["aberta", "fechada"]).execute().data
-    ) or []
+        .eq("cartao_id", cartao_id).in_("status", ["aberta", "fechada"])
+    )
+    if cliente is None:
+        q_f = _aplicar_filtro_dono(q_f)
+    faturas = (q_f.execute().data) or []
     alteradas = 0
     for f in faturas:
         novo_v, novo_f = calcular_datas_fatura(int(f["mes"]), int(f["ano"]), dia_fech, dia_venc)
         if str(f.get("data_vencimento") or "")[:10] != novo_v or str(f.get("data_fechamento") or "")[:10] != novo_f:
-            cli.table("faturas").update({"data_vencimento": novo_v, "data_fechamento": novo_f}).eq("id", f["id"]).execute()
+            q_upd = cli.table("faturas").update({"data_vencimento": novo_v, "data_fechamento": novo_f}).eq("id", f["id"])
+            if cliente is None:
+                q_upd = _aplicar_filtro_dono(q_upd)
+            q_upd.execute()
             alteradas += 1
     return alteradas
 
@@ -10745,8 +7481,8 @@ def deletar_cartao(cartao_id: str):
     invalidar_cache("cartoes")
     invalidar_cache("contas")
     invalidar_cache("dashboard")
-
-    resp = supabase.table("cartoes").update({"ativo": False}).eq("id", cartao_id).execute()
+    q = supabase.table("cartoes").update({"ativo": False}).eq("id", cartao_id)
+    resp = _aplicar_filtro_dono(q).execute()
     invalidar_cache("cartoes")
     invalidar_cache("contas")
     invalidar_cache("dashboard")
@@ -10884,7 +7620,7 @@ def obter_cartao(cartao_id: str) -> dict | None:
 
 
 
-        resp = supabase.table("cartoes").select("*").eq("id", str(cartao_id)).maybe_single().execute()
+        resp = _aplicar_filtro_dono(supabase.table("cartoes").select("*").eq("id", str(cartao_id))).maybe_single().execute()
 
 
 
@@ -11110,364 +7846,29 @@ def obter_cartao(cartao_id: str) -> dict | None:
 
 
 def obter_total_em_uso_cartao(cartao_id: str) -> float:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     """
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     Calcula o total de compras em aberto no cartão (faturas não pagas).
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     Representa o valor real comprometido no limite do cartão de crédito.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     """
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    from core.ajustes import (
-        CATEGORIA_AJUSTE_FATURA,
-        SUBTIPO_AJUSTE_FATURA,
-        construir_plano_ajuste,
-    )
-
     if not cartao_id:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         return 0.0
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     try:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        resp = (
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        q_l = (
             supabase.table("lancamentos")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             .select("valor, fatura_id, status, tipo")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             .eq("cartao_id", str(cartao_id))
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            .execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        resp = _aplicar_filtro_dono(q_l).execute()
         itens = resp.data or []
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         if not itens:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             return 0.0
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         fatura_ids = list({str(it["fatura_id"]) for it in itens if it.get("fatura_id")})
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         faturas_pagas = set()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         if fatura_ids:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             try:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                f_resp = supabase.table("faturas").select("id, status").in_("id", fatura_ids).execute()
+                f_resp = _aplicar_filtro_dono(
+                    supabase.table("faturas").select("id, status").in_("id", fatura_ids)
+                ).execute()
 
 
 
@@ -11787,7 +8188,7 @@ def obter_total_em_uso_cartao(cartao_id: str) -> float:
 
 
 
-        print(f"[SupabaseClient] Erro ao obter total em uso do cartão: {ex}")
+        print(f"[SupabaseClient] Erro ao obter total em uso do cartão: {_sec.sanitizar_mensagem_log(ex)}")
 
 
 
@@ -11899,14 +8300,26 @@ def obter_total_em_uso_cartao(cartao_id: str) -> float:
 
 
 
-def listar_faturas(cartao_id: str = None, status: str = None, mes: int = None, ano: int = None) -> list:
+def listar_faturas(
+    cartao_id: str = None,
+    status: str = None,
+    mes: int = None,
+    ano: int = None,
+    forcar_atualizacao: bool = False,
+) -> list:
     # Compatibilidade defensiva caso chamado posicionalmente como listar_faturas(None, mes, ano)
     if isinstance(status, int) and isinstance(mes, int) and ano is None:
         ano = mes
         mes = status
         status = None
 
-    query = supabase.table("faturas").select("*, cartoes(nome, bandeira, cor, limite_total, limite_disponivel, dia_fechamento, dia_vencimento, conta_debito_id)")
+    subchave = f"{_visao_cache_key()}|{cartao_id or ''}|{status or ''}|{mes or ''}|{ano or ''}"
+    if not forcar_atualizacao:
+        cached = obter_cache("faturas", subchave=subchave)
+        if cached is not None:
+            return [dict(item) for item in cached]
+
+    query = _aplicar_filtro_dono(supabase.table("faturas").select(_COLS_FATURAS_COM_CARTAO))
     if cartao_id:
         query = query.eq("cartao_id", cartao_id)
     if status:
@@ -11916,7 +8329,9 @@ def listar_faturas(cartao_id: str = None, status: str = None, mes: int = None, a
     if ano is not None:
         query = query.eq("ano", ano)
     resp = query.order("data_vencimento", desc=True).execute()
-    return resp.data or []
+    dados = list(resp.data or [])
+    salvar_cache("faturas", dados, subchave=subchave, ttl=TTL_DADOS_VOLATEIS)
+    return [dict(item) for item in dados]
 
 
 
@@ -12044,7 +8459,7 @@ def obter_fatura_por_id(fatura_id: str) -> dict | None:
 
 
 
-        resp = supabase.table("faturas").select("*").eq("id", str(fatura_id)).maybe_single().execute()
+        resp = _aplicar_filtro_dono(supabase.table("faturas").select("*").eq("id", str(fatura_id))).maybe_single().execute()
 
 
 
@@ -12141,373 +8556,27 @@ def obter_fatura_por_id(fatura_id: str) -> dict | None:
 
 
 def obter_fatura_atual(cartao_id: str, mes: int, ano: int) -> dict | None:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     """Busca a fatura do cartão para o mês/ano especificado de forma segura sem erro PGRST116."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     try:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        resp = (
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        q = (
             supabase.table("faturas")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             .select("*")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             .eq("cartao_id", cartao_id)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             .eq("mes", mes)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             .eq("ano", ano)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            .maybe_single()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            .execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        resp = _aplicar_filtro_dono(q).maybe_single().execute()
         return resp.data
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     except Exception:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        resp = (
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        q2 = (
             supabase.table("faturas")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             .select("*")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             .eq("cartao_id", cartao_id)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             .eq("mes", mes)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             .eq("ano", ano)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             .limit(1)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            .execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        resp = _aplicar_filtro_dono(q2).execute()
         return resp.data[0] if (resp and resp.data) else None
 
 
@@ -12557,245 +8626,22 @@ def obter_fatura_atual(cartao_id: str, mes: int, ano: int) -> dict | None:
 
 
 def criar_ou_obter_fatura(cartao_id: str, mes: int, ano: int, data_vencimento: str, data_fechamento: str) -> dict:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     """Cria a fatura se não existir, ou retorna a existente. Padrão upsert seguro."""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     existente = obter_fatura_atual(cartao_id, mes, ano)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     if existente:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         return existente
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    user = usuario_atual()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    uid = _exigir_user_id()
+    dv = _sec.validar_data_iso(data_vencimento, obrigatorio=True, nome_campo="Data de vencimento")
+    df = _sec.validar_data_iso(data_fechamento, obrigatorio=True, nome_campo="Data de fechamento")
     resp = supabase.table("faturas").insert({
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         "cartao_id": cartao_id,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        "user_id": user.id if user else None,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        "mes": mes,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        "ano": ano,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        "data_vencimento": data_vencimento,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        "data_fechamento": data_fechamento,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        "user_id": uid,
+        "mes": int(mes),
+        "ano": int(ano),
+        "data_vencimento": dv,
+        "data_fechamento": df,
         "status": "aberta",
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     }).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     return resp.data[0] if resp.data else {}
 
 
@@ -12845,7 +8691,14 @@ def criar_ou_obter_fatura(cartao_id: str, mes: int, ano: int, data_vencimento: s
 
 
 def atualizar_fatura(fatura_id: str, dados: dict):
-    resp = supabase.table("faturas").update(dados).eq("id", fatura_id).execute()
+    payload = _sanitizar_payload_update(dados)
+    for campo_num in ("valor_total", "valor_pago"):
+        if campo_num in payload and payload[campo_num] is not None:
+            payload[campo_num] = _validar_valor_payload(
+                payload[campo_num], permitir_zero=True, permitir_negativo=False, nome_campo=campo_num
+            )
+    q = supabase.table("faturas").update(payload).eq("id", fatura_id)
+    resp = _aplicar_filtro_dono(q).execute()
     invalidar_cache("faturas")
     invalidar_cache("cartoes")
     invalidar_cache("dashboard")
@@ -12898,105 +8751,33 @@ def atualizar_fatura(fatura_id: str, dados: dict):
 
 
 def liquidar_pagamento_fatura(
-
-
-
     fatura_id: str,
-
-
-
     conta_id: str,
-
-
-
     data_pagamento: Optional[str] = None,
-
-
-
     valor_pago: Optional[float] = None,
-
-
-
 ) -> dict:
-
-
-
-    """
-
-
-
-    Executa a baixa em lote e liquidação da fatura do cartão via RPC PostgreSQL:
-
-
-
-    1. Vincula despesas órfãs do período à fatura.
-
-
-
-    2. Altera status de todas as despesas vinculadas de 'Pendente' para 'Pago'.
-
-
-
-    3. Registra débito na conta bancária de origem (tipo 'Transferência', subtipo 'Pagamento de Fatura').
-
-
-
-    4. Marca a fatura como 'paga' com data e valor liquidado.
-
-
-
-    5. Recalcula saldos das contas e restaura o limite disponível do cartão.
-
-
-
-    """
-
-
-
+    """Executa a baixa em lote e liquidação da fatura do cartão via RPC PostgreSQL."""
+    vp = (
+        _validar_valor_payload(valor_pago, permitir_zero=False, permitir_negativo=False, nome_campo="Valor pago")
+        if valor_pago is not None
+        else None
+    )
+    dp = (
+        _sec.validar_data_iso(str(data_pagamento)[:10], obrigatorio=True, nome_campo="Data de pagamento")
+        if data_pagamento
+        else None
+    )
     params = {
-
-
-
         "p_fatura_id": str(fatura_id),
-
-
-
         "p_conta_id": str(conta_id),
-
-
-
-        "p_data_pagamento": str(data_pagamento) if data_pagamento else None,
-
-
-
-        "p_valor_pago": float(valor_pago) if valor_pago is not None else None,
-
-
-
+        "p_data_pagamento": dp,
+        "p_valor_pago": vp,
     }
-
-
-
     resp = supabase.rpc("liquidar_pagamento_fatura", params).execute()
-
-
-
     invalidar_cache("contas")
-
-
-
     invalidar_cache("cartoes")
-
-
-
     invalidar_cache("lancamentos")
-
-
-
     invalidar_cache("potes_resumo")
-
-
-
     return resp.data or {}
 
 
@@ -13082,25 +8863,15 @@ def estornar_pagamento_fatura(fatura_id: str) -> dict:
 
 
 def pagar_fatura(fatura_id: str, valor_pago: float, conta_id: Optional[str] = None, data_pagamento: Optional[str] = None):
-
-
-
     """Marca fatura como paga. Se conta_id for fornecida, utiliza o fluxo completo de liquidação."""
-
-
-
+    vp = _validar_valor_payload(valor_pago, permitir_zero=False, permitir_negativo=False, nome_campo="Valor pago")
     if conta_id:
-
-
-
-        return liquidar_pagamento_fatura(fatura_id, conta_id, data_pagamento=data_pagamento, valor_pago=valor_pago)
-
-
-
-    resp = supabase.table("faturas").update({
-        "valor_pago": valor_pago,
+        return liquidar_pagamento_fatura(fatura_id, conta_id, data_pagamento=data_pagamento, valor_pago=vp)
+    q = supabase.table("faturas").update({
+        "valor_pago": vp,
         "status": "paga",
-    }).eq("id", fatura_id).execute()
+    }).eq("id", fatura_id)
+    resp = _aplicar_filtro_dono(q).execute()
     invalidar_cache("faturas")
     invalidar_cache("cartoes")
     invalidar_cache("dashboard")
@@ -13332,11 +9103,9 @@ def _criar_reembolsos_vinculados(
 def criar_lancamento(dados: dict):
     """Insere um lançamento. O trigger no banco define o status automático."""
     invalidar_cache('lancamentos')
-    user = usuario_atual()
-    payload = dict(dados or {})
-    if user:
-        payload.setdefault("user_id", user.id)
-        payload.setdefault("perfil_id", user.id)
+    payload = _sanitizar_payload_update(dados)
+    _validar_payload_lancamento(payload, parcial=False)
+    _forcar_owner_payload(payload, incluir_perfil_id=True)
 
     is_emp, pessoa_emp, previsao_retorno = _sanitizar_emprestimo_lancamento(payload)
     _sanitizar_regra_lancamento(payload)
@@ -13363,7 +9132,7 @@ def criar_lancamento(dados: dict):
             for _k in ("contas", "faturas", "potes_resumo", "dashboard", "calendario"):
                 invalidar_cache(_k)
         except Exception as ex_reemb:
-            print(f"[SupabaseClient] Aviso ao criar reembolso vinculado: {ex_reemb}")
+            print(f"[SupabaseClient] Aviso ao criar reembolso vinculado: {_sec.sanitizar_mensagem_log(ex_reemb)}")
     return resp
 
 
@@ -13556,10 +9325,12 @@ def listar_lancamentos(
 
 
 
-    query = supabase.table("lancamentos").select(
-        "*, contas(nome,cor,icone), categorias(nome,cor,icone), "
-        "cartoes(nome,bandeira,cor), subcategorias(nome), potes(id,nome,cor,posicao), "
-        "faturas!fk_lancamentos_fatura(mes,ano,status,data_vencimento,data_pagamento), membros(id, nome, cor, icone)"
+    query = _aplicar_filtro_dono(
+        supabase.table("lancamentos").select(
+            f"{_COLS_LANCAMENTOS_BASE}, contas(nome,cor,icone), categorias(nome,cor,icone), "
+            "cartoes(nome,bandeira,cor), subcategorias(nome), potes(id,nome,cor,posicao), "
+            "faturas!fk_lancamentos_fatura(mes,ano,status,data_vencimento,data_pagamento), membros(id, nome, cor, icone)"
+        )
     )
     if data_inicio:
         query = query.gte("data_vencimento", data_inicio)
@@ -13567,7 +9338,10 @@ def listar_lancamentos(
         query = query.lte("data_vencimento", data_fim)
     if filtros:
         for chave, valor in filtros.items():
-            query = query.eq(chave, valor)
+            chave_s = str(chave or "").strip()
+            if chave_s not in _FILTROS_LANCAMENTOS_PERMITIDOS:
+                raise ValueError(f"Filtro não permitido: {chave_s}")
+            query = query.eq(chave_s, valor)
     resp = query.order("data_vencimento", desc=True).order("data", desc=True).order("hora", desc=True).execute()
     itens = resp.data or []
     for it in itens:
@@ -13630,434 +9404,27 @@ def listar_lancamentos(
 
 
 def obter_lancamento(lancamento_id: str) -> dict | None:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    cols_sel = (
+        f"{_COLS_LANCAMENTOS_BASE}, contas(nome,cor,icone), categorias(nome,cor,icone), "
+        "cartoes(nome,bandeira,cor), subcategorias(nome), faturas!fk_lancamentos_fatura(mes,ano,status), membros(id, nome, cor, icone)"
+    )
     try:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        resp = (
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        q = (
             supabase.table("lancamentos")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            .select(
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                "*, contas(nome,cor,icone), categorias(nome,cor,icone), "
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                "cartoes(nome,bandeira,cor), subcategorias(nome), faturas!fk_lancamentos_fatura(mes,ano,status), membros(id, nome, cor, icone)"
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+            .select(cols_sel)
             .eq("id", lancamento_id)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            .maybe_single()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            .execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        resp = _aplicar_filtro_dono(q).maybe_single().execute()
         return resp.data
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     except Exception:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        resp = (
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        q2 = (
             supabase.table("lancamentos")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            .select(
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                "*, contas(nome,cor,icone), categorias(nome,cor,icone), "
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                "cartoes(nome,bandeira,cor), subcategorias(nome), faturas!fk_lancamentos_fatura(mes,ano,status), membros(id, nome, cor, icone)"
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+            .select(cols_sel)
             .eq("id", lancamento_id)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             .limit(1)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            .execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        resp = _aplicar_filtro_dono(q2).execute()
         return resp.data[0] if (resp and resp.data) else None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
@@ -14072,13 +9439,14 @@ def atualizar_lancamento(lancamento_id: str, dados: dict):
     invalidar_cache('dashboard')
     invalidar_cache('calendario')
     payload_in = dict(dados or {})
+    _validar_payload_lancamento(payload_in, parcial=True)
     _is_emp_upd, _pessoa_emp_upd, previsao_retorno = _sanitizar_emprestimo_lancamento(payload_in)
     _sanitizar_regra_lancamento(payload_in)
     cid_anterior = None
     subtipo_anterior = None
     if "caixinha_id" in payload_in or "forma_movimentacao" in payload_in or "subtipo" in payload_in:
         try:
-            _ant = supabase.table("lancamentos").select("caixinha_id, subtipo").eq("id", str(lancamento_id)).maybe_single().execute()
+            _ant = _aplicar_filtro_dono(supabase.table("lancamentos").select("caixinha_id, subtipo").eq("id", str(lancamento_id))).maybe_single().execute()
             _ant_data = (_ant.data or {}) if _ant else {}
             cid_anterior = _ant_data.get("caixinha_id")
             subtipo_anterior = _ant_data.get("subtipo")
@@ -14154,7 +9522,7 @@ def atualizar_lancamento(lancamento_id: str, dados: dict):
                     )
                     _aplicar_filtro_dono(q_u).execute()
         except Exception as ex_sync:
-            print(f"[SupabaseClient] Aviso ao sincronizar reembolso pendente de {lancamento_id}: {ex_sync}")
+            print(f"[SupabaseClient] Aviso ao sincronizar reembolso pendente de {lancamento_id}: {_sec.sanitizar_mensagem_log(ex_sync)}")
 
     if cid_anterior and str(cid_anterior) != str(payload_in.get("caixinha_id") or ""):
         # Desvinculo/troca: estorna o consumo no saldo do DemBox de origem
@@ -14221,13 +9589,11 @@ def atualizar_lancamento(lancamento_id: str, dados: dict):
 def deletar_lancamento(lancamento_id: str):
     cid_alvo = None
     try:
-        l_ref = (
+        l_ref = _aplicar_filtro_dono(
             supabase.table("lancamentos")
             .select("caixinha_id")
             .eq("id", str(lancamento_id))
-            .maybe_single()
-            .execute()
-        )
+        ).maybe_single().execute()
         if l_ref and l_ref.data:
             cid_alvo = l_ref.data.get("caixinha_id")
     except Exception:
@@ -14244,7 +9610,7 @@ def deletar_lancamento(lancamento_id: str):
         )
         _aplicar_filtro_dono(q_reemb_del).execute()
     except Exception as ex_reemb:
-        print(f"[SupabaseClient] Aviso ao remover reembolso pendente de {lancamento_id}: {ex_reemb}")
+        print(f"[SupabaseClient] Aviso ao remover reembolso pendente de {lancamento_id}: {_sec.sanitizar_mensagem_log(ex_reemb)}")
 
     q_del = supabase.table("lancamentos").delete().eq("id", lancamento_id)
     resp = _aplicar_filtro_dono(q_del).execute()
@@ -14440,213 +9806,35 @@ def importar_lancamentos_csv(lista: list[dict]) -> dict:
 
 
 
+    # Upsert em lotes de 100 linhas para eliminar N+1 na importação CSV (fallback por item só em erro)
+    preparados: list[dict] = []
     for item in lista:
+        it_cp = dict(item)
+        if user:
+            it_cp["user_id"] = user.id
+        it_cp.setdefault("fonte_importacao", "csv_mobills")
+        preparados.append(it_cp)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    for inicio_lote in range(0, len(preparados), 100):
+        lote = preparados[inicio_lote: inicio_lote + 100]
         try:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            if user:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                item["user_id"] = user.id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            item.setdefault("fonte_importacao", "csv_mobills")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             supabase.table("lancamentos").upsert(
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-                item,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                lote,
                 on_conflict="user_id,external_id",
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
                 ignore_duplicates=True,
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
             ).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            inseridos += 1
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        except Exception as ex:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-            erros.append({"item": item, "erro": str(ex)})
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+            inseridos += len(lote)
+        except Exception:
+            for item in lote:
+                try:
+                    supabase.table("lancamentos").upsert(
+                        item,
+                        on_conflict="user_id,external_id",
+                        ignore_duplicates=True,
+                    ).execute()
+                    inseridos += 1
+                except Exception as ex:
+                    erros.append({"item": item, "erro": _sec.mensagem_erro_amigavel(ex)})
 
     return {"inseridos": inseridos, "ignorados": len(lista) - inseridos - len(erros), "erros": erros}
 
@@ -14744,135 +9932,22 @@ def importar_lancamentos_csv(lista: list[dict]) -> dict:
 
 
 
-def listar_recorrentes() -> list:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    resp = (
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def listar_recorrentes(forcar_atualizacao: bool = False) -> list:
+    subchave = _visao_cache_key()
+    if not forcar_atualizacao:
+        cached = obter_cache("recorrentes", subchave=subchave)
+        if cached is not None:
+            return [dict(item) for item in cached]
+    q = (
         supabase.table("transacoes_recorrentes")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        .select("*, contas(nome), categorias(nome,cor), cartoes(nome)")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        .select(_COLS_RECORRENTES)
         .eq("ativo", True)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         .order("descricao")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        .execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return resp.data or []
+    resp = _aplicar_filtro_dono(q).execute()
+    dados = list(resp.data or [])
+    salvar_cache("recorrentes", dados, subchave=subchave, ttl=300.0)
+    return [dict(item) for item in dados]
 
 
 
@@ -14921,70 +9996,11 @@ def listar_recorrentes() -> list:
 
 
 def criar_recorrente(dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    user = usuario_atual()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if user:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        dados["user_id"] = user.id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("transacoes_recorrentes").insert(dados).execute()
+    payload = _sanitizar_payload_update(dados)
+    if "valor" in payload and payload["valor"] is not None:
+        payload["valor"] = _validar_valor_payload(payload["valor"], permitir_zero=False, permitir_negativo=False, nome_campo="Valor da recorrência")
+    _forcar_owner_payload(payload, incluir_perfil_id=False)
+    return supabase.table("transacoes_recorrentes").insert(payload).execute()
 
 
 
@@ -15033,7 +10049,8 @@ def criar_recorrente(dados: dict):
 
 
 def desativar_recorrente(recorrente_id: str):
-    resp = supabase.table("transacoes_recorrentes").update({"ativo": False}).eq("id", recorrente_id).execute()
+    q = supabase.table("transacoes_recorrentes").update({"ativo": False}).eq("id", recorrente_id)
+    resp = _aplicar_filtro_dono(q).execute()
     invalidar_cache("lancamentos")
     invalidar_cache("dashboard")
     return resp
@@ -15260,27 +10277,17 @@ def criar_lancamento_recorrente(
 
 
 
-    user = usuario_atual()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    payload = dict(dados or {})
-    if user and "user_id" not in payload:
-        payload["user_id"] = user.id
-    if user and "perfil_id" not in payload:
-        payload["perfil_id"] = user.id
+    if quantidade is not None:
+        try:
+            qtd_int = int(quantidade)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Quantidade de parcelas/recorrências inválida.") from exc
+        if qtd_int < 1 or qtd_int > _MAX_PARCELAS_RECORRENCIA:
+            raise ValueError(f"Quantidade deve estar entre 1 e {_MAX_PARCELAS_RECORRENCIA}.")
+        quantidade = qtd_int
+    payload = _sanitizar_payload_update(dados)
+    _validar_payload_lancamento(payload, parcial=False)
+    _forcar_owner_payload(payload, incluir_perfil_id=True)
 
     is_emp, pessoa_emp, previsao_retorno = _sanitizar_emprestimo_lancamento(payload)
     _sanitizar_regra_lancamento(payload)
@@ -15344,7 +10351,7 @@ def criar_lancamento_recorrente(
                 )
                 res["reembolsos_criados"] = len(reembs)
         except Exception as ex_emp:
-            print(f"[SupabaseClient] Aviso ao vincular empréstimo/reembolsos na série {serie_id}: {ex_emp}")
+            print(f"[SupabaseClient] Aviso ao vincular empréstimo/reembolsos na série {serie_id}: {_sec.sanitizar_mensagem_log(ex_emp)}")
 
         for _k in ("lancamentos", "cartoes", "faturas", "contas", "potes_resumo", "dashboard", "calendario"):
             invalidar_cache(_k)
@@ -15410,14 +10417,14 @@ def sanear_caixinhas_orfas() -> dict:
                 invalidar_cache(chave)
         return res
     except Exception as ex:
-        print(f"[SupabaseClient] Aviso no saneamento de DemBox orfaos: {ex}")
-        return {"sucesso": False, "erro": str(ex)}
+        _log_aviso("[SupabaseClient] Aviso no saneamento de DemBox orfaos", ex)
+        return {"sucesso": False, "erro": _sec.mensagem_erro_amigavel(ex)}
 
 
 def listar_caixinhas_orfas(data_inicio: str | None = None) -> list[dict]:
     """Lancamentos 'Caixinha' sem DemBox (a partir de data_inicio) para sinalizar na UI."""
     try:
-        q = (
+        q = _aplicar_filtro_dono(
             supabase.table("lancamentos")
             .select("id, descricao, valor, data, status, categoria_id, recorrente_id")
             .is_("caixinha_id", "null")
@@ -15428,7 +10435,7 @@ def listar_caixinhas_orfas(data_inicio: str | None = None) -> list[dict]:
             q = q.gte("data", str(data_inicio))
         return q.execute().data or []
     except Exception as ex:
-        print(f"[SupabaseClient] Aviso ao listar DemBox orfaos: {ex}")
+        print(f"[SupabaseClient] Aviso ao listar DemBox orfaos: {_sec.sanitizar_mensagem_log(ex)}")
         return []
 
 
@@ -15896,7 +10903,7 @@ def excluir_serie(serie_id: str, a_partir_de: str = None) -> dict:
             )
             _aplicar_filtro_dono(q_del_r).execute()
     except Exception as ex_reemb:
-        print(f"[SupabaseClient] Aviso ao remover reembolsos pendentes da série {serie_id}: {ex_reemb}")
+        print(f"[SupabaseClient] Aviso ao remover reembolsos pendentes da série {serie_id}: {_sec.sanitizar_mensagem_log(ex_reemb)}")
 
     params = {
         "p_serie_id": serie_id,
@@ -15920,54 +10927,16 @@ def excluir_serie(serie_id: str, a_partir_de: str = None) -> dict:
 
 
 def recalcular_totais_faturas(faturas_ids: list[str]) -> dict:
-
-
-
-    """
-
-
-
-    Recalcula atomicamente o valor_total de uma lista de faturas via RPC no Supabase.
-
-
-
-    """
-
-
-
+    """Recalcula atomicamente o valor_total de uma lista de faturas via RPC no Supabase."""
     if not faturas_ids:
-
-
-
         return {"sucesso": True}
-
-
-
     try:
-
-
-
         clean_ids = [str(f) for f in faturas_ids if f]
-
-
-
         resp = supabase.rpc("fn_recalcular_totais_faturas", {"p_faturas_ids": clean_ids}).execute()
-
-
-
         return {"sucesso": True, "data": resp.data}
-
-
-
     except Exception as ex:
-
-
-
-        print(f"[Supabase] Erro ao recalcular totais das faturas: {ex}")
-
-
-
-        return {"sucesso": False, "erro": str(ex)}
+        _log_aviso("[Supabase] Erro ao recalcular totais das faturas", ex)
+        return {"sucesso": False, "erro": _sec.mensagem_erro_amigavel(ex)}
 
 
 
@@ -15980,70 +10949,19 @@ def recalcular_totais_faturas(faturas_ids: list[str]) -> dict:
 
 
 def deslocar_faturas_parcelamento(lancamento_id: str, nova_fatura_id: str, aplicar_cascata: bool = True) -> dict:
-
-
-
-    """
-
-
-
-    Desloca a fatura do lançamento informado e, opcionalmente, de todas as parcelas
-
-
-
-    subsequentes da mesma série em efeito cascata.
-
-
-
-    """
-
-
-
+    """Desloca a fatura do lançamento informado e opcionalmente parcelas subsequentes."""
     if not lancamento_id or not nova_fatura_id:
-
-
-
         return {"sucesso": False, "erro": "Parâmetros inválidos"}
-
-
-
     try:
-
-
-
         resp = supabase.rpc("fn_deslocar_faturas_parcelamento", {
-
-
-
             "p_lancamento_id": lancamento_id,
-
-
-
             "p_nova_fatura_id": nova_fatura_id,
-
-
-
             "p_aplicar_cascata": aplicar_cascata,
-
-
-
         }).execute()
-
-
-
         return resp.data or {}
-
-
-
     except Exception as ex:
-
-
-
-        print(f"[Supabase] Erro ao deslocar faturas parcelamento: {ex}")
-
-
-
-        return {"sucesso": False, "erro": str(ex)}
+        _log_aviso("[Supabase] Erro ao deslocar faturas parcelamento", ex)
+        return {"sucesso": False, "erro": _sec.mensagem_erro_amigavel(ex)}
 
 
 
@@ -16056,74 +10974,23 @@ def deslocar_faturas_parcelamento(lancamento_id: str, nova_fatura_id: str, aplic
 
 
 def redimensionar_parcelamento(serie_id: str, novo_total: int, novo_valor_parcela: float = None) -> dict:
-
-
-
-    """
-
-
-
-    Altera o número total de parcelas de uma compra parcelada (redução segura ou extensão).
-
-
-
-    """
-
-
-
-    if not serie_id or novo_total < 1:
-
-
-
+    """Altera o número total de parcelas de uma compra parcelada (com limites seguros)."""
+    if not serie_id or novo_total < 1 or novo_total > _MAX_PARCELAS_RECORRENCIA:
         return {"sucesso": False, "erro": "Parâmetros inválidos"}
-
-
-
     try:
-
-
-
-        params = {
-
-
-
+        params: dict[str, Any] = {
             "p_serie_id": serie_id,
-
-
-
             "p_novo_total": int(novo_total),
-
-
-
         }
-
-
-
         if novo_valor_parcela is not None:
-
-
-
-            params["p_novo_valor_parcela"] = float(novo_valor_parcela)
-
-
-
+            params["p_novo_valor_parcela"] = _validar_valor_payload(
+                novo_valor_parcela, permitir_zero=False, permitir_negativo=False, nome_campo="Valor da parcela"
+            )
         resp = supabase.rpc("fn_redimensionar_parcelamento", params).execute()
-
-
-
         return resp.data or {}
-
-
-
     except Exception as ex:
-
-
-
-        print(f"[Supabase] Erro ao redimensionar parcelamento: {ex}")
-
-
-
-        return {"sucesso": False, "erro": str(ex)}
+        _log_aviso("[Supabase] Erro ao redimensionar parcelamento", ex)
+        return {"sucesso": False, "erro": _sec.mensagem_erro_amigavel(ex)}
 
 
 
@@ -16136,97 +11003,29 @@ def redimensionar_parcelamento(serie_id: str, novo_total: int, novo_valor_parcel
 
 
 def obter_resumo_serie_parcelamento(serie_id: str) -> dict:
-
-
-
-    """
-
-
-
-    Retorna o resumo detalhado das parcelas de uma compra parcelada pelo serie_id.
-
-
-
-    """
-
-
-
+    """Retorna o resumo detalhado das parcelas de uma compra parcelada pelo serie_id."""
     if not serie_id:
-
-
-
         return {"sucesso": False, "total": 0, "pagas": 0, "parcelas": []}
-
-
-
     try:
-
-
-
-        resp = (
-
+        q = (
             supabase.table("lancamentos")
-
             .select("id, parcela_atual, total_parcelas, fatura_id, status, data, valor, descricao, cartao_id")
-
             .eq("serie_id", serie_id)
-
             .order("parcela_atual", desc=False)
-
-            .execute()
-
         )
-
-
-
+        resp = _aplicar_filtro_dono(q).execute()
         parcelas = resp.data or []
-
-
-
         pagas = sum(1 for p in parcelas if p.get("status") == "Pago")
-
-
-
         return {
-
-
-
             "sucesso": True,
-
-
-
             "total": len(parcelas),
-
-
-
             "max_parcela": max((p.get("parcela_atual") or 0) for p in parcelas) if parcelas else 0,
-
-
-
             "pagas": pagas,
-
-
-
             "pendentes": len(parcelas) - pagas,
-
-
-
             "parcelas": parcelas,
-
-
-
         }
-
-
-
     except Exception as ex:
-
-
-
-        print(f"[Supabase] Erro ao obter resumo da série: {ex}")
-
-
-
+        _log_aviso("[Supabase] Erro ao obter resumo da série", ex)
         return {"sucesso": False, "total": 0, "pagas": 0, "parcelas": []}
 
 
@@ -16344,133 +11143,13 @@ def obter_resumo_serie_parcelamento(serie_id: str) -> dict:
 
 
 def listar_objetivos() -> list:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    resp = (
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    q = (
         supabase.table("objetivos")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         .select("*")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         .eq("ativo", True)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         .order("data_limite")
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        .execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     )
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    resp = _aplicar_filtro_dono(q).execute()
     return resp.data or []
 
 
@@ -16520,70 +11199,12 @@ def listar_objetivos() -> list:
 
 
 def criar_objetivo(dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    user = usuario_atual()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    if user:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        dados["user_id"] = user.id
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("objetivos").insert(dados).execute()
+    payload = _sanitizar_payload_update(dados)
+    for k in ("valor_alvo", "valor_atual"):
+        if k in payload and payload[k] is not None:
+            payload[k] = _validar_valor_payload(payload[k], permitir_zero=True, permitir_negativo=False, nome_campo=k)
+    _forcar_owner_payload(payload, incluir_perfil_id=False)
+    return supabase.table("objetivos").insert(payload).execute()
 
 
 
@@ -16632,22 +11253,12 @@ def criar_objetivo(dados: dict):
 
 
 def atualizar_objetivo(objetivo_id: str, dados: dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("objetivos").update(dados).eq("id", objetivo_id).execute()
+    payload = _sanitizar_payload_update(dados)
+    for k in ("valor_alvo", "valor_atual"):
+        if k in payload and payload[k] is not None:
+            payload[k] = _validar_valor_payload(payload[k], permitir_zero=True, permitir_negativo=False, nome_campo=k)
+    q = supabase.table("objetivos").update(payload).eq("id", objetivo_id)
+    return _aplicar_filtro_dono(q).execute()
 
 
 
@@ -16696,22 +11307,8 @@ def atualizar_objetivo(objetivo_id: str, dados: dict):
 
 
 def deletar_objetivo(objetivo_id: str):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return supabase.table("objetivos").update({"ativo": False}).eq("id", objetivo_id).execute()
+    q = supabase.table("objetivos").update({"ativo": False}).eq("id", objetivo_id)
+    return _aplicar_filtro_dono(q).execute()
 
 
 
@@ -16984,86 +11581,20 @@ def obter_dashboard_periodo(data_inicio: str, data_fim: str) -> dict:
 
 
     params = {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         "p_data_inicio": str(data_inicio),
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         "p_data_fim": str(data_fim),
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    subchave = f"{_visao_cache_key()}|{params['p_data_inicio']}|{params['p_data_fim']}"
+    cached = obter_cache("dashboard_periodo", subchave=subchave)
+    if isinstance(cached, dict):
+        import copy as _cp
+        return _cp.deepcopy(cached)
     resp = supabase.rpc("get_dashboard_periodo", params).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return resp.data or {}
+    dados = resp.data or {}
+    if isinstance(dados, dict) and dados:
+        import copy as _cp
+        salvar_cache("dashboard_periodo", _cp.deepcopy(dados), subchave=subchave, ttl=TTL_DADOS_VOLATEIS)
+    return dados
 
 
 
@@ -18535,214 +13066,34 @@ def obter_frequencia_gastos(
 
 
 
-def obter_resumo_contas() -> dict:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def obter_resumo_contas(forcar_atualizacao: bool = False) -> dict:
     """Chama 'get_resumo_contas'. Retorna {saldo_total_atual, saldo_total_previsto, contas:[...]}"""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    subchave = _visao_cache_key()
+    if not forcar_atualizacao:
+        cached = obter_cache("resumo_contas", subchave=subchave)
+        if isinstance(cached, dict):
+            return dict(cached)
     resp = supabase.rpc("get_resumo_contas", {}).execute()
+    dados = resp.data or {"saldo_total_atual": 0, "saldo_total_previsto": 0, "contas": []}
+    if isinstance(dados, dict):
+        salvar_cache("resumo_contas", dict(dados), subchave=subchave, ttl=TTL_RESUMO_POTES)
+    return dados
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-    return resp.data or {"saldo_total_atual": 0, "saldo_total_previsto": 0, "contas": []}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def obter_resumo_cartoes(mes: int = None, ano: int = None) -> dict:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def obter_resumo_cartoes(mes: int = None, ano: int = None, forcar_atualizacao: bool = False) -> dict:
     """Chama 'get_resumo_cartoes'. Retorna {total_limite, total_disponivel, total_faturas, cartoes:[...]}"""
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    subchave = f"{_visao_cache_key()}|{mes or ''}|{ano or ''}"
+    if not forcar_atualizacao:
+        cached = obter_cache("resumo_cartoes", subchave=subchave)
+        if isinstance(cached, dict):
+            import copy as _cp
+            return _cp.deepcopy(cached)
 
     params: dict = {}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     if mes:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         params["p_mes"] = mes
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     if ano:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         params["p_ano"] = ano
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     resp = supabase.rpc("get_resumo_cartoes", params).execute()
 
     data = resp.data or {"total_limite": 0, "total_disponivel": 0, "total_faturas": 0, "cartoes": []}
@@ -18779,6 +13130,9 @@ def obter_resumo_cartoes(mes: int = None, ano: int = None) -> dict:
             enriquecidos.append(_normalizar_campos_cartao_dict(item))
         data = {**data, "cartoes": enriquecidos}
 
+    if isinstance(data, dict):
+        import copy as _cp
+        salvar_cache("resumo_cartoes", _cp.deepcopy(data), subchave=subchave, ttl=TTL_RESUMO_POTES)
     return data
 
 
@@ -20316,85 +14670,20 @@ def obter_lista_contas_resumo(
 
 
     if data_fim:
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
         params["p_data_fim"] = str(data_fim)[:10]
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+    subchave = f"{_visao_cache_key()}|{params.get('p_data_inicio', '')}|{params.get('p_data_fim', '')}"
+    cached = obter_cache("lista_contas_resumo", subchave=subchave)
+    if isinstance(cached, dict):
+        import copy as _cp
+        return _cp.deepcopy(cached)
 
     resp = supabase.rpc("get_lista_contas_resumo", params).execute()
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     if isinstance(resp.data, dict):
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        return {**vazio, **resp.data}
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        res = {**vazio, **resp.data}
+        import copy as _cp
+        salvar_cache("lista_contas_resumo", _cp.deepcopy(res), subchave=subchave, ttl=TTL_RESUMO_POTES)
+        return res
     return vazio
 
 
@@ -21889,7 +16178,7 @@ def obter_relatorio_cartao(
 
 
 
-        print(f"[SupabaseClient] Erro ao chamar get_relatorio_cartao: {ex}")
+        print(f"[SupabaseClient] Erro ao chamar get_relatorio_cartao: {_sec.sanitizar_mensagem_log(ex)}")
 
 
 
@@ -22503,15 +16792,9 @@ def obter_relatorio_cartao(
                     mapa_potes[str(pt["id"])] = pt
         except Exception:
             pass
-    if not mapa_potes:
-        mapa_potes = {
-            "2df4dd2f-4353-42cc-a5c9-8983085a5301": {"nome": "Contas Fixas", "cor": "#007AFF"},
-            "da6e1d2b-c611-481d-b48d-065cc5d584b4": {"nome": "Dia a Dia", "cor": "#FF69B4"},
-            "986da9e8-3042-4562-b1df-c1f5cf0138b9": {"nome": "Metas", "cor": "#800080"},
-            "c82b0736-fb01-419f-8155-923ebfec82b2": {"nome": "Prazeres", "cor": "#FF7A00"},
-            "1f1f7449-d985-4c2a-b807-0570a5526614": {"nome": "Evolução", "cor": "#FFD60A"},
-            "34a47be1-9879-46bd-96b1-4082703bf388": {"nome": "Liberdade", "cor": "#6C5CE7"},
-        }
+    from core.potes import POTES_PADRAO
+    mapa_por_pos = {int(p["posicao"]): p for p in POTES_PADRAO}
+    mapa_por_nome = {str(p["nome"]).strip().lower(): p for p in POTES_PADRAO}
 
     for it in lancs_cartao:
         if not isinstance(it, dict):
@@ -22520,6 +16803,13 @@ def obter_relatorio_cartao(
         if pid and not it.get("pote_nome") and pid in mapa_potes:
             it["pote_nome"] = mapa_potes[pid].get("nome")
             it["pote_cor"] = mapa_potes[pid].get("cor")
+        elif not it.get("pote_nome"):
+            pos = it.get("pote_posicao")
+            regra_raw = str(it.get("regra") or "").strip().lower()
+            p_fb = mapa_por_pos.get(int(pos)) if isinstance(pos, int) else mapa_por_nome.get(regra_raw)
+            if p_fb:
+                it["pote_nome"] = p_fb.get("nome")
+                it["pote_cor"] = p_fb.get("cor")
 
     return d
 
@@ -22813,7 +17103,7 @@ def listar_potes(
 
 
 
-        resp = supabase.table("potes").select("*").order("posicao").execute()
+        resp = _aplicar_filtro_dono(supabase.table("potes").select("*").order("posicao")).execute()
 
 
 
@@ -22825,7 +17115,7 @@ def listar_potes(
 
 
 
-            resp = supabase.table("potes").select("*").order("posicao").execute()
+            resp = _aplicar_filtro_dono(supabase.table("potes").select("*").order("posicao")).execute()
 
 
 
@@ -23241,22 +17531,12 @@ def salvar_config_caixa_livre_mes(
 
 
 
-    except Exception:
-
-
-
-        pass
-
-
-
+    except Exception as ex:
+        invalidar_cache("caixa_livre_config")
+        _log_aviso("[Supabase] Erro ao salvar config caixa livre", ex)
+        raise RuntimeError(_sec.mensagem_erro_amigavel(ex, "Não foi possível salvar a configuração do mês.")) from ex
     invalidar_cache("caixa_livre_config")
-
-
-
     salvar_cache("caixa_livre_config", res, subchave=sub_k, ttl=TTL_CADASTROS_BASE)
-
-
-
     return res
 
 
@@ -23296,7 +17576,10 @@ def salvar_config_dinamica_potes_mes(
         if isinstance(resp.data, dict):
             res.update(resp.data)
     except Exception as ex:
-        print(f"[Supabase] Aviso ao salvar config dinamica potes ({m}/{a}): {ex}")
+        invalidar_cache("caixa_livre_config")
+        invalidar_cache("potes_resumo")
+        _log_aviso(f"[Supabase] Erro ao salvar config dinamica potes ({m}/{a})", ex)
+        raise RuntimeError(_sec.mensagem_erro_amigavel(ex, "Não foi possível salvar a configuração dos potes.")) from ex
 
     invalidar_cache("caixa_livre_config")
     invalidar_cache("potes_resumo")
@@ -23624,199 +17907,68 @@ def registrar_distribuicao_receita(lancamento_id: str, itens: list[dict]) -> int
 
 
 
-def obter_resumo_potes(data_inicio: str, data_fim: str, forcar_atualizacao: bool = False, piso_custos_fixos: float = 1150.00) -> dict:
-
-
-
-    """
-
-
-
-    Chama 'get_potes_resumo' com cache de curta duração em RAM (120s) para evitar UI blocking.
-
-
-
-    Aplica a arquitetura unificada com piso de custos fixos e conexão com Caixa Livre.
-
-
-
-    Garante fallback para os 6 potes do usuário caso a RPC falhe ou o mês seja futuro sem lançamentos.
-
-
-
-    """
-
-
-
-    chave_p = f"{data_inicio}_{data_fim}_{float(piso_custos_fixos)}"
-
-
-
+def obter_resumo_potes(
+    data_inicio: str,
+    data_fim: str,
+    forcar_atualizacao: bool = False,
+    piso_custos_fixos: float = 1150.00,
+) -> dict:
+    """Resumo mensal dos 6 Potes via RPC canônica get_potes_resumo (Regra 7.1 anti-cache poisoning)."""
+    piso_val = _validar_valor_payload(piso_custos_fixos, permitir_zero=True, permitir_negativo=False, nome_campo="Piso custos fixos")
+    chave_p = f"{_visao_cache_key()}|{data_inicio}_{data_fim}_{piso_val}"
     if not forcar_atualizacao:
-
-
-
         cached = obter_cache("potes_resumo", subchave=chave_p)
-
-
-
         if cached is not None:
-
-
-
             return dict(cached)
 
-
-
-
-
-
-
     padrao = {"renda": 0, "total_gasto": 0, "saldo": 0,
-
-
-
               "percentual_renda_usado": 0, "potes": [],
-
-
-
               "sem_pote": {"qtd": 0, "total": 0}}
-
-
-
+    rpc_ok = False
     try:
-
-
-
         resp = supabase.rpc(
-
-
-
             "get_potes_resumo",
-
-
-
-            {"p_data_inicio": data_inicio, "p_data_fim": data_fim, "p_piso_fixos": float(piso_custos_fixos)},
-
-
-
+            {"p_data_inicio": data_inicio, "p_data_fim": data_fim, "p_piso_fixos": piso_val},
         ).execute()
-
-
-
-        dados = resp.data or padrao
-
-
-
+        if resp and resp.data:
+            dados = resp.data
+            rpc_ok = True
+        else:
+            dados = padrao
     except Exception:
-
-
-
         try:
-
-
-
             resp = supabase.rpc(
-
-
-
                 "get_potes_resumo",
-
-
-
                 {"p_data_inicio": data_inicio, "p_data_fim": data_fim},
-
-
-
             ).execute()
-
-
-
-            dados = resp.data or padrao
-
-
-
-        except Exception:
-
-
-
+            if resp and resp.data:
+                dados = resp.data
+                rpc_ok = True
+            else:
+                dados = padrao
+        except Exception as ex_rpc:
+            _log_aviso("[SupabaseClient] Falha em get_potes_resumo (cache não gravado)", ex_rpc)
             dados = padrao
 
-
-
-
-
-
-
     if not dados.get("potes"):
-
-
-
         try:
-
-
-
             from datetime import date as _dt_d
-
-
-
             d_obj = _dt_d.fromisoformat(str(data_inicio)[:10])
-
-
-
             m_ref, a_ref = d_obj.month, d_obj.year
-
-
-
         except Exception:
-
-
-
             m_ref, a_ref = None, None
-
-
-
         try:
-
-
-
             potes_lista = listar_potes(forcar_atualizacao=forcar_atualizacao, mes=m_ref, ano=a_ref)
-
-
-
         except Exception:
-
-
-
             potes_lista = []
-
-
-
         if isinstance(dados, dict):
-
-
-
             dados["potes"] = potes_lista or []
-
-
-
             dados["mes_ref"] = m_ref
-
-
-
             dados["ano_ref"] = a_ref
 
-
-
-
-
-
-
-    if isinstance(dados, dict) and dados.get("potes"):
+    # Regra 7.1 (Anti-Cache Poisoning): NUNCA gravar fallback zerado em cache se a RPC falhou.
+    if rpc_ok and isinstance(dados, dict) and dados.get("potes"):
         salvar_cache("potes_resumo", dados, subchave=chave_p, ttl=TTL_RESUMO_POTES)
-
-
-
     return dados
 
 
@@ -23830,38 +17982,12 @@ def obter_resumo_potes(data_inicio: str, data_fim: str, forcar_atualizacao: bool
 
 
 def _tratar_erro_caixinha(ex: Exception) -> str:
-
-
-
-    """Retorna mensagem amigável caso a tabela ou RPC ainda não tenham sido migradas no Supabase."""
-
-
-
-    err_str = str(ex)
-
-
-
-    if "public.caixinhas_teto" in err_str or "PGRST205" in err_str or "schema cache" in err_str:
-
-
-
-        return (
-
-
-
-            "A tabela 'caixinhas_teto' ainda não foi criada no banco de dados do Supabase. "
-
-
-
-            "Por favor, execute o script SQL da migração '016_create_caixinhas_teto.sql' no painel do Supabase (SQL Editor)."
-
-
-
-        )
-
-
-
-    return err_str
+    """Retorna mensagem amigável sanitizada para UI sem expor tabelas, migrations ou SQL."""
+    _log_aviso("[SupabaseClient] Erro em operação DemBox", ex)
+    err_str = str(ex or "")
+    if "PGRST205" in err_str or "schema cache" in err_str:
+        return "Recurso de DemBoxes temporariamente indisponível. Tente novamente em instantes."
+    return _sec.mensagem_erro_amigavel(ex, "Não foi possível concluir a operação no DemBox.")
 
 
 
@@ -23945,7 +18071,7 @@ def recalcular_saldo_caixinha(caixinha_id: str) -> dict:
 
 
 
-        c_resp = supabase.table("caixinhas_teto").select("*").eq("id", cid).maybe_single().execute()
+        c_resp = _aplicar_filtro_dono(supabase.table("caixinhas_teto").select("*").eq("id", cid)).maybe_single().execute()
 
 
 
@@ -23975,13 +18101,12 @@ def recalcular_saldo_caixinha(caixinha_id: str) -> dict:
 
         # Soma das injeções e ajustes (ajustes podem ser positivos ou negativos)
         try:
-            mov_resp = (
+            mov_resp = _aplicar_filtro_dono(
                 supabase.table("caixinhas_teto_movimentacoes")
                 .select("tipo, valor")
                 .eq("caixinha_id", cid)
                 .in_("tipo", ["injecao", "ajuste", "deducao"])
-                .execute()
-            )
+            ).execute()
             injecoes = 0.0
             deducoes = 0.0
             for m in (mov_resp.data or []):
@@ -23999,13 +18124,12 @@ def recalcular_saldo_caixinha(caixinha_id: str) -> dict:
 
         # Separa estritamente despesas PAGAS (valor_consumido) vs PENDENTES (valor_previsto)
         try:
-            lanc_resp = (
+            lanc_resp = _aplicar_filtro_dono(
                 supabase.table("lancamentos")
                 .select("valor, subtipo, status")
                 .eq("caixinha_id", cid)
                 .eq("tipo", "Despesa")
-                .execute()
-            )
+            ).execute()
             itens_lanc = lanc_resp.data or []
             despesas_pagas = sum(
                 float(it.get("valor", 0) or 0)
@@ -24034,16 +18158,18 @@ def recalcular_saldo_caixinha(caixinha_id: str) -> dict:
         )
 
         try:
-            supabase.table("caixinhas_teto").update(
-                {
-                    "saldo_atual": saldo_novo,
-                    "valor_abatido": valor_consumido,
-                    "valor_previsto": valor_previsto,
-                }
-            ).eq("id", cid).execute()
+            _aplicar_filtro_dono(
+                supabase.table("caixinhas_teto").update(
+                    {
+                        "saldo_atual": saldo_novo,
+                        "valor_abatido": valor_consumido,
+                        "valor_previsto": valor_previsto,
+                    }
+                ).eq("id", cid)
+            ).execute()
         except Exception:
             try:
-                supabase.table("caixinhas_teto").update({"saldo_atual": saldo_novo}).eq("id", cid).execute()
+                _aplicar_filtro_dono(supabase.table("caixinhas_teto").update({"saldo_atual": saldo_novo}).eq("id", cid)).execute()
             except Exception:
                 pass
 
@@ -24069,7 +18195,7 @@ def recalcular_saldo_caixinha(caixinha_id: str) -> dict:
 
 
 
-        print(f"[SupabaseClient] Erro ao recalcular saldo da caixinha: {ex}")
+        print(f"[SupabaseClient] Erro ao recalcular saldo da caixinha: {_sec.sanitizar_mensagem_log(ex)}")
 
 
 
@@ -24097,16 +18223,10 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
 
 
 
-    subchave = f"{data_inicio}_{data_fim}" if (data_inicio or data_fim) else "padrao"
+    subchave = f"{_visao_cache_key()}|{data_inicio}_{data_fim}" if (data_inicio or data_fim) else f"{_visao_cache_key()}|padrao"
     if not forcar_atualizacao:
         cached = obter_cache("caixinhas", subchave=subchave)
-
-
-
         if cached is not None:
-
-
-
             return list(cached)
 
 
@@ -24119,31 +18239,12 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
 
 
 
-        resp = (
-
-
-
+        resp = _aplicar_filtro_dono(
             supabase.table("caixinhas_teto")
-
-
-
             .select("*, categorias(nome, icone, cor), subcategorias(nome), potes(id, nome, percentual, cor), contas(id, nome, cor, icone)")
-
-
-
             .eq("ativo", True)
-
-
-
             .order("criado_em")
-
-
-
-            .execute()
-
-
-
-        )
+        ).execute()
 
 
 
@@ -24163,31 +18264,12 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
 
 
 
-            resp = (
-
-
-
+            resp = _aplicar_filtro_dono(
                 supabase.table("caixinhas_teto")
-
-
-
                 .select("*, categorias(nome, icone, cor)")
-
-
-
                 .eq("ativo", True)
-
-
-
                 .order("criado_em")
-
-
-
-                .execute()
-
-
-
-            )
+            ).execute()
 
 
 
@@ -24203,7 +18285,7 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
 
 
 
-            print(f"[SupabaseClient] {msg_erro}")
+            print(f"[SupabaseClient] {_sec.sanitizar_mensagem_log(msg_erro)}")
 
 
 
@@ -24275,9 +18357,11 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
 
 
             if cids:
-                # Tenta consumir a RPC canônica get_resumo_demboxes_periodo (Migration 041)
-                rpc_por_id: dict[str, dict] = {}
-                if data_inicio and data_fim:
+                # Executa as 4 sub-consultas independentes de DemBoxes em paralelo preservando ContextVar
+                def _q_rpc_demboxes():
+                    if not (data_inicio and data_fim):
+                        return {}
+                    rpc_out: dict[str, dict] = {}
                     try:
                         rpc_resp = supabase.rpc(
                             "get_resumo_demboxes_periodo",
@@ -24297,25 +18381,68 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
                             if isinstance(r_item, dict):
                                 r_cid = r_item.get("caixinha_id") or r_item.get("id")
                                 if r_cid:
-                                    rpc_por_id[str(r_cid)] = r_item
+                                    rpc_out[str(r_cid)] = r_item
                     except Exception:
-                        rpc_por_id = {}
+                        return {}
+                    return rpc_out
 
-                l_query = (
-                    supabase.table("lancamentos")
-                    .select("caixinha_id, valor, subtipo, status")
-                    .in_("caixinha_id", cids)
-                    .eq("tipo", "Despesa")
+                def _q_despesas_cx():
+                    l_query = _aplicar_filtro_dono(
+                        supabase.table("lancamentos")
+                        .select("caixinha_id, valor, subtipo, status")
+                        .in_("caixinha_id", cids)
+                        .eq("tipo", "Despesa")
+                    )
+                    if data_inicio:
+                        l_query = l_query.gte("data", str(data_inicio)[:10])
+                    if data_fim:
+                        l_query = l_query.lte("data", str(data_fim)[:10])
+                    return (l_query.execute().data) or []
+
+                def _q_prov_cx():
+                    prov_query = _aplicar_filtro_dono(
+                        supabase.table("lancamentos")
+                        .select(
+                            "id, caixinha_id, valor, subtipo, status, data, data_vencimento, tipo, "
+                            "conta_id, destino_id, descricao, recorrente_id, serie_id, "
+                            "tipo_recorrencia, abater_ao_confirmar, parcela_atual, total_parcelas"
+                        )
+                        .in_("caixinha_id", cids)
+                        .eq("subtipo", "Provisionamento")
+                        .order("criado_em", desc=True)
+                    )
+                    if data_inicio:
+                        prov_query = prov_query.gte("data", str(data_inicio)[:10])
+                    if data_fim:
+                        prov_query = prov_query.lte("data", str(data_fim)[:10])
+                    return (prov_query.execute().data) or []
+
+                def _q_movs_cx():
+                    try:
+                        return (
+                            _aplicar_filtro_dono(
+                                supabase.table("caixinhas_teto_movimentacoes")
+                                .select("caixinha_id, tipo, valor, data, lancamento_id")
+                                .in_("caixinha_id", cids)
+                            ).execute().data
+                        ) or []
+                    except Exception:
+                        return []
+
+                par_cx = _executar_paralelo_sessao(
+                    {
+                        "rpc": _q_rpc_demboxes,
+                        "despesas": _q_despesas_cx,
+                        "prov": _q_prov_cx,
+                        "movs": _q_movs_cx,
+                    },
+                    max_workers=4,
                 )
-                if data_inicio:
-                    l_query = l_query.gte("data", str(data_inicio)[:10])
-                if data_fim:
-                    l_query = l_query.lte("data", str(data_fim)[:10])
-                l_resp = l_query.execute()
+                rpc_por_id: dict[str, dict] = par_cx.get("rpc") if isinstance(par_cx.get("rpc"), dict) else {}
 
                 despesas_pagas_por_caixinha: dict[str, float] = {}
                 despesas_previstas_por_caixinha: dict[str, float] = {}
-                for l_item in (l_resp.data or []):
+                for l_item in (par_cx.get("despesas") or []):
                     cid_it = str(l_item.get("caixinha_id"))
                     subt = str(l_item.get("subtipo") or "").lower()
                     if subt != "provisionamento":
@@ -24326,138 +18453,48 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
                         else:
                             despesas_pagas_por_caixinha[cid_it] = despesas_pagas_por_caixinha.get(cid_it, 0.0) + val_l
 
-
-
-
-
-
-
-                # Busca lançamentos de provisionamento das caixinhas
-
-
-
-                prov_query = (
-                    supabase.table("lancamentos")
-                    .select(
-                        "id, caixinha_id, valor, subtipo, status, data, data_vencimento, tipo, "
-                        "conta_id, destino_id, descricao, recorrente_id, serie_id, "
-                        "tipo_recorrencia, abater_ao_confirmar, parcela_atual, total_parcelas"
-                    )
-                    .in_("caixinha_id", cids)
-                    .eq("subtipo", "Provisionamento")
-                    .order("criado_em", desc=True)
-                )
-                if data_inicio:
-                    prov_query = prov_query.gte("data", str(data_inicio)[:10])
-                if data_fim:
-                    prov_query = prov_query.lte("data", str(data_fim)[:10])
-                prov_resp = prov_query.execute()
-
-
-
                 provisao_por_caixinha: dict[str, dict] = {}
-
-
-
-                # Ordena por data crescente para priorizar a provisão pendente do ciclo atual/mais próximo
-
-
-
-                itens_prov = sorted(prov_resp.data or [], key=lambda x: str(x.get("data") or ""))
-
-
-
+                itens_prov = sorted(par_cx.get("prov") or [], key=lambda x: str(x.get("data") or ""))
                 for p_item in itens_prov:
-
-
-
                     cid_p = str(p_item.get("caixinha_id"))
-
-
-
                     if cid_p not in provisao_por_caixinha:
-
-
-
                         provisao_por_caixinha[cid_p] = p_item
-
-
-
                     elif provisao_por_caixinha[cid_p].get("status") != "Pendente" and p_item.get("status") == "Pendente":
-
-
-
                         provisao_por_caixinha[cid_p] = p_item
-
-
-
-
-
-
 
                 # Mapa de contas para enriquecer origem e destino
-
-
-
                 try:
-
-
-
                     contas_todas = listar_contas()
-
-
-
                     mapa_contas = {str(cta.get("id")): cta for cta in contas_todas if cta.get("id")}
-
-
-
                 except Exception:
-
-
-
                     mapa_contas = {}
-
-
-
-
-
-
 
                 # Busca movimentações acumuladas históricas (essencial para o modo Dívida / Quitação, Raio-X e reconciliações)
                 injecoes_acum: dict[str, float] = {}
                 deducoes_acum: dict[str, float] = {}
                 ajustes_periodo: dict[str, float] = {}
                 deducoes_avulsas_periodo: dict[str, float] = {}
-                try:
-                    mov_all = (
-                        supabase.table("caixinhas_teto_movimentacoes")
-                        .select("caixinha_id, tipo, valor, data, lancamento_id")
-                        .in_("caixinha_id", cids)
-                        .execute()
-                    )
-                    di_str = str(data_inicio)[:10] if data_inicio else None
-                    df_str = str(data_fim)[:10] if data_fim else None
-                    for m_it in (mov_all.data or []):
-                        m_cid = str(m_it.get("caixinha_id"))
-                        m_val = float(m_it.get("valor", 0) or 0)
-                        m_tp = str(m_it.get("tipo") or "").lower()
-                        m_dt = str(m_it.get("data") or "")[:10]
-                        m_lid = m_it.get("lancamento_id")
-                        no_periodo = True
-                        if di_str and m_dt and m_dt < di_str:
-                            no_periodo = False
-                        if df_str and m_dt and m_dt > df_str:
-                            no_periodo = False
-                        if m_tp in ("injecao", "ajuste"):
-                            injecoes_acum[m_cid] = injecoes_acum.get(m_cid, 0.0) + m_val
-                            if m_tp == "ajuste" and no_periodo:
-                                ajustes_periodo[m_cid] = ajustes_periodo.get(m_cid, 0.0) + m_val
-                        elif m_tp == "deducao":
-                            deducoes_acum[m_cid] = deducoes_acum.get(m_cid, 0.0) + m_val
-                            if not m_lid and no_periodo:
-                                deducoes_avulsas_periodo[m_cid] = deducoes_avulsas_periodo.get(m_cid, 0.0) + m_val
-                except Exception:
-                    pass
+                di_str = str(data_inicio)[:10] if data_inicio else None
+                df_str = str(data_fim)[:10] if data_fim else None
+                for m_it in (par_cx.get("movs") or []):
+                    m_cid = str(m_it.get("caixinha_id"))
+                    m_val = float(m_it.get("valor", 0) or 0)
+                    m_tp = str(m_it.get("tipo") or "").lower()
+                    m_dt = str(m_it.get("data") or "")[:10]
+                    m_lid = m_it.get("lancamento_id")
+                    no_periodo = True
+                    if di_str and m_dt and m_dt < di_str:
+                        no_periodo = False
+                    if df_str and m_dt and m_dt > df_str:
+                        no_periodo = False
+                    if m_tp in ("injecao", "ajuste"):
+                        injecoes_acum[m_cid] = injecoes_acum.get(m_cid, 0.0) + m_val
+                        if m_tp == "ajuste" and no_periodo:
+                            ajustes_periodo[m_cid] = ajustes_periodo.get(m_cid, 0.0) + m_val
+                    elif m_tp == "deducao":
+                        deducoes_acum[m_cid] = deducoes_acum.get(m_cid, 0.0) + m_val
+                        if not m_lid and no_periodo:
+                            deducoes_avulsas_periodo[m_cid] = deducoes_avulsas_periodo.get(m_cid, 0.0) + m_val
 
                 for c in dados:
                     cid_c = str(c.get("id"))
@@ -24652,7 +18689,7 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
 
 
 
-            print(f"[SupabaseClient] Aviso ao calcular despesas vinculadas das caixinhas: {ex_calc}")
+            print(f"[SupabaseClient] Aviso ao calcular despesas vinculadas das caixinhas: {_sec.sanitizar_mensagem_log(ex_calc)}")
 
 
 
@@ -24678,134 +18715,31 @@ def listar_caixinhas(forcar_atualizacao: bool = False, data_inicio: str | None =
 
 
 def obter_caixinha(caixinha_id: str) -> dict | None:
-
-
-
-    """Busca uma caixinha específica pelo ID com seus vínculos."""
-
-
-
+    """Busca uma caixinha específica pelo ID com seus vínculos (Anti-IDOR)."""
     if not caixinha_id:
-
-
-
         return None
-
-
-
     try:
-
-
-
-        resp = (
-
-
-
+        q = (
             supabase.table("caixinhas_teto")
-
-
-
             .select("*, categorias(nome, icone, cor), subcategorias(nome), potes(id, nome, percentual, cor), contas(id, nome, cor, icone)")
-
-
-
             .eq("id", str(caixinha_id))
-
-
-
-            .maybe_single()
-
-
-
-            .execute()
-
-
-
         )
-
-
-
+        resp = _aplicar_filtro_dono(q).maybe_single().execute()
         if resp and resp.data:
-
-
-
             return resp.data
-
-
-
     except Exception:
-
-
-
         try:
-
-
-
-            resp = (
-
-
-
+            q2 = (
                 supabase.table("caixinhas_teto")
-
-
-
                 .select("*, categorias(nome, icone, cor)")
-
-
-
                 .eq("id", str(caixinha_id))
-
-
-
-                .maybe_single()
-
-
-
-                .execute()
-
-
-
             )
-
-
-
+            resp = _aplicar_filtro_dono(q2).maybe_single().execute()
             if resp and resp.data:
-
-
-
                 return resp.data
-
-
-
         except Exception:
-
-
-
             pass
-
-
-
-    for c in listar_caixinhas():
-
-
-
-        if str(c.get("id")) == str(caixinha_id):
-
-
-
-            return c
-
-
-
     return None
-
-
-
-
-
-
-
-
 
 
 
@@ -25040,11 +18974,7 @@ def _sincronizar_lancamento_provisao(caixinha_id: str, payload: dict) -> None:
 
 
 
-        user = usuario_atual()
-
-
-
-        user_id = user.id if user else payload.get("user_id")
+        user_id = _exigir_user_id()
 
 
 
@@ -25160,19 +19090,12 @@ def _sincronizar_lancamento_provisao(caixinha_id: str, payload: dict) -> None:
 
 
 
-        resp = (
-
+        resp = _aplicar_filtro_dono(
             supabase.table("lancamentos")
-
             .select("id, status, tipo")
-
             .eq("caixinha_id", cid)
-
             .ilike("subtipo", "%provisionamento%")
-
-            .execute()
-
-        )
+        ).execute()
 
 
 
@@ -25192,7 +19115,7 @@ def _sincronizar_lancamento_provisao(caixinha_id: str, payload: dict) -> None:
 
 
 
-            supabase.table("lancamentos").update(dados_base).eq("id", pendente["id"]).execute()
+            _aplicar_filtro_dono(supabase.table("lancamentos").update(dados_base).eq("id", pendente["id"])).execute()
 
 
 
@@ -25252,7 +19175,7 @@ def _sincronizar_lancamento_provisao(caixinha_id: str, payload: dict) -> None:
 
 
 
-        print(f"[SupabaseClient] Aviso ao sincronizar provisão da caixinha: {ex_sync}")
+        print(f"[SupabaseClient] Aviso ao sincronizar provisão da caixinha: {_sec.sanitizar_mensagem_log(ex_sync)}")
 
 
 
@@ -25380,7 +19303,7 @@ def atualizar_caixinha(caixinha_id: str, dados: dict) -> dict:
 
 
 
-            print(f"[SupabaseClient] Aviso ao registrar ajuste de saldo: {ex_mov}")
+            print(f"[SupabaseClient] Aviso ao registrar ajuste de saldo: {_sec.sanitizar_mensagem_log(ex_mov)}")
 
 
 
@@ -25392,7 +19315,7 @@ def atualizar_caixinha(caixinha_id: str, dados: dict) -> dict:
 
 
 
-        resp = supabase.table("caixinhas_teto").update(payload).eq("id", str(caixinha_id)).execute()
+        resp = _aplicar_filtro_dono(supabase.table("caixinhas_teto").update(_sanitizar_payload_update(payload)).eq("id", str(caixinha_id))).execute()
 
 
 
@@ -25470,13 +19393,11 @@ def pagar_provisao_caixinha(
         if not lid_busca and cid:
             # Verifica se o 1º argumento já é o lancamento_id de uma provisão
             try:
-                l_chk = (
+                l_chk = _aplicar_filtro_dono(
                     supabase.table("lancamentos")
                     .select("id, caixinha_id, valor, data, conta_id, pote_id, tipo, destino_id, subtipo")
                     .eq("id", cid)
-                    .maybe_single()
-                    .execute()
-                )
+                ).maybe_single().execute()
                 if l_chk and l_chk.data and str(l_chk.data.get("subtipo") or "").strip().lower() == "provisionamento":
                     lanc = l_chk.data
                     cid = str(lanc.get("caixinha_id")) if lanc.get("caixinha_id") else None
@@ -25484,13 +19405,11 @@ def pagar_provisao_caixinha(
                 pass
 
         if lid_busca and not lanc:
-            l_id_resp = (
+            l_id_resp = _aplicar_filtro_dono(
                 supabase.table("lancamentos")
                 .select("id, caixinha_id, valor, data, conta_id, pote_id, tipo, destino_id")
                 .eq("id", lid_busca)
-                .maybe_single()
-                .execute()
-            )
+            ).maybe_single().execute()
             if l_id_resp and l_id_resp.data:
                 lanc = l_id_resp.data
                 cid = str(lanc.get("caixinha_id")) if lanc.get("caixinha_id") else cid
@@ -25504,13 +19423,13 @@ def pagar_provisao_caixinha(
                 upd_cx["pote_id"] = str(pote_id)
             if upd_cx:
                 try:
-                    supabase.table("caixinhas_teto").update(upd_cx).eq("id", cid).execute()
+                    _aplicar_filtro_dono(supabase.table("caixinhas_teto").update(upd_cx).eq("id", cid)).execute()
                 except Exception:
                     pass
 
         # 2. Se ainda não encontrou lanc, busca o lançamento de provisionamento pendente mais próximo da caixinha
         if not lanc and cid:
-            l_resp = (
+            l_resp = _aplicar_filtro_dono(
                 supabase.table("lancamentos")
                 .select("id, caixinha_id, valor, data, conta_id, pote_id, tipo, destino_id")
                 .eq("caixinha_id", cid)
@@ -25518,8 +19437,7 @@ def pagar_provisao_caixinha(
                 .eq("status", "Pendente")
                 .order("data", desc=False)
                 .limit(1)
-                .execute()
-            )
+            ).execute()
             lanc = l_resp.data[0] if l_resp and l_resp.data else None
 
         if lanc:
@@ -25589,9 +19507,7 @@ def agendar_provisao_divida(
     from core.dembox_divida import validar_vinculo_provisao_divida
 
     validar_vinculo_provisao_divida({"caixinha_id": caixinha_id, "conta_id": conta_id})
-    val = round(float(valor or 0.0), 2)
-    if val <= 0:
-        raise ValueError("Informe um valor maior que zero.")
+    val = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor da provisão")
 
     params = {
         "p_caixinha_id": str(caixinha_id),
@@ -25624,8 +19540,8 @@ def recalcular_provisoes_divida(caixinha_id: str) -> dict:
         resp = supabase.rpc("fn_recalcular_provisoes_divida", {"p_caixinha_id": str(caixinha_id)}).execute()
         res = resp.data if isinstance(resp.data, dict) else {"sucesso": True}
     except Exception as ex:
-        print(f"[SupabaseClient] Aviso ao recalcular provisões de dívida: {ex}")
-        return {"sucesso": False, "erro": str(ex)}
+        _log_aviso("[SupabaseClient] Aviso ao recalcular provisões de dívida", ex)
+        return {"sucesso": False, "erro": _sec.mensagem_erro_amigavel(ex)}
     for _k in ("caixinhas", "resumo_caixinhas", "lancamentos", "potes_resumo", "dashboard", "calendario"):
         invalidar_cache(_k)
     return res
@@ -25676,13 +19592,11 @@ def editar_provisao_divida(
     if not lid:
         raise ValueError("Lançamento de provisão não identificado.")
 
-    l_resp = (
+    l_resp = _aplicar_filtro_dono(
         supabase.table("lancamentos")
         .select("id, caixinha_id, recorrente_id, serie_id, data, data_vencimento, valor, conta_id, status, abater_ao_confirmar")
         .eq("id", lid)
-        .maybe_single()
-        .execute()
-    )
+    ).maybe_single().execute()
     lanc = l_resp.data if l_resp else None
     if not lanc:
         raise ValueError("Provisão não encontrada.")
@@ -25712,17 +19626,18 @@ def editar_provisao_divida(
             atualizar_lancamento(lid, upd_unico)
         # Atualiza os futuros pendentes da série
         if upd_serie:
-            (
+            _aplicar_filtro_dono(
                 supabase.table("lancamentos")
                 .update(upd_serie)
                 .eq("recorrente_id", str(rec_id))
                 .eq("status", "Pendente")
                 .gt("data", dt_orig)
-                .execute()
-            )
+            ).execute()
             upd_modelo = {k: v for k, v in upd_serie.items() if k in ("valor", "conta_id", "abater_ao_confirmar", "descricao")}
             if upd_modelo:
-                supabase.table("transacoes_recorrentes").update(upd_modelo).eq("id", str(rec_id)).execute()
+                _aplicar_filtro_dono(
+                    supabase.table("transacoes_recorrentes").update(upd_modelo).eq("id", str(rec_id))
+                ).execute()
     else:
         if upd_unico:
             atualizar_lancamento(lid, upd_unico)
@@ -25750,13 +19665,11 @@ def cancelar_provisao_divida(
     if not lid:
         raise ValueError("Lançamento de provisão não identificado.")
 
-    l_resp = (
+    l_resp = _aplicar_filtro_dono(
         supabase.table("lancamentos")
         .select("id, caixinha_id, recorrente_id, serie_id, data, data_vencimento, status")
         .eq("id", lid)
-        .maybe_single()
-        .execute()
-    )
+    ).maybe_single().execute()
     lanc = l_resp.data if l_resp else None
     if not lanc:
         raise ValueError("Provisão não encontrada.")
@@ -25767,19 +19680,20 @@ def cancelar_provisao_divida(
 
     if escopo == "proximos" and rec_id:
         # Remove primeiro os futuros pendentes da série
-        (
+        _aplicar_filtro_dono(
             supabase.table("lancamentos")
             .delete()
             .eq("recorrente_id", str(rec_id))
             .eq("status", "Pendente")
             .gt("data", dt_orig)
-            .execute()
-        )
+        ).execute()
         # Desativa o modelo da série antes de excluir o atual (evita re-expansão ao estornar)
-        supabase.table("transacoes_recorrentes").update({"ativo": False}).eq("id", str(rec_id)).execute()
+        _aplicar_filtro_dono(
+            supabase.table("transacoes_recorrentes").update({"ativo": False}).eq("id", str(rec_id))
+        ).execute()
 
     # Remove o lançamento atual (dispara estorno atômico no trigger se status == 'Pago')
-    supabase.table("lancamentos").delete().eq("id", lid).execute()
+    _aplicar_filtro_dono(supabase.table("lancamentos").delete().eq("id", lid)).execute()
 
     if cid:
         recalcular_saldo_caixinha(cid)
@@ -25805,7 +19719,7 @@ def obter_cronograma_divida(caixinha_id: str) -> dict:
     if not cx:
         return {}
 
-    prov_resp = (
+    prov_resp = _aplicar_filtro_dono(
         supabase.table("lancamentos")
         .select(
             "id, valor, data, data_vencimento, data_pagamento, status, conta_id, pote_id, "
@@ -25814,15 +19728,14 @@ def obter_cronograma_divida(caixinha_id: str) -> dict:
         .eq("caixinha_id", cid)
         .eq("subtipo", "Provisionamento")
         .order("data", desc=False)
-        .execute()
-    )
+    ).execute()
     todos = list(prov_resp.data or [])
     pagas = [l for l in todos if str(l.get("status") or "").strip().lower() == "pago"]
     pendentes = [l for l in todos if str(l.get("status") or "").strip().lower() == "pendente"]
 
     valor_base = 0.0
     try:
-        rec_resp = (
+        rec_resp = _aplicar_filtro_dono(
             supabase.table("transacoes_recorrentes")
             .select("id, valor, ativo, data_inicio")
             .eq("caixinha_id", cid)
@@ -25830,8 +19743,7 @@ def obter_cronograma_divida(caixinha_id: str) -> dict:
             .order("ativo", desc=True)
             .order("criado_em", desc=True)
             .limit(1)
-            .execute()
-        )
+        ).execute()
         if rec_resp and rec_resp.data:
             valor_base = round(float(rec_resp.data[0].get("valor") or 0.0), 2)
     except Exception:
@@ -25840,13 +19752,12 @@ def obter_cronograma_divida(caixinha_id: str) -> dict:
     # Total guardado real = soma de injeções/ajustes ou provisões pagas
     total_guardado = round(sum(float(l.get("valor") or 0.0) for l in pagas), 2)
     try:
-        mov_resp = (
+        mov_resp = _aplicar_filtro_dono(
             supabase.table("caixinhas_teto_movimentacoes")
             .select("tipo, valor")
             .eq("caixinha_id", cid)
             .in_("tipo", ["injecao", "ajuste"])
-            .execute()
-        )
+        ).execute()
         if mov_resp and mov_resp.data:
             total_guardado = round(max(0.0, sum(float(m.get("valor") or 0.0) for m in mov_resp.data)), 2)
     except Exception:
@@ -25884,7 +19795,7 @@ def rebalancear_parcela_divida(
     params = {
         "p_caixinha_id": cid,
         "p_lancamento_id": str(lancamento_id) if lancamento_id else None,
-        "p_novo_valor": round(max(0.0, float(novo_valor or 0.0)), 2),
+        "p_novo_valor": _validar_valor_payload(novo_valor if novo_valor is not None else 0.0, permitir_zero=True, permitir_negativo=False, nome_campo="Novo valor da parcela"),
         "p_mes_referencia": str(mes_referencia)[:7] if mes_referencia else None,
     }
     try:
@@ -25937,7 +19848,7 @@ def redistribuir_parcelas_divida_padrao(
         raise ValueError("DemBox de dívida não identificado.")
     params = {
         "p_caixinha_id": cid,
-        "p_valor_base": round(float(valor_base), 2) if (valor_base is not None and float(valor_base) > 0) else None,
+        "p_valor_base": _validar_valor_payload(valor_base, permitir_zero=False, permitir_negativo=False, nome_campo="Valor base") if valor_base is not None else None,
     }
     try:
         resp = supabase.rpc("redistribuir_parcelas_divida_padrao", params).execute()
@@ -25953,16 +19864,17 @@ def redistribuir_parcelas_divida_padrao(
 def deletar_caixinha(caixinha_id: str) -> bool:
     """Inativa uma caixinha (soft delete) e remove provisões pendentes não pagas."""
     try:
-        resp = supabase.table("caixinhas_teto").update({"ativo": False}).eq("id", str(caixinha_id)).execute()
+        resp = _aplicar_filtro_dono(
+            supabase.table("caixinhas_teto").update({"ativo": False}).eq("id", str(caixinha_id))
+        ).execute()
         try:
-            (
+            _aplicar_filtro_dono(
                 supabase.table("lancamentos")
                 .delete()
                 .eq("caixinha_id", str(caixinha_id))
                 .eq("status", "Pendente")
                 .ilike("subtipo", "%provisionamento%")
-                .execute()
-            )
+            ).execute()
             invalidar_cache("lancamentos")
         except Exception:
             pass
@@ -25995,9 +19907,10 @@ def injetar_saldo_caixinha(
       - Se 'Pendente': cria lançamento Provisionamento Pendente (`data` e `data_vencimento`), SEM injetar saldo na
         caixinha e SEM debitar a conta bancária até que seja marcado como Pago.
     """
-    v = float(valor)
-    if v <= 0:
-        return {"erro": "Valor deve ser maior que zero"}
+    try:
+        v = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor do aporte")
+    except ValueError as ex_v:
+        return {"erro": str(ex_v)}
 
     from datetime import date
     dt_final = str(data_aporte or date.today().isoformat())[:10]
@@ -26024,7 +19937,7 @@ def injetar_saldo_caixinha(
         upd_cx["pote_id"] = str(pote_id)
     if upd_cx:
         try:
-            supabase.table("caixinhas_teto").update(upd_cx).eq("id", cid).execute()
+            _aplicar_filtro_dono(supabase.table("caixinhas_teto").update(upd_cx).eq("id", cid)).execute()
         except Exception:
             pass
 
@@ -26033,7 +19946,7 @@ def injetar_saldo_caixinha(
 
     if gerar_despesa and v > 0:
         try:
-            user = usuario_atual()
+            uid_auth = _exigir_user_id()
             dados_despesa = {
                 "tipo": "Despesa",
                 "subtipo": "Provisionamento",
@@ -26050,9 +19963,8 @@ def injetar_saldo_caixinha(
                 "subcategoria_id": subcat_id_alvo or None,
                 "abater_ao_confirmar": bool(abater_ao_confirmar),
             }
-            if user:
-                dados_despesa["user_id"] = user.id
-                dados_despesa["perfil_id"] = user.id
+            dados_despesa["user_id"] = uid_auth
+            dados_despesa["perfil_id"] = uid_auth
 
             l_ins = supabase.table("lancamentos").insert(dados_despesa).execute()
             lid = l_ins.data[0].get("id") if (l_ins and l_ins.data) else None
@@ -26083,7 +19995,7 @@ def injetar_saldo_caixinha(
                         "valor_injetado": v,
                     }
         except Exception as ex_lanc:
-            print(f"[SupabaseClient] Erro ao registrar despesa do aporte na caixinha: {ex_lanc}")
+            print(f"[SupabaseClient] Erro ao registrar despesa do aporte na caixinha: {_sec.sanitizar_mensagem_log(ex_lanc)}")
 
     if not lancamento_criado and status_lanc == "Pago":
         try:
@@ -26097,10 +20009,10 @@ def injetar_saldo_caixinha(
             novo = ant_saldo + v
             atualizar_caixinha(cid, {"saldo_atual": novo})
             try:
-                user = usuario_atual()
+                uid_fb = _exigir_user_id()
                 supabase.table("caixinhas_teto_movimentacoes").insert({
                     "caixinha_id": cid,
-                    "user_id": user.id if user else None,
+                    "user_id": uid_fb,
                     "tipo": "injecao",
                     "valor": v,
                     "saldo_anterior": ant_saldo,
@@ -26138,9 +20050,7 @@ def retirar_saldo_caixinha(
     - Aumenta o saldo da Conta Bancária de destino (lançamento Receita / Resgate DemBox, sem pote_id).
     - Não distorce despesas do mês nem os 6 Potes.
     """
-    v = round(float(valor or 0), 2)
-    if v <= 0:
-        raise ValueError("Informe um valor maior que zero para retirar.")
+    v = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor da retirada")
     if not conta_id:
         raise ValueError("Selecione a Conta Bancária de destino.")
 
@@ -26159,7 +20069,7 @@ def retirar_saldo_caixinha(
     nome_caixinha = c.get("nome", "DemBox")
     desc_final = str(descricao or f"Resgate DemBox · {nome_caixinha}").strip()
     novo_saldo = round(max(0.0, ant_saldo - v), 2)
-    user = usuario_atual()
+    uid_ret = _exigir_user_id()
 
     # 1. Credita de volta na Conta Bancária escolhida (Receita neutra de resgate, sem pote_id)
     dados_receita = {
@@ -26176,9 +20086,8 @@ def retirar_saldo_caixinha(
         "categoria_id": c.get("categoria_id") or None,
         "subcategoria_id": c.get("subcategoria_id") or None,
     }
-    if user:
-        dados_receita["user_id"] = user.id
-        dados_receita["perfil_id"] = user.id
+    dados_receita["user_id"] = uid_ret
+    dados_receita["perfil_id"] = uid_ret
 
     l_ins = supabase.table("lancamentos").insert(dados_receita).execute()
     lid = l_ins.data[0].get("id") if (l_ins and l_ins.data) else None
@@ -26186,7 +20095,7 @@ def retirar_saldo_caixinha(
     # 2. Registra movimentação negativa ('ajuste') no histórico do DemBox (Raio-X)
     mov_payload = {
         "caixinha_id": cid,
-        "user_id": user.id if user else c.get("user_id"),
+        "user_id": uid_ret,
         "tipo": "ajuste",
         "valor": -v,
         "saldo_anterior": ant_saldo,
@@ -26236,7 +20145,7 @@ def ajustar_saldo_caixinha(
     """
     from datetime import date as _date
 
-    alvo = round(float(novo_saldo or 0.0), 2)
+    alvo = _validar_valor_payload(novo_saldo if novo_saldo is not None else 0.0, permitir_zero=True, permitir_negativo=True, nome_campo="Novo saldo")
     cid = str(caixinha_id)
     c = obter_caixinha(cid)
     if not c:
@@ -26314,10 +20223,10 @@ def ajustar_saldo_caixinha(
         desc_padrao = f"Reconciliação de saldo · {nome_cx} (sem impacto bancário)"
     desc_final = desc_base or desc_padrao
 
-    user = usuario_atual()
+    uid_aj = _exigir_user_id()
     mov_payload = {
         "caixinha_id": cid,
-        "user_id": user.id if user else c.get("user_id"),
+        "user_id": uid_aj,
         "tipo": "ajuste",
         "valor": diferenca,
         "saldo_anterior": ant_saldo,
@@ -26361,7 +20270,7 @@ def desfazer_ajustes_mes_caixinha(
     if not di or not df:
         raise ValueError("Informe data_inicio e data_fim do mês.")
 
-    resp_sel = (
+    resp_sel = _aplicar_filtro_dono(
         supabase.table("caixinhas_teto_movimentacoes")
         .select("id")
         .eq("caixinha_id", cid)
@@ -26369,16 +20278,14 @@ def desfazer_ajustes_mes_caixinha(
         .is_("lancamento_id", "null")
         .gte("data", di)
         .lte("data", df)
-        .execute()
-    )
+    ).execute()
     ids_ajustes = [str(r["id"]) for r in (resp_sel.data or []) if isinstance(r, dict) and r.get("id")]
     if ids_ajustes:
-        (
+        _aplicar_filtro_dono(
             supabase.table("caixinhas_teto_movimentacoes")
             .delete()
             .in_("id", ids_ajustes)
-            .execute()
-        )
+        ).execute()
 
     recalcular_saldo_caixinha(cid)
     for chave in ("caixinhas", "resumo_caixinhas", "dashboard", "calendario"):
@@ -26413,9 +20320,7 @@ def deduzir_saldo_caixinha(
     """
     from datetime import date as _date
 
-    v = round(float(valor or 0), 2)
-    if v <= 0:
-        raise ValueError("Informe um valor maior que zero.")
+    v = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor da dedução")
 
     cid = str(caixinha_id)
     c = obter_caixinha(cid)
@@ -26430,8 +20335,7 @@ def deduzir_saldo_caixinha(
     ant_saldo = round(float(c.get("saldo_atual", 0) or 0), 2)
     novo_saldo = round(max(0.0, ant_saldo - v), 2)
 
-    user = usuario_atual()
-    uid = user.id if user else c.get("user_id")
+    uid = _exigir_user_id()
 
     dados_lanc = {
         "tipo": "Despesa",
@@ -26498,12 +20402,16 @@ def excluir_movimentacao_caixinha(
     if lancamento_id:
         lid = str(lancamento_id)
         try:
-            supabase.table("caixinhas_teto_movimentacoes").delete().eq("lancamento_id", lid).execute()
+            _aplicar_filtro_dono(
+                supabase.table("caixinhas_teto_movimentacoes").delete().eq("lancamento_id", lid)
+            ).execute()
         except Exception:
             pass
-        supabase.table("lancamentos").delete().eq("id", lid).execute()
+        _aplicar_filtro_dono(supabase.table("lancamentos").delete().eq("id", lid)).execute()
     elif mov_id:
-        supabase.table("caixinhas_teto_movimentacoes").delete().eq("id", str(mov_id)).execute()
+        _aplicar_filtro_dono(
+            supabase.table("caixinhas_teto_movimentacoes").delete().eq("id", str(mov_id))
+        ).execute()
     else:
         raise ValueError("Informe mov_id ou lancamento_id para excluir.")
 
@@ -26556,7 +20464,7 @@ def obter_resumo_caixinhas(
     data_fim: str | None = None,
 ) -> dict:
     """Calcula os KPIs consolidados de todos os DemBoxes ativos (Provisões Mensais + Quitação de Dívidas)."""
-    subchave = f"{data_inicio}_{data_fim}" if (data_inicio or data_fim) else "padrao"
+    subchave = f"{_visao_cache_key()}|{data_inicio}_{data_fim}" if (data_inicio or data_fim) else f"{_visao_cache_key()}|padrao"
     if not forcar_atualizacao:
         cached = obter_cache("resumo_caixinhas", subchave=subchave)
         if cached is not None:
@@ -26660,9 +20568,9 @@ def obter_extrato_caixinha(
 
     movs = []
     try:
-        m_q = (
+        m_q = _aplicar_filtro_dono(
             supabase.table("caixinhas_teto_movimentacoes")
-            .select("*")
+            .select(_COLS_CAIXINHA_MOVS)
             .eq("caixinha_id", cid)
         )
         if dt_ini_f:
@@ -26676,7 +20584,7 @@ def obter_extrato_caixinha(
 
     lancs = []
     try:
-        l_q = (
+        l_q = _aplicar_filtro_dono(
             supabase.table("lancamentos")
             .select("id, valor, data, descricao, subtipo, status, tipo, conta_id, categoria_id, subcategoria_id, pote_id, membro_id, forma_movimentacao, caixinha_id, criado_em")
             .eq("caixinha_id", cid)
@@ -26845,13 +20753,11 @@ def transferir_entre_demboxes(
     """Transfere saldo entre dois DemBoxes (100% neutro para Contas e 6 Potes)."""
     from datetime import date as _date
 
-    val = round(float(valor or 0), 2)
     if not origem_id or not destino_id:
         raise ValueError("Informe o DemBox de origem e o de destino.")
     if str(origem_id) == str(destino_id):
         raise ValueError("Os DemBoxes de origem e destino devem ser diferentes.")
-    if val <= 0:
-        raise ValueError("Informe um valor maior que zero para transferência.")
+    val = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor da transferência")
 
     dt_str = str(data)[:10] if data else _date.today().isoformat()
     desc = str(descricao or "Transferência entre DemBoxes").strip()
@@ -26876,8 +20782,7 @@ def transferir_entre_demboxes(
         pass
 
     # Fallback seguro em Python: 2 movimentos de ajuste (-val na origem, +val no destino)
-    user = usuario_atual()
-    uid = user.id if user else None
+    uid = _exigir_user_id()
     mov_origem = {
         "caixinha_id": str(origem_id),
         "tipo": "ajuste",
@@ -26919,13 +20824,11 @@ def transferir_saldo_mes_dembox(
     descricao: str | None = None,
 ) -> dict:
     """Move saldo de um DemBox entre meses (ex: jogar sobra p/ próximo mês ou puxar do mês anterior)."""
-    val = round(float(valor or 0), 2)
     if not caixinha_id:
         raise ValueError("Informe o DemBox.")
     if not mes_origem or not mes_destino:
         raise ValueError("Informe o mês de origem e o mês de destino.")
-    if val <= 0:
-        raise ValueError("Informe um valor maior que zero.")
+    val = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor da transferência")
 
     def _norm_data_mes(m: str) -> str:
         s = str(m).strip()[:10]
@@ -26955,8 +20858,7 @@ def transferir_saldo_mes_dembox(
         pass
 
     # Fallback seguro em Python: 2 ajustes na mesma caixinha nas datas de origem e destino
-    user = usuario_atual()
-    uid = user.id if user else None
+    uid = _exigir_user_id()
     mov_sai = {
         "caixinha_id": str(caixinha_id),
         "tipo": "ajuste",
@@ -27008,11 +20910,9 @@ def cobrir_saldo_dembox(
     """
     from datetime import date as _date
 
-    val = round(float(valor or 0), 2)
     if not caixinha_id:
         raise ValueError("Informe o DemBox a cobrir.")
-    if val <= 0:
-        raise ValueError("Informe um valor maior que zero.")
+    val = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor da cobertura")
 
     origem = str(origem_tipo or "").strip().lower()
     cx_orig_final = caixinha_origem_id or origem_caixinha_id
@@ -27084,12 +20984,11 @@ def converter_lancamento_para_dembox(lancamento_id: str, caixinha_id: str) -> di
         "cartao_id": None,
         "fatura_id": None,
     }
-    resp = (
+    resp = _aplicar_filtro_dono(
         supabase.table("lancamentos")
         .update(payload)
         .eq("id", str(lancamento_id))
-        .execute()
-    )
+    ).execute()
     recalcular_saldo_caixinha(str(caixinha_id))
     invalidar_cache("lancamentos")
     invalidar_cache("contas")
@@ -29624,77 +23523,50 @@ def obter_calendario_financeiro_mes(
 
 
 
+    cal_cache_key = f"{_visao_cache_key()}|{m:02d}|{a:04d}|{d_ini_str}|{d_fim_str}|{round(float(saldo_base_inicial), 2)}"
+    cached_cal = obter_cache("calendario", subchave=cal_cache_key)
+    if isinstance(cached_cal, dict) and cached_cal.get("dias") is not None:
+        import copy as _cp
+        return _cp.deepcopy(cached_cal)
+
     try:
-
-
-
         resp = supabase.rpc(
-
-
-
             "get_calendario_financeiro_mes",
-
-
-
             {
-
-
-
                 "p_mes": m,
-
-
-
                 "p_ano": a,
-
-
-
                 "p_data_inicio": d_ini_str,
-
-
-
                 "p_data_fim": d_fim_str,
-
-
-
             },
-
-
-
         ).execute()
-
-
-
         if isinstance(resp.data, dict) and "dias" in resp.data:
-
-
-
             dados = {**vazio, **resp.data}
-
-
-
             if isinstance(resp.data.get("kpis"), dict):
-
-
-
                 dados["kpis"] = {**vazio["kpis"], **resp.data["kpis"]}
-
-
-
-            return _aplicar_filtro_periodo_ao_calendario(dados, d_ini_str, d_fim_str, saldo_base_inicial=saldo_base_inicial)
-
-
-
+            res_cal = _aplicar_filtro_periodo_ao_calendario(
+                dados, d_ini_str, d_fim_str, saldo_base_inicial=saldo_base_inicial
+            )
+            import copy as _cp
+            salvar_cache("calendario", _cp.deepcopy(res_cal), subchave=cal_cache_key, ttl=TTL_DADOS_VOLATEIS)
+            return res_cal
     except Exception as ex_cal_rpc1:
         print(f"[SupabaseClient] Aviso get_calendario_financeiro_mes (periodo): {_sec.sanitizar_mensagem_log(ex_cal_rpc1)}")
-        try:
-            resp2 = supabase.rpc("get_calendario_financeiro_mes", {"p_mes": m, "p_ano": a}).execute()
-            if isinstance(resp2.data, dict) and "dias" in resp2.data and not eh_multi_mes:
-                dados = {**vazio, **resp2.data}
-                if isinstance(resp2.data.get("kpis"), dict):
-                    dados["kpis"] = {**vazio["kpis"], **resp2.data["kpis"]}
-                return _aplicar_filtro_periodo_ao_calendario(dados, d_ini_str, d_fim_str, saldo_base_inicial=saldo_base_inicial)
-        except Exception as ex_cal_rpc2:
-            print(f"[SupabaseClient] Aviso get_calendario_financeiro_mes (mes/ano): {_sec.sanitizar_mensagem_log(ex_cal_rpc2)}")
+        # Só tenta a sobrecarga legada (p_mes, p_ano) se o período NÃO cruzar meses (evita round-trip descartado)
+        if not eh_multi_mes:
+            try:
+                resp2 = supabase.rpc("get_calendario_financeiro_mes", {"p_mes": m, "p_ano": a}).execute()
+                if isinstance(resp2.data, dict) and "dias" in resp2.data:
+                    dados = {**vazio, **resp2.data}
+                    if isinstance(resp2.data.get("kpis"), dict):
+                        dados["kpis"] = {**vazio["kpis"], **resp2.data["kpis"]}
+                    res_cal = _aplicar_filtro_periodo_ao_calendario(
+                        dados, d_ini_str, d_fim_str, saldo_base_inicial=saldo_base_inicial
+                    )
+                    import copy as _cp
+                    salvar_cache("calendario", _cp.deepcopy(res_cal), subchave=cal_cache_key, ttl=TTL_DADOS_VOLATEIS)
+                    return res_cal
+            except Exception as ex_cal_rpc2:
+                print(f"[SupabaseClient] Aviso get_calendario_financeiro_mes (mes/ano): {_sec.sanitizar_mensagem_log(ex_cal_rpc2)}")
 
 
 
@@ -29740,7 +23612,7 @@ def obter_calendario_financeiro_mes(
         faturas_dt_pag_map: dict[str, str] = {}
         cartoes_map: dict[str, dict] = {}
         try:
-            resp_f = supabase.table("faturas").select("id,cartao_id,mes,ano,data_vencimento,data_pagamento,valor_total,valor_pago,status").execute()
+            resp_f = _aplicar_filtro_dono(supabase.table("faturas").select("id,cartao_id,mes,ano,data_vencimento,data_pagamento,valor_total,valor_pago,status")).execute()
             for rf in (resp_f.data or []):
                 if rf.get("id"):
                     fid_str = str(rf["id"])
@@ -30545,18 +24417,14 @@ def garantir_cofres_padrao(user_id: str = None) -> None:
 
 
         u = usuario_atual()
-
-
-
-        uid = user_id or (u.id if u else None)
-
-
-
-        if not uid:
-
-
-
+        uid_auth = str(u.id) if (u and getattr(u, "id", None)) else None
+        if not uid_auth:
+            if user_id:
+                raise PermissionError("Acesso negado: sessão autenticada obrigatória.")
             return
+        if user_id and str(user_id).strip() != uid_auth:
+            raise PermissionError("Acesso negado: não é permitido inicializar cofres de outro usuário.")
+        uid = uid_auth
 
 
 
@@ -30728,11 +24596,13 @@ def garantir_cofres_padrao(user_id: str = None) -> None:
 
 
 
+    except PermissionError:
+        raise
     except Exception as ex:
 
 
 
-        print(f"[AVISO] garantir_cofres_padrao: {ex}")
+        print(f"[AVISO] garantir_cofres_padrao: {_sec.sanitizar_mensagem_log(ex)}")
 
 
 
@@ -30876,7 +24746,7 @@ def listar_cofres_investimento(forcar_atualizacao: bool = False) -> list[dict]:
 
 
 
-        print(f"[ERRO] listar_cofres_investimento: {ex}")
+        print(f"[ERRO] listar_cofres_investimento: {_sec.sanitizar_mensagem_log(ex)}")
 
 
 
@@ -30904,7 +24774,7 @@ def obter_cofre_por_id(cofre_id: str) -> dict | None:
 
 
 
-        resp = supabase.table("cofres_investimento").select("*").eq("id", str(cofre_id)).maybe_single().execute()
+        resp = _aplicar_filtro_dono(supabase.table("cofres_investimento").select("*").eq("id", str(cofre_id))).maybe_single().execute()
 
 
 
@@ -30948,7 +24818,7 @@ def obter_cofre_por_id(cofre_id: str) -> dict | None:
 
 
 
-        print(f"[ERRO] obter_cofre_por_id: {ex}")
+        print(f"[ERRO] obter_cofre_por_id: {_sec.sanitizar_mensagem_log(ex)}")
 
 
 
@@ -31136,7 +25006,7 @@ def atualizar_cofre_investimento(cofre_id: str, dados: dict) -> dict:
 
 
 
-    resp = supabase.table("cofres_investimento").update(payload).eq("id", str(cofre_id)).execute()
+    resp = _aplicar_filtro_dono(supabase.table("cofres_investimento").update(_sanitizar_payload_update(payload)).eq("id", str(cofre_id))).execute()
 
 
 
@@ -31176,7 +25046,7 @@ def excluir_cofre_investimento(cofre_id: str) -> bool:
 
 
 
-        supabase.table("cofres_investimento").update({"ativo": False}).eq("id", str(cofre_id)).execute()
+        _aplicar_filtro_dono(supabase.table("cofres_investimento").update({"ativo": False}).eq("id", str(cofre_id))).execute()
 
 
 
@@ -31200,7 +25070,7 @@ def excluir_cofre_investimento(cofre_id: str) -> bool:
 
 
 
-        print(f"[ERRO] excluir_cofre_investimento: {ex}")
+        print(f"[ERRO] excluir_cofre_investimento: {_sec.sanitizar_mensagem_log(ex)}")
 
 
 
@@ -31230,9 +25100,7 @@ def registrar_aporte_cofre(
     from datetime import date
     from core.potes import obter_pote_investimento
 
-    val = round(float(valor or 0.0), 2)
-    if val <= 0:
-        raise ValueError("O valor do aporte deve ser maior que zero.")
+    val = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor do aporte")
 
     cofre = obter_cofre_por_id(cofre_id)
     if not cofre:
@@ -31302,7 +25170,7 @@ def registrar_aporte_cofre(
             elif isinstance(lanc, dict):
                 lanc_id = lanc.get("id")
         except Exception as ex:
-            print(f"[AVISO] Falha ao criar lançamento de débito do aporte: {ex}")
+            print(f"[AVISO] Falha ao criar lançamento de débito do aporte: {_sec.sanitizar_mensagem_log(ex)}")
 
     mov_resp = supabase.table("cofres_movimentacoes").insert({
         "cofre_id": str(cofre_id),
@@ -31317,10 +25185,12 @@ def registrar_aporte_cofre(
         "lancamento_id": lanc_id,
     }).execute()
 
-    supabase.table("cofres_investimento").update({
-        "saldo_atual": saldo_pos,
-        "total_aportado": tot_aport,
-    }).eq("id", str(cofre_id)).execute()
+    _aplicar_filtro_dono(
+        supabase.table("cofres_investimento").update({
+            "saldo_atual": saldo_pos,
+            "total_aportado": tot_aport,
+        }).eq("id", str(cofre_id))
+    ).execute()
 
     invalidar_cache(f"cofres_investimento_{uid}")
     invalidar_cache("lancamentos")
@@ -31342,9 +25212,7 @@ def registrar_resgate_cofre(
     from datetime import date
     from core.constants import formatar_moeda
 
-    val = round(float(valor or 0.0), 2)
-    if val <= 0:
-        raise ValueError("O valor do resgate deve ser maior que zero.")
+    val = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor do resgate")
 
     cofre = obter_cofre_por_id(cofre_id)
     if not cofre:
@@ -31394,7 +25262,7 @@ def registrar_resgate_cofre(
             elif isinstance(lanc, dict):
                 lanc_id = lanc.get("id")
         except Exception as ex:
-            print(f"[AVISO] Falha ao criar lançamento de receita do resgate: {ex}")
+            print(f"[AVISO] Falha ao criar lançamento de receita do resgate: {_sec.sanitizar_mensagem_log(ex)}")
 
     mov_resp = supabase.table("cofres_movimentacoes").insert({
         "cofre_id": str(cofre_id),
@@ -31409,10 +25277,12 @@ def registrar_resgate_cofre(
         "lancamento_id": lanc_id,
     }).execute()
 
-    supabase.table("cofres_investimento").update({
-        "saldo_atual": saldo_pos,
-        "total_resgatado": tot_resg,
-    }).eq("id", str(cofre_id)).execute()
+    _aplicar_filtro_dono(
+        supabase.table("cofres_investimento").update({
+            "saldo_atual": saldo_pos,
+            "total_resgatado": tot_resg,
+        }).eq("id", str(cofre_id))
+    ).execute()
 
     invalidar_cache(f"cofres_investimento_{uid}")
     invalidar_cache("lancamentos")
@@ -31453,15 +25323,7 @@ def registrar_rendimento_direto(
 
 
 
-    val = round(float(valor or 0.0), 2)
-
-
-
-    if val <= 0:
-
-
-
-        raise ValueError("O valor do rendimento deve ser maior que zero.")
+    val = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor do rendimento")
 
 
 
@@ -31569,19 +25431,12 @@ def registrar_rendimento_direto(
 
 
 
-    supabase.table("cofres_investimento").update({
-
-
-
-        "saldo_atual": saldo_pos,
-
-
-
-        "total_rendimentos": tot_rend,
-
-
-
-    }).eq("id", str(cofre_id)).execute()
+    _aplicar_filtro_dono(
+        supabase.table("cofres_investimento").update({
+            "saldo_atual": saldo_pos,
+            "total_rendimentos": tot_rend,
+        }).eq("id", str(cofre_id))
+    ).execute()
 
 
 
@@ -31606,375 +25461,98 @@ def registrar_rendimento_direto(
 
 
 def registrar_ajuste_por_saldo_atual(
-
-
-
     cofre_id: str,
-
-
-
     saldo_digitado: float,
-
-
-
     data: str = None,
-
-
-
     descricao: str = "",
-
-
-
 ) -> dict:
-
-
-
     """
-
-
-
     Opção B (Ajuste por Saldo Atual - Inteligente):
-
-
-
     Compara o saldo líquido digitado com o saldo anterior do cofre e registra a diferença
-
-
-
     positiva como Rendimento do Período automaticamente!
-
-
-
     """
-
-
-
     from datetime import date
-
-
-
     from core.constants import formatar_moeda
 
-
-
-    novo_saldo = round(float(saldo_digitado or 0.0), 2)
-
-
-
+    novo_saldo = _validar_valor_payload(
+        saldo_digitado if saldo_digitado is not None else 0.0,
+        permitir_zero=True,
+        permitir_negativo=False,
+        nome_campo="Saldo atual do cofre",
+    )
     cofre = obter_cofre_por_id(cofre_id)
-
-
-
     if not cofre:
-
-
-
         raise ValueError("Cofre não encontrado.")
 
-
-
-
-
-
-
-    u = usuario_atual()
-
-
-
-    if not u:
-
-
-
-        raise ValueError("Usuário não autenticado.")
-
-
-
-    uid = str(u.id)
-
-
-
-
-
-
-
+    uid = _exigir_user_id()
     saldo_ant = cofre["saldo_atual"]
-
-
-
     diff = round(novo_saldo - saldo_ant, 2)
-
-
-
-    dt = data or date.today().isoformat()
-
-
-
-
-
-
+    dt = _sec.validar_data_iso(str(data)[:10], obrigatorio=True, nome_campo="Data") if data else date.today().isoformat()
 
     if abs(diff) < 0.005:
-
-
-
         return {
-
-
-
             "tipo_ajuste": "sem_alteracao",
-
-
-
             "diferenca": 0.0,
-
-
-
             "saldo_anterior": saldo_ant,
-
-
-
             "saldo_novo": novo_saldo,
-
-
-
             "mensagem": "O saldo digitado é idêntico ao saldo atual do cofre.",
-
-
-
         }
-
-
-
-
-
-
 
     if diff > 0:
-
-
-
         tot_rend = round(cofre["total_rendimentos"] + diff, 2)
-
-
-
         mov_resp = supabase.table("cofres_movimentacoes").insert({
-
-
-
             "cofre_id": str(cofre_id),
-
-
-
             "user_id": uid,
-
-
-
             "tipo": "rendimento",
-
-
-
             "valor": diff,
-
-
-
             "saldo_anterior": saldo_ant,
-
-
-
             "saldo_posterior": novo_saldo,
-
-
-
             "descricao": descricao or f"Rendimento automático por ajuste de saldo ({formatar_moeda(saldo_ant)} → {formatar_moeda(novo_saldo)})",
-
-
-
             "data": dt,
-
-
-
         }).execute()
-
-
-
-
-
-
-
-        supabase.table("cofres_investimento").update({
-
-
-
-            "saldo_atual": novo_saldo,
-
-
-
-            "total_rendimentos": tot_rend,
-
-
-
-        }).eq("id", str(cofre_id)).execute()
-
-
-
-
-
-
-
+        _aplicar_filtro_dono(
+            supabase.table("cofres_investimento").update({
+                "saldo_atual": novo_saldo,
+                "total_rendimentos": tot_rend,
+            }).eq("id", str(cofre_id))
+        ).execute()
         invalidar_cache(f"cofres_investimento_{uid}")
-
-
-
         return {
-
-
-
             "tipo_ajuste": "rendimento",
-
-
-
             "diferenca": diff,
-
-
-
             "saldo_anterior": saldo_ant,
-
-
-
             "saldo_novo": novo_saldo,
-
-
-
             "movimentacao": mov_resp.data[0] if mov_resp.data else {},
-
-
-
             "mensagem": f"Rendimento de +{formatar_moeda(diff)} registrado com sucesso!",
-
-
-
         }
-
-
-
     else:
-
-
-
         val_resg = abs(diff)
-
-
-
         tot_resg = round(cofre["total_resgatado"] + val_resg, 2)
-
-
-
         mov_resp = supabase.table("cofres_movimentacoes").insert({
-
-
-
             "cofre_id": str(cofre_id),
-
-
-
             "user_id": uid,
-
-
-
             "tipo": "resgate",
-
-
-
             "valor": val_resg,
-
-
-
             "saldo_anterior": saldo_ant,
-
-
-
             "saldo_posterior": novo_saldo,
-
-
-
             "descricao": descricao or f"Ajuste de saldo ({formatar_moeda(saldo_ant)} → {formatar_moeda(novo_saldo)})",
-
-
-
             "data": dt,
-
-
-
         }).execute()
-
-
-
-
-
-
-
-        supabase.table("cofres_investimento").update({
-
-
-
-            "saldo_atual": novo_saldo,
-
-
-
-            "total_resgatado": tot_resg,
-
-
-
-        }).eq("id", str(cofre_id)).execute()
-
-
-
-
-
-
-
+        _aplicar_filtro_dono(
+            supabase.table("cofres_investimento").update({
+                "saldo_atual": novo_saldo,
+                "total_resgatado": tot_resg,
+            }).eq("id", str(cofre_id))
+        ).execute()
         invalidar_cache(f"cofres_investimento_{uid}")
-
-
-
         return {
-
-
-
             "tipo_ajuste": "resgate",
-
-
-
             "diferenca": diff,
-
-
-
             "saldo_anterior": saldo_ant,
-
-
-
             "saldo_novo": novo_saldo,
-
-
-
             "movimentacao": mov_resp.data[0] if mov_resp.data else {},
-
-
-
             "mensagem": f"Ajuste de {formatar_moeda(val_resg)} aplicado ao saldo.",
-
-
-
         }
-
-
-
-
-
-
-
-
-
 
 
 def obter_movimentacoes_cofres(cofre_id: str = None, limite: int = 50) -> list[dict]:
@@ -32006,21 +25584,9 @@ def obter_movimentacoes_cofres(cofre_id: str = None, limite: int = 50) -> list[d
 
 
         query = (
-
-
-
             supabase.table("cofres_movimentacoes")
-
-
-
-            .select("*, cofres_investimento(nome, tipo, cor, icone)")
-
-
-
+            .select(_COLS_COFRES_MOVS)
             .eq("user_id", uid)
-
-
-
         )
 
 
@@ -32081,7 +25647,7 @@ def obter_movimentacoes_cofres(cofre_id: str = None, limite: int = 50) -> list[d
 
 
 
-        print(f"[ERRO] obter_movimentacoes_cofres: {ex}")
+        print(f"[ERRO] obter_movimentacoes_cofres: {_sec.sanitizar_mensagem_log(ex)}")
 
 
 
@@ -32100,26 +25666,32 @@ def obter_movimentacoes_cofres(cofre_id: str = None, limite: int = 50) -> list[d
 def excluir_movimentacao_cofre(movimentacao_id: str) -> bool:
     """Exclui uma movimentação, estorna o lançamento bancário vinculado (se houver) e recalcula atomicamente os saldos do cofre."""
     try:
-        resp = supabase.table("cofres_movimentacoes").select("*").eq("id", str(movimentacao_id)).maybe_single().execute()
+        resp = _aplicar_filtro_dono(
+            supabase.table("cofres_movimentacoes").select("*").eq("id", str(movimentacao_id))
+        ).maybe_single().execute()
         if not (resp and resp.data):
             return False
         mov = resp.data
         cid = mov["cofre_id"]
         lanc_id = mov.get("lancamento_id")
 
-        supabase.table("cofres_movimentacoes").delete().eq("id", str(movimentacao_id)).execute()
+        _aplicar_filtro_dono(
+            supabase.table("cofres_movimentacoes").delete().eq("id", str(movimentacao_id))
+        ).execute()
 
         if lanc_id:
             try:
-                supabase.table("lancamentos").delete().eq("id", str(lanc_id)).execute()
+                _aplicar_filtro_dono(supabase.table("lancamentos").delete().eq("id", str(lanc_id))).execute()
                 invalidar_cache("lancamentos")
                 invalidar_cache("contas")
                 invalidar_cache("potes")
                 invalidar_cache("dashboard")
             except Exception as ex_l:
-                print(f"[AVISO] excluir_movimentacao_cofre: falha ao remover lancamento vinculado ({lanc_id}): {ex_l}")
+                _log_aviso(f"[AVISO] excluir_movimentacao_cofre: falha ao remover lancamento vinculado ({lanc_id})", ex_l)
 
-        todas = supabase.table("cofres_movimentacoes").select("*").eq("cofre_id", cid).order("data").order("criado_em").execute()
+        todas = _aplicar_filtro_dono(
+            supabase.table("cofres_movimentacoes").select("*").eq("cofre_id", cid).order("data").order("criado_em")
+        ).execute()
         tot_ap = 0.0
         tot_rend = 0.0
         tot_resg = 0.0
@@ -32137,70 +25709,42 @@ def excluir_movimentacao_cofre(movimentacao_id: str) -> bool:
                 tot_resg += v
                 saldo_corr = max(0.0, saldo_corr - v)
 
-        supabase.table("cofres_investimento").update({
-            "saldo_atual": round(saldo_corr, 2),
-            "total_aportado": round(tot_ap, 2),
-            "total_rendimentos": round(tot_rend, 2),
-            "total_resgatado": round(tot_resg, 2),
-        }).eq("id", str(cid)).execute()
+        _aplicar_filtro_dono(
+            supabase.table("cofres_investimento").update({
+                "saldo_atual": round(saldo_corr, 2),
+                "total_aportado": round(tot_ap, 2),
+                "total_rendimentos": round(tot_rend, 2),
+                "total_resgatado": round(tot_resg, 2),
+            }).eq("id", str(cid))
+        ).execute()
 
         u = usuario_atual()
         if u:
             invalidar_cache(f"cofres_investimento_{u.id}")
         return True
     except Exception as ex:
-        print(f"[ERRO] excluir_movimentacao_cofre: {ex}")
+        print(f"[ERRO] excluir_movimentacao_cofre: {_sec.sanitizar_mensagem_log(ex)}")
         return False
 
 
-def obter_config_taxa_cdi() -> float:
-
-
-
-    """Retorna a taxa CDI anual configurada (padrão 10.75% a.a.)."""
-
-
-
+def obter_config_taxa_cdi(forcar_atualizacao: bool = False) -> float:
+    """Retorna a taxa CDI anual configurada (padrão 10.75% a.a.) com cache de sessão."""
     u = usuario_atual()
-
-
-
     if not u:
-
-
-
         return 10.75
-
-
-
     uid = str(u.id)
-
-
-
+    if not forcar_atualizacao:
+        cached = obter_cache("cofres_config", subchave=uid)
+        if cached is not None:
+            return float(cached)
     try:
-
-
-
         resp = supabase.table("cofres_config").select("taxa_cdi_anual").eq("user_id", uid).maybe_single().execute()
-
-
-
         if resp and resp.data:
-
-
-
-            return float(resp.data.get("taxa_cdi_anual", 10.75) or 10.75)
-
-
-
+            val = float(resp.data.get("taxa_cdi_anual", 10.75) or 10.75)
+            salvar_cache("cofres_config", val, subchave=uid, ttl=300.0)
+            return val
     except Exception:
-
-
-
         pass
-
-
-
     return 10.75
 
 
@@ -32269,7 +25813,7 @@ def salvar_config_taxa_cdi(taxa: float) -> bool:
 
 
 
-        print(f"[ERRO] salvar_config_taxa_cdi: {ex}")
+        print(f"[ERRO] salvar_config_taxa_cdi: {_sec.sanitizar_mensagem_log(ex)}")
 
 
 
@@ -33124,34 +26668,32 @@ def listar_membros(forcar_atualizacao: bool = False) -> list[dict]:
             return list(cached)
     try:
         user = usuario_atual()
-        resp = (
+        resp = _aplicar_filtro_dono(
             supabase.table("membros")
-            .select("*")
+            .select(_COLS_MEMBROS)
             .eq("ativo", True)
             .order("ordem")
             .order("criado_em")
-            .execute()
-        )
+        ).execute()
         dados = resp.data or []
         # Se vazio e ha usuario logado, garante perfil principal
         if not dados and user:
             try:
                 supabase.rpc("fn_garantir_membro_principal", {"p_user": str(user.id)}).execute()
-                resp2 = (
+                resp2 = _aplicar_filtro_dono(
                     supabase.table("membros")
-                    .select("*")
+                    .select(_COLS_MEMBROS)
                     .eq("ativo", True)
                     .order("ordem")
                     .order("criado_em")
-                    .execute()
-                )
+                ).execute()
                 dados = resp2.data or []
             except Exception:
                 pass
         salvar_cache("membros", dados, ttl=TTL_CADASTROS_BASE)
         return dados
     except Exception as ex:
-        print(f"[SupabaseClient] Erro ao listar membros: {ex}")
+        print(f"[SupabaseClient] Erro ao listar membros: {_sec.sanitizar_mensagem_log(ex)}")
         return []
 
 def obter_membro(membro_id: str) -> dict | None:
@@ -33162,7 +26704,7 @@ def obter_membro(membro_id: str) -> dict | None:
         if str(m.get("id")) == str(membro_id):
             return m
     try:
-        resp = supabase.table("membros").select("*").eq("id", str(membro_id)).limit(1).execute()
+        resp = _aplicar_filtro_dono(supabase.table("membros").select(_COLS_MEMBROS).eq("id", str(membro_id)).limit(1)).execute()
         return resp.data[0] if (resp.data and len(resp.data) > 0) else None
     except Exception:
         return None
@@ -33208,35 +26750,68 @@ def definir_visao_membros(membro_ids: list[str] | None = None) -> dict:
     Define a visao ativa de membros (RPC no PostgreSQL).
     Se membro_ids for None ou vazio: visao Casa / Todos (consolidado familiar).
     Se membro_ids tiver um ou mais IDs: visao restrita aqueles membros.
-    Invalida todos os caches agregados para reatividade instantanea.
+    Atualiza a chave de partição da sessão e invalida caches afetados.
     """
     try:
+        ids_norm = sorted({str(x).strip() for x in (membro_ids or []) if str(x).strip()})
+        nova_visao = "casa" if not ids_norm else ("m:" + ",".join(ids_norm))
+        try:
+            ctx = _sec.obter_sessao_ativa()
+            with ctx.lock:
+                ctx.visao_membros_chave = nova_visao
+        except Exception:
+            pass
+
+        invalidar_cache("visao_ativa")
         invalidar_cache("dashboard")
         invalidar_cache("potes")
         invalidar_cache("contas")
         invalidar_cache("cartoes")
         invalidar_cache("lancamentos")
         invalidar_cache("caixinhas")
+        invalidar_cache("alertas")
 
         params = {"p_membro_ids": membro_ids if membro_ids else None}
         resp = supabase.rpc("definir_visao_membros", params).execute()
+        res_visao = {"casa": not bool(ids_norm), "membro_ids": ids_norm or None}
+        try:
+            u = usuario_atual()
+            if u and getattr(u, "id", None):
+                salvar_cache("visao_ativa", res_visao, subchave=str(u.id), ttl=300.0)
+        except Exception:
+            pass
         return resp.data if resp else {"membro_ids": membro_ids, "casa": not bool(membro_ids)}
     except Exception as ex:
-        print(f"[SupabaseClient] Erro ao definir visao de membros: {ex}")
-        return {"membro_ids": membro_ids, "casa": not bool(membro_ids), "erro": str(ex)}
+        _log_aviso("[SupabaseClient] Erro ao definir visao de membros", ex)
+        return {"membro_ids": membro_ids, "casa": not bool(membro_ids), "erro": _sec.mensagem_erro_amigavel(ex)}
 
-def obter_visao_membros() -> dict:
-    """Consulta a visao ativa salva no banco para o usuario logado."""
+def obter_visao_membros(forcar_atualizacao: bool = False) -> dict:
+    """Consulta a visao ativa salva no banco para o usuario logado (com cache de sessão)."""
     try:
         user = usuario_atual()
         if not user:
             return {"casa": True, "membro_ids": None}
-        resp = supabase.table("visao_ativa").select("*").eq("user_id", str(user.id)).limit(1).execute()
+        uid = str(user.id)
+        if not forcar_atualizacao:
+            cached = obter_cache("visao_ativa", subchave=uid)
+            if isinstance(cached, dict):
+                return dict(cached)
+        resp = supabase.table("visao_ativa").select("membro_ids").eq("user_id", uid).limit(1).execute()
         if resp.data and len(resp.data) > 0:
             m_ids = resp.data[0].get("membro_ids")
-            return {"casa": not bool(m_ids), "membro_ids": m_ids}
-        return {"casa": True, "membro_ids": None}
-    except Exception as ex:
+            res = {"casa": not bool(m_ids), "membro_ids": m_ids}
+        else:
+            res = {"casa": True, "membro_ids": None}
+        ids_norm = sorted({str(x).strip() for x in (res.get("membro_ids") or []) if str(x).strip()})
+        try:
+            ctx = _sec.obter_sessao_ativa()
+            with ctx.lock:
+                ctx.visao_membros_chave = "casa" if not ids_norm else ("m:" + ",".join(ids_norm))
+        except Exception:
+            pass
+        salvar_cache("visao_ativa", dict(res), subchave=uid, ttl=300.0)
+        return res
+    except Exception:
         return {"casa": True, "membro_ids": None}
 
 def obter_cobertura_reserva(data_inicio: str = None, data_fim: str = None) -> dict:
@@ -33261,7 +26836,7 @@ def obter_cobertura_reserva(data_inicio: str = None, data_fim: str = None) -> di
         resp = supabase.rpc("get_cobertura_reserva", params).execute()
         return resp.data or {}
     except Exception as ex:
-        print(f"[SupabaseClient] Erro ao obter cobertura da reserva: {ex}")
+        print(f"[SupabaseClient] Erro ao obter cobertura da reserva: {_sec.sanitizar_mensagem_log(ex)}")
         return {}
 
 async def listar_membros_async(forcar_atualizacao: bool = False) -> list[dict]:
@@ -33443,10 +27018,7 @@ def editar_conta_com_ajuste(
             "regra": plano["regra"],
             "membro_id": membro_id_final,
         }
-        if conta_atual.get("user_id"):
-            dados_lanc["user_id"] = conta_atual["user_id"]
-        if conta_atual.get("perfil_id"):
-            dados_lanc["perfil_id"] = conta_atual["perfil_id"]
+        # Anti-IDOR: user_id/perfil_id atribuídos exclusivamente em criar_lancamento
 
         try:
             resp_ins = criar_lancamento(dados_lanc)
@@ -33531,10 +27103,8 @@ def reajustar_valor_fatura(
     if not cartao_id:
         raise ValueError("Cartão não identificado para reajuste da fatura.")
 
-    v_atual = round(float(valor_atual or 0.0), 2)
-    v_novo = round(float(novo_valor_total or 0.0), 2)
-    if v_novo < 0:
-        raise ValueError("O novo valor total da fatura não pode ser negativo.")
+    v_atual = _validar_valor_payload(valor_atual if valor_atual is not None else 0.0, permitir_zero=True, permitir_negativo=True, nome_campo="Valor atual da fatura")
+    v_novo = _validar_valor_payload(novo_valor_total if novo_valor_total is not None else 0.0, permitir_zero=True, permitir_negativo=False, nome_campo="Novo valor total da fatura")
 
     diferenca = round(v_novo - v_atual, 2)
     m_alvo = int(mes or _date.today().month)
@@ -33597,13 +27167,17 @@ def reajustar_valor_fatura(
 
     # Se alterou a data de vencimento da fatura, aplica na fatura e nos lançamentos vinculados
     if mudou_vencimento:
-        supabase.table("faturas").update({
-            "data_vencimento": nova_dt_venc_str,
-        }).eq("id", fid_real).execute()
-        try:
-            supabase.table("lancamentos").update({
+        _aplicar_filtro_dono(
+            supabase.table("faturas").update({
                 "data_vencimento": nova_dt_venc_str,
-            }).eq("fatura_id", fid_real).eq("tipo", "Despesa").execute()
+            }).eq("id", fid_real)
+        ).execute()
+        try:
+            _aplicar_filtro_dono(
+                supabase.table("lancamentos").update({
+                    "data_vencimento": nova_dt_venc_str,
+                }).eq("fatura_id", fid_real).eq("tipo", "Despesa")
+            ).execute()
         except Exception:
             pass
         if isinstance(fat_obj, dict):
@@ -33663,10 +27237,7 @@ def reajustar_valor_fatura(
             "regra": regra_final,
             "membro_id": membro_id_final,
         }
-        if c_info.get("user_id"):
-            dados_lanc["user_id"] = c_info["user_id"]
-        if c_info.get("perfil_id"):
-            dados_lanc["perfil_id"] = c_info["perfil_id"]
+        # Anti-IDOR: user_id/perfil_id atribuídos exclusivamente em criar_lancamento
         if nova_dt_venc_str or dt_venc_anterior:
             dados_lanc["data_vencimento"] = nova_dt_venc_str or dt_venc_anterior
 
@@ -33676,8 +27247,8 @@ def reajustar_valor_fatura(
         except Exception:
             if mudou_vencimento and dt_venc_anterior:
                 try:
-                    supabase.table("faturas").update({"data_vencimento": dt_venc_anterior}).eq("id", fid_real).execute()
-                    supabase.table("lancamentos").update({"data_vencimento": dt_venc_anterior}).eq("fatura_id", fid_real).eq("tipo", "Despesa").execute()
+                    _aplicar_filtro_dono(supabase.table("faturas").update({"data_vencimento": dt_venc_anterior}).eq("id", fid_real)).execute()
+                    _aplicar_filtro_dono(supabase.table("lancamentos").update({"data_vencimento": dt_venc_anterior}).eq("fatura_id", fid_real).eq("tipo", "Despesa")).execute()
                 except Exception:
                     pass
             raise
@@ -33689,7 +27260,7 @@ def reajustar_valor_fatura(
         # Se também alterou data de vencimento, garante que recalcular_totais_faturas não sobrescreva
         if mudou_vencimento:
             try:
-                supabase.table("faturas").update({"data_vencimento": nova_dt_venc_str}).eq("id", fid_real).execute()
+                _aplicar_filtro_dono(supabase.table("faturas").update({"data_vencimento": nova_dt_venc_str}).eq("id", fid_real)).execute()
             except Exception:
                 pass
 
@@ -33803,7 +27374,7 @@ def obter_memoria_lancamentos(forcar_atualizacao: bool = False) -> list[dict]:
         if cached is not None:
             return _mesclar_e_ordenar_memoria(cached)
     try:
-        resp = (
+        resp = _aplicar_filtro_dono(
             supabase.table("lancamentos")
             .select(
                 "id, descricao, tipo, subtipo, forma_movimentacao, conta_id, cartao_id, "
@@ -33814,8 +27385,7 @@ def obter_memoria_lancamentos(forcar_atualizacao: bool = False) -> list[dict]:
             .order("data", desc=True)
             .order("criado_em", desc=True)
             .limit(250)
-            .execute()
-        )
+        ).execute()
         dados = resp.data or []
         salvar_cache("lancamentos", dados, subchave="__memoria_autofill__", ttl=TTL_CADASTROS_BASE)
         return _mesclar_e_ordenar_memoria(dados)
@@ -33829,43 +27399,77 @@ def obter_memoria_lancamentos(forcar_atualizacao: bool = False) -> list[dict]:
 # Movimentos NÃO geram Despesa em lancamentos => zero impacto nos 6 Potes.
 # =============================================================================
 def _msg_erro_rpc(ex: Exception) -> str:
-    """Extrai a mensagem legível de uma exceção de RPC (RAISE EXCEPTION)."""
-    txt = str(ex)
+    """Extrai a mensagem amigável de uma exceção de RPC sem vazar SQL/constraints/stack."""
+    _log_aviso("[SupabaseClient] Erro RPC", ex)
+    txt = str(ex or "")
+    extraida = txt
     for chave in ("'message': '", '"message": "'):
         if chave in txt:
             ini = txt.index(chave) + len(chave)
             fim = txt.find(chave[-1], ini)
-            return txt[ini:fim if fim > ini else None]
-    return txt
+            extraida = txt[ini:fim if fim > ini else None]
+            break
+    return _sec.mensagem_erro_amigavel(extraida, "Não foi possível concluir a operação.")
 
 
 def listar_boxes_fatura(
     mes_ref: int | None = None,
     ano_ref: int | None = None,
+    forcar_atualizacao: bool = False,
 ) -> list[dict]:
-    """Boxes de fatura ativos com situação calculada (fonte única: core.dembox_fatura)."""
+    """Boxes de fatura ativos com situação calculada (fonte única: core.dembox_fatura, com cache de sessão e consultas paralelas)."""
     from core import dembox_fatura as DF
+    subchave = f"{_visao_cache_key()}|{mes_ref or ''}|{ano_ref or ''}"
+    if not forcar_atualizacao:
+        cached = obter_cache("boxes_fatura", subchave=subchave)
+        if isinstance(cached, list):
+            import copy as _cp
+            return _cp.deepcopy(cached)
     try:
         boxes = (
-            supabase.table("caixinhas_teto")
-            .select("id, nome, cor, icone, membro_id, cartao_id, auto_efetivar, ativo, tipo_box, cartoes(id, nome, cor, icone, membro_id, conta_debito_id)")
-            .eq("tipo_box", "fatura").eq("ativo", True).order("criado_em").execute().data
+            _aplicar_filtro_dono(
+                supabase.table("caixinhas_teto")
+                .select("id, nome, cor, icone, membro_id, cartao_id, auto_efetivar, ativo, tipo_box, cartoes(id, nome, cor, icone, membro_id, conta_debito_id)")
+                .eq("tipo_box", "fatura").eq("ativo", True).order("criado_em")
+            ).execute().data
         ) or []
     except Exception as ex:
-        print(f"[SupabaseClient] listar_boxes_fatura: {ex}")
+        print(f"[SupabaseClient] listar_boxes_fatura: {_sec.sanitizar_mensagem_log(ex)}")
         return []
     if not boxes:
+        salvar_cache("boxes_fatura", [], subchave=subchave, ttl=TTL_RESUMO_POTES)
         return []
     cartao_ids = [b["cartao_id"] for b in boxes if b.get("cartao_id")]
     box_ids = [b["id"] for b in boxes]
-    faturas = (
-        supabase.table("faturas")
-        .select("id, cartao_id, mes, ano, valor_total, valor_pago, status, data_fechamento, data_vencimento, data_pagamento, pagamento_lancamento_id")
-        .in_("cartao_id", cartao_ids)
-        .execute()
-        .data
-    ) if cartao_ids else []
-    fat_ids = [f["id"] for f in (faturas or []) if f.get("id")]
+
+    # Busca faturas e movimentações de DemBox Fatura em paralelo (preservando ContextVar)
+    def _q_fats():
+        if not cartao_ids:
+            return []
+        return (
+            _aplicar_filtro_dono(
+                supabase.table("faturas")
+                .select("id, cartao_id, mes, ano, valor_total, valor_pago, status, data_fechamento, data_vencimento, data_pagamento, pagamento_lancamento_id")
+                .in_("cartao_id", cartao_ids)
+            ).execute().data
+        ) or []
+
+    def _q_movs_dfm():
+        return (
+            _aplicar_filtro_dono(
+                supabase.table("dembox_fatura_movs")
+                .select(_COLS_DEMBOX_FATURA_MOVS)
+                .in_("caixinha_id", box_ids)
+                .neq("status", "cancelado")
+                .order("data_prevista")
+            ).execute().data
+        ) or []
+
+    par_bf = _executar_paralelo_sessao({"faturas": _q_fats, "movs": _q_movs_dfm}, max_workers=2)
+    faturas = par_bf.get("faturas") or []
+    movs = par_bf.get("movs") or []
+
+    fat_ids = [f["id"] for f in faturas if f.get("id")]
     pagos: dict[str, float] = {}
     desp_tot_por_fat: dict[str, int] = {}
     desp_pagas_por_fat: dict[str, int] = {}
@@ -33874,11 +27478,11 @@ def listar_boxes_fatura(
     reemb_pessoas_por_fat: dict[str, list[str]] = {}
     if fat_ids:
         pgs = (
-            supabase.table("lancamentos")
-            .select("id, fatura_id, valor, tipo, subtipo, status, is_emprestimo, emprestimo_pessoa")
-            .in_("fatura_id", fat_ids)
-            .execute()
-            .data
+            _aplicar_filtro_dono(
+                supabase.table("lancamentos")
+                .select("id, fatura_id, valor, tipo, subtipo, status, is_emprestimo, emprestimo_pessoa")
+                .in_("fatura_id", fat_ids)
+            ).execute().data
         ) or []
         for r in pgs:
             fid = r.get("fatura_id")
@@ -33919,38 +27523,34 @@ def listar_boxes_fatura(
                     if p_nome:
                         reemb_pessoas_por_fat.setdefault(fid_rb, []).append(p_nome)
             except Exception as ex_rb:
-                print(f"[SupabaseClient] Aviso ao agregar reembolsos pendentes de faturas: {ex_rb}")
-    for f in faturas or []:
+                print(f"[SupabaseClient] Aviso ao agregar reembolsos pendentes de faturas: {_sec.sanitizar_mensagem_log(ex_rb)}")
+    for f in faturas:
         fid = f.get("id")
         f["valor_pago_parcial"] = pagos.get(fid, 0.0)
         tot_d = desp_tot_por_fat.get(fid, 0)
         f["todas_despesas_pagas"] = (tot_d > 0 and desp_pagas_por_fat.get(fid, 0) == tot_d)
         f["reembolso_pendente"] = round(reemb_pendente_por_fat.get(fid, 0.0), 2)
         f["reembolso_pessoas"] = list(dict.fromkeys(reemb_pessoas_por_fat.get(fid, [])))
-    movs = (
-        supabase.table("dembox_fatura_movs")
-        .select("*")
-        .in_("caixinha_id", box_ids)
-        .neq("status", "cancelado")
-        .order("data_prevista")
-        .execute()
-        .data
-    ) or []
     resultado = []
     for b in boxes:
-        fs = [f for f in (faturas or []) if f["cartao_id"] == b.get("cartao_id")]
+        fs = [f for f in faturas if f["cartao_id"] == b.get("cartao_id")]
         ms = [m for m in movs if m["caixinha_id"] == b["id"]]
         b["faturas"], b["movimentos"] = fs, ms
         b["situacao"] = DF.calcular_situacao(fs, ms, mes_ref=mes_ref, ano_ref=ano_ref)
         resultado.append(b)
+    import copy as _cp
+    salvar_cache("boxes_fatura", _cp.deepcopy(resultado), subchave=subchave, ttl=TTL_RESUMO_POTES)
     return resultado
 
 
-def listar_cartoes_sem_box_fatura() -> list[dict]:
-    """Cartões ativos sem box de fatura (alimenta o banner de sugestão)."""
+def listar_cartoes_sem_box_fatura(
+    boxes_existentes: list[dict] | None = None,
+    forcar_atualizacao: bool = False,
+) -> list[dict]:
+    """Cartões ativos sem box de fatura (alimenta o banner de sugestão) reutilizando caches da sessão."""
     from core import dembox_fatura as DF
-    cartoes = listar_cartoes(forcar_atualizacao=True) or []
-    boxes = listar_boxes_fatura()
+    cartoes = listar_cartoes(forcar_atualizacao=forcar_atualizacao) or []
+    boxes = boxes_existentes if boxes_existentes is not None else listar_boxes_fatura(forcar_atualizacao=forcar_atualizacao)
     return DF.cartoes_sem_box(cartoes, boxes)
 
 
@@ -33960,8 +27560,9 @@ def criar_box_fatura(cartao_id: str) -> dict:
     cartao = obter_cartao(cartao_id)
     if not cartao:
         raise ValueError("Cartão não encontrado.")
-    user = usuario_atual()
+    uid = _exigir_user_id()
     payload = {
+        "user_id": uid,
         "nome": f"Fatura {cartao.get('nome', 'Cartão')}",
         "valor_meta": 0,
         "tipo_box": "fatura",
@@ -33971,8 +27572,6 @@ def criar_box_fatura(cartao_id: str) -> dict:
         "icone": "credit_card",
         "tipo_provisao": "despesa",
     }
-    if user:
-        payload["user_id"] = user.id
     try:
         resp = supabase.table("caixinhas_teto").insert(payload).execute()
     except Exception as ex:
@@ -33997,11 +27596,13 @@ def aportar_box_fatura(
     agendado: bool = False,
     conta_id: str | None = None,
 ) -> dict:
+    val = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor do aporte")
+    dt_ok = _sec.validar_data_iso(str(data)[:10], obrigatorio=True, nome_campo="Data") if data else None
     res = _rpc_box_fatura("dembox_fatura_registrar", {
         "p_caixinha_id": str(caixinha_id),
         "p_tipo": "aporte",
-        "p_valor": float(valor),
-        "p_data": data,
+        "p_valor": val,
+        "p_data": dt_ok,
         "p_status": "pendente" if agendado else "efetivado",
         "p_descricao": "Aporte agendado" if agendado else "Reserva DemBox Fatura",
         "p_conta_id": str(conta_id) if conta_id else None,
@@ -34016,10 +27617,11 @@ def retirar_box_fatura(
     valor: float,
     conta_id: str | None = None,
 ) -> dict:
+    val = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor do resgate")
     res = _rpc_box_fatura("dembox_fatura_registrar", {
         "p_caixinha_id": str(caixinha_id),
         "p_tipo": "retirada",
-        "p_valor": float(valor),
+        "p_valor": val,
         "p_data": None,
         "p_status": "efetivado",
         "p_descricao": "Resgate DemBox Fatura",
@@ -34031,8 +27633,13 @@ def retirar_box_fatura(
 
 
 def mover_entre_boxes_fatura(origem_id: str, destino_id: str, valor: float) -> dict:
+    if not origem_id or not destino_id:
+        raise ValueError("Informe o box de origem e o box de destino.")
+    if str(origem_id).strip() == str(destino_id).strip():
+        raise ValueError("O box de origem e o box de destino não podem ser iguais.")
+    val = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor da transferência")
     res = _rpc_box_fatura("dembox_fatura_transferir", {
-        "p_origem": str(origem_id), "p_destino": str(destino_id), "p_valor": float(valor),
+        "p_origem": str(origem_id), "p_destino": str(destino_id), "p_valor": val,
     })
     for tipo in ("caixinhas", "resumo_caixinhas", "dashboard"):
         invalidar_cache(tipo)
@@ -34040,9 +27647,11 @@ def mover_entre_boxes_fatura(origem_id: str, destino_id: str, valor: float) -> d
 
 
 def pagar_fatura_box(caixinha_id: str, fatura_id: str, conta_id: str, valor: float, data: str | None = None) -> dict:
+    val = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor do pagamento")
+    dt_ok = _sec.validar_data_iso(str(data)[:10], obrigatorio=True, nome_campo="Data do pagamento") if data else None
     res = _rpc_box_fatura("dembox_fatura_pagar", {
         "p_caixinha_id": str(caixinha_id), "p_fatura_id": str(fatura_id),
-        "p_conta_id": str(conta_id), "p_valor": float(valor), "p_data": data,
+        "p_conta_id": str(conta_id), "p_valor": val, "p_data": dt_ok,
     })
     for tipo in ("contas", "cartoes", "lancamentos", "faturas", "caixinhas", "resumo_caixinhas", "dashboard"):
         invalidar_cache(tipo)
@@ -34075,7 +27684,7 @@ def listar_perfis_trabalho_cache(
             return [dict(item) for item in cached]
 
     try:
-        query = supabase.table("perfis_trabalho").select("*")
+        query = _aplicar_filtro_dono(supabase.table("perfis_trabalho").select("*"))
         if membro_id:
             query = query.eq("membro_id", str(membro_id))
         if apenas_ativos:
@@ -34085,7 +27694,7 @@ def listar_perfis_trabalho_cache(
         salvar_cache("perfis_trabalho", dados, subchave=subchave, ttl=TTL_CADASTROS_BASE)
         return [dict(item) for item in dados]
     except Exception as ex:
-        print(f"[Supabase] Aviso ao listar perfis_trabalho (cache não gravado): {ex}")
+        print(f"[Supabase] Aviso ao listar perfis_trabalho (cache não gravado): {_sec.sanitizar_mensagem_log(ex)}")
         return []
 
 
@@ -34191,7 +27800,7 @@ def listar_pessoas_emprestimo() -> list[str]:
         )
         rows = (_aplicar_filtro_dono(q).execute().data) or []
     except Exception as ex:
-        print(f"[SupabaseClient] Aviso em listar_pessoas_emprestimo: {ex}")
+        print(f"[SupabaseClient] Aviso em listar_pessoas_emprestimo: {_sec.sanitizar_mensagem_log(ex)}")
         return []
 
     vistas: set[str] = set()
@@ -34231,7 +27840,7 @@ def obter_resumo_emprestimos_relatorio(
         rows = (_aplicar_filtro_dono(q).execute().data) or []
         return agrupar_emprestimos_por_pessoa(rows, data_inicio=data_inicio, data_fim=data_fim)
     except Exception as ex:
-        print(f"[SupabaseClient] Aviso em obter_resumo_emprestimos_relatorio: {ex}")
+        print(f"[SupabaseClient] Aviso em obter_resumo_emprestimos_relatorio: {_sec.sanitizar_mensagem_log(ex)}")
         return {
             "total_a_receber": 0.0,
             "qtd_pendentes": 0,
@@ -34317,7 +27926,7 @@ def obter_ondas_config_mes(
             salvar_cache("ondas_config", res, subchave=sub_k, ttl=TTL_CADASTROS_BASE)
             return res
     except Exception as ex:
-        print(f"[SupabaseClient] Aviso em obter_ondas_config_mes (usando fallback local): {ex}")
+        print(f"[SupabaseClient] Aviso em obter_ondas_config_mes (usando fallback local): {_sec.sanitizar_mensagem_log(ex)}")
 
     res_local = {
         "ano": a,
@@ -34397,7 +28006,7 @@ def salvar_ondas_config_mes(
             ).execute()
             origem = "supabase"
         except Exception as ex:
-            print(f"[SupabaseClient] Aviso em salvar_ondas_config_mes (mantido no fallback local): {ex}")
+            print(f"[SupabaseClient] Aviso em salvar_ondas_config_mes (mantido no fallback local): {_sec.sanitizar_mensagem_log(ex)}")
 
     res = {
         "ano": a,
@@ -34431,9 +28040,10 @@ def garantir_dembox_ponte(
     """
     from datetime import date as _date
 
-    v = round(float(valor or 0.0), 2)
-    if v <= 0.005:
-        return {"sucesso": False, "erro": "Valor da reserva deve ser maior que zero."}
+    try:
+        v = _validar_valor_payload(valor, permitir_zero=False, permitir_negativo=False, nome_campo="Valor da reserva")
+    except ValueError as ex_v:
+        return {"sucesso": False, "erro": str(ex_v)}
 
     a = int(ano)
     m = max(1, min(12, int(mes)))
@@ -34475,7 +28085,7 @@ def garantir_dembox_ponte(
             if rows_n:
                 existente = rows_n[0]
         except Exception as ex_n:
-            print(f"[SupabaseClient] Aviso busca fallback DemBox Ponte: {ex_n}")
+            print(f"[SupabaseClient] Aviso busca fallback DemBox Ponte: {_sec.sanitizar_mensagem_log(ex_n)}")
 
     criada = False
     if not existente:
@@ -34576,6 +28186,11 @@ def obter_balanco_ultimos_meses(
     m_fim = max(1, min(12, int(mes_ref or hoje_d.month)))
     a_fim = int(ano_ref or hoje_d.year)
 
+    subchave_bal = f"{_visao_cache_key()}|{qtd}|{a_fim:04d}-{m_fim:02d}"
+    cached_bal = obter_cache("balanco_meses", subchave=subchave_bal)
+    if isinstance(cached_bal, list):
+        return [dict(item) for item in cached_bal]
+
     meses_abrev = ("Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez")
     slots: list[tuple[int, int]] = []
     a_cur, m_cur = a_fim, m_fim
@@ -34641,7 +28256,9 @@ def obter_balanco_ultimos_meses(
 
         for item in mapa.values():
             item["saldo"] = round(item["receitas"] - item["despesas"], 2)
-        return [mapa[k] for k in slots]
+        saida_bal = [mapa[k] for k in slots]
+        salvar_cache("balanco_meses", [dict(x) for x in saida_bal], subchave=subchave_bal, ttl=180.0)
+        return saida_bal
     except Exception:
         try:
             b6 = obter_balanco_6_meses() or []
@@ -34779,11 +28396,12 @@ def atualizar_status_lancamentos_lote(
 ) -> dict:
     """
     Atualiza em lote o status (`'Pago'` | `'Pendente'`) dos lançamentos elegíveis.
-
-    TRAVA CONTÁBIL OBRIGATÓRIA:
+    TRAVAS DE SEGURANÇA E CONTABILIDADE OBRIGATÓRIAS:
+      - Teto de lote (<= 200 IDs por chamada).
+      - Ownership e trava de cartão verificados SEMPRE no banco com `_aplicar_filtro_dono`
+        (nunca confia em `lancamentos_contexto` vindo da UI; falha fechado em erro).
       - Compras vinculadas a cartão de crédito / fatura (`cartao_id` ou `fatura_id`)
-        NUNCA são marcadas como `Pago` individualmente — são filtradas e devolvidas
-        em `ignorados_cartao` (liquidação ocorre exclusivamente pela fatura).
+        NUNCA são marcadas como `Pago` individualmente.
     """
     st_norm = str(novo_status or "Pago").strip().lower()
     if st_norm in ("pago", "pagos"):
@@ -34801,6 +28419,9 @@ def atualizar_status_lancamentos_lote(
             vistos.add(sid)
             ids_unicos.append(sid)
 
+    if len(ids_unicos) > _MAX_LOTE_LANCAMENTOS:
+        raise ValueError(f"Limite máximo de {_MAX_LOTE_LANCAMENTOS} lançamentos por operação em lote.")
+
     if not ids_unicos:
         return {
             "sucesso": True,
@@ -34811,50 +28432,52 @@ def atualizar_status_lancamentos_lote(
             "mensagem": "Nenhum lançamento selecionado.",
         }
 
-    mapa_ctx: dict[str, dict] = {}
-    for it in lancamentos_contexto or []:
-        if isinstance(it, dict):
-            iid = str(it.get("id") or "").strip()
-            if iid:
-                mapa_ctx[iid] = it
-
-    ids_faltantes = [sid for sid in ids_unicos if sid not in mapa_ctx]
-    if ids_faltantes:
-        try:
-            q_chk = (
-                supabase.table("lancamentos")
-                .select("id, cartao_id, fatura_id, status")
-                .in_("id", ids_faltantes)
-            )
-            rows_chk = (_aplicar_filtro_dono(q_chk).execute().data) or []
-            for r in rows_chk:
-                if isinstance(r, dict) and r.get("id"):
-                    mapa_ctx[str(r["id"])] = r
-        except Exception:
-            pass
+    # Verificação autoritativa no banco (nunca confia em `lancamentos_contexto` da UI; fail-closed)
+    q_chk = (
+        supabase.table("lancamentos")
+        .select("id, cartao_id, fatura_id, status")
+        .in_("id", ids_unicos)
+    )
+    rows_chk = (_aplicar_filtro_dono(q_chk).execute().data) or []
+    mapa_db: dict[str, dict] = {
+        str(r["id"]): r for r in rows_chk if isinstance(r, dict) and r.get("id")
+    }
 
     elegiveis: list[str] = []
     ignorados_cartao: list[str] = []
     for sid in ids_unicos:
-        info = mapa_ctx.get(sid) or {}
+        info = mapa_db.get(sid)
+        if not info:
+            continue
         if str(info.get("cartao_id") or "").strip() or str(info.get("fatura_id") or "").strip():
             ignorados_cartao.append(sid)
         else:
             elegiveis.append(sid)
 
     if not elegiveis:
+        msg_vazio = (
+            "Compras no cartão só mudam para Pago quando a fatura for liquidada."
+            if ignorados_cartao
+            else "Nenhum lançamento autorizado encontrado para atualização."
+        )
         return {
             "sucesso": True,
             "novo_status": status_canon,
             "atualizados": 0,
             "ids_atualizados": [],
             "ignorados_cartao": ignorados_cartao,
-            "mensagem": "Compras no cartão só mudam para Pago quando a fatura for liquidada.",
+            "mensagem": msg_vazio,
         }
 
     payload_upd = _sanitizar_payload_update({"status": status_canon})
     q_upd = supabase.table("lancamentos").update(payload_upd).in_("id", elegiveis)
-    _aplicar_filtro_dono(q_upd).execute()
+    resp_upd = _aplicar_filtro_dono(q_upd).execute()
+    rows_upd = (resp_upd.data if (resp_upd and isinstance(resp_upd.data, list)) else None)
+    ids_confirmados = (
+        [str(r["id"]) for r in rows_upd if isinstance(r, dict) and r.get("id")]
+        if rows_upd is not None
+        else list(elegiveis)
+    )
 
     for tipo_cache in (
         "lancamentos",
@@ -34869,15 +28492,15 @@ def atualizar_status_lancamentos_lote(
     ):
         invalidar_cache(tipo_cache)
 
-    msg = f"{len(elegiveis)} lançamento(s) atualizado(s) para {status_canon}."
+    msg = f"{len(ids_confirmados)} lançamento(s) atualizado(s) para {status_canon}."
     if ignorados_cartao:
         msg += f" {len(ignorados_cartao)} item(ns) de cartão ignorado(s) (liquide pela fatura)."
 
     return {
         "sucesso": True,
         "novo_status": status_canon,
-        "atualizados": len(elegiveis),
-        "ids_atualizados": elegiveis,
+        "atualizados": len(ids_confirmados),
+        "ids_atualizados": ids_confirmados,
         "ignorados_cartao": ignorados_cartao,
         "mensagem": msg,
     }
@@ -34904,6 +28527,7 @@ def atualizar_pote_lancamentos_lote(
     """
     Reclassifica em lote o Pote Financeiro de múltiplos lançamentos,
     sincronizando obrigatoriamente a coluna `regra` via `core.potes.obter_regra_pote`.
+    Aplica limite de lote, validação de pertencimento do pote ao usuário e filtro de dono.
     """
     ids_unicos: list[str] = []
     vistos: set[str] = set()
@@ -34912,6 +28536,9 @@ def atualizar_pote_lancamentos_lote(
         if sid and sid not in vistos:
             vistos.add(sid)
             ids_unicos.append(sid)
+
+    if len(ids_unicos) > _MAX_LOTE_LANCAMENTOS:
+        raise ValueError(f"Limite máximo de {_MAX_LOTE_LANCAMENTOS} lançamentos por operação em lote.")
 
     pid_norm = str(pote_id).strip() if pote_id is not None and str(pote_id).strip() else None
 
@@ -34931,10 +28558,14 @@ def atualizar_pote_lancamentos_lote(
 
         potes_ref = potes
         if potes_ref is None:
-            try:
-                potes_ref = listar_potes() or []
-            except Exception:
-                potes_ref = []
+            potes_ref = listar_potes() or []
+        ids_potes_validos = {
+            str(p.get("id")).strip()
+            for p in (potes_ref or [])
+            if isinstance(p, dict) and p.get("id")
+        }
+        if ids_potes_validos and pid_norm not in ids_potes_validos:
+            raise PermissionError("Pote selecionado não pertence ao usuário autenticado.")
         regra_resolvida = obter_regra_pote(pid_norm, potes_ref)
 
     payload_in: dict[str, Any] = {"pote_id": pid_norm, "regra": regra_resolvida}
@@ -34942,7 +28573,13 @@ def atualizar_pote_lancamentos_lote(
     payload_upd = _sanitizar_payload_update(payload_in)
 
     q_upd = supabase.table("lancamentos").update(payload_upd).in_("id", ids_unicos)
-    _aplicar_filtro_dono(q_upd).execute()
+    resp_upd = _aplicar_filtro_dono(q_upd).execute()
+    rows_upd = (resp_upd.data if (resp_upd and isinstance(resp_upd.data, list)) else None)
+    ids_confirmados = (
+        [str(r["id"]) for r in rows_upd if isinstance(r, dict) and r.get("id")]
+        if rows_upd is not None
+        else list(ids_unicos)
+    )
 
     for tipo_cache in (
         "lancamentos",
@@ -34958,9 +28595,9 @@ def atualizar_pote_lancamentos_lote(
         "sucesso": True,
         "pote_id": pid_norm,
         "regra": payload_upd.get("regra"),
-        "atualizados": len(ids_unicos),
-        "ids_atualizados": ids_unicos,
-        "mensagem": f"Pote atualizado em {len(ids_unicos)} lançamento(s).",
+        "atualizados": len(ids_confirmados),
+        "ids_atualizados": ids_confirmados,
+        "mensagem": f"Pote atualizado em {len(ids_confirmados)} lançamento(s).",
     }
 
 
@@ -34975,5 +28612,3 @@ async def atualizar_pote_lancamentos_lote_async(
         pote_id,
         potes,
     )
-
-

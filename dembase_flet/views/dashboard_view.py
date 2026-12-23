@@ -30,6 +30,7 @@ from datetime import date, datetime
 import flet as ft
 from core import nav_guard
 from core import auth_flow
+from core import security as _sec
 from core.loading import (
     PLACEHOLDER_CARREGANDO,
     construir_card_erro_dashboard,
@@ -2536,7 +2537,7 @@ def criar_view_dashboard(
 
         except Exception as ex:
 
-            mostrar_feedback(page, f"Não foi possível atualizar o pote: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Não foi possível atualizar o pote. Tente novamente."), "erro")
 
     def _abrir_ajuste_rapido_dia_a_dia(pote_info: dict):
 
@@ -2907,7 +2908,7 @@ def criar_view_dashboard(
                     potes_finais.append(p_mesclado)
                 r_potes_ui["potes"] = potes_finais
         except Exception as ex_pot:
-            print(f"[DashboardView] Aviso ao mesclar potes: {ex_pot}")
+            print(f"[DashboardView] Aviso ao mesclar potes: {_sec.sanitizar_mensagem_log(ex_pot)}")
 
         try:
             from services import potes_service as _potes_svc_cache
@@ -3013,7 +3014,7 @@ def criar_view_dashboard(
                     )
                     est_upd["livre_gastar_detalhe"] = res_livre_upd.to_dict()
                 except Exception as ex_lg:
-                    print(f"[DashboardView] Aviso ao recalcular livre_para_gastar: {ex_lg}")
+                    print(f"[DashboardView] Aviso ao recalcular livre_para_gastar: {_sec.sanitizar_mensagem_log(ex_lg)}")
                 est_upd["carregando"] = False
                 est_upd["error_msg"] = None
                 est_upd["tem_dados"] = True
@@ -3998,7 +3999,7 @@ def criar_view_dashboard(
             try:
                 _renderizar_graficos_atuais()
             except Exception as ex_gr:
-                print(f"[DashboardView] Aviso ao renderizar gráficos legados: {ex_gr}")
+                print(f"[DashboardView] Aviso ao renderizar gráficos legados: {_sec.sanitizar_mensagem_log(ex_gr)}")
 
             _montar_secoes_ordenadas()
 

@@ -56,14 +56,17 @@ def _normalizar_mime_audio(mime_type: Optional[str]) -> str:
     return base or "audio/wav"
 
 
-def _sanitizar_detalhe_erro(exc: Exception, limite: int = 140) -> str:
-    """Remove possíveis segredos/chaves de uma mensagem de erro para exibição segura."""
-    texto = str(exc or "").replace("\r", " ").replace("\n", " ").strip()
-    texto = re.sub(r"AIza[0-9A-Za-z\-_]{10,}", "[CHAVE_OCULTA]", texto)
-    texto = re.sub(r"gsk_[0-9A-Za-z\-_]{10,}", "[CHAVE_OCULTA]", texto)
-    texto = re.sub(r"(?i)(api[_-]?key\s*[=:]\s*)[^\s,;\"']+", r"\1[OCULTA]", texto)
+_RE_URL_LOG = re.compile(r"(?i)https?://[^\s\"'<>]+")
+
+
+def _sanitizar_detalhe_erro(exc: Any, limite: int = 140) -> str:
+    """Remove possíveis segredos, tokens Bearer/JWT, URLs e PII antes de registrar em log."""
+    from core import security as _sec
+
+    texto = _sec.sanitizar_mensagem_log(exc, limite=0)
+    texto = _RE_URL_LOG.sub("[URL_OCULTA]", texto)
     texto = re.sub(r"\s+", " ", texto).strip()
-    if len(texto) > limite:
+    if limite > 0 and len(texto) > limite:
         texto = texto[: limite - 1].rstrip() + "…"
     return texto
 
@@ -424,7 +427,6 @@ def _descobrir_modelos_flash(client: Any, ja_tentados: set[str]) -> list[str]:
 
 def _traduzir_erro_api(exc: Exception, *, modelo: str = "") -> VoiceAIError:
     msg = str(exc or "").lower()
-    detalhe = _sanitizar_detalhe_erro(exc)
     if any(k in msg for k in ("429", "quota", "resource_exhausted", "rate limit")):
         return VoiceAIError(
             "Limite temporário da IA atingido. Aguarde alguns instantes e tente novamente.",
@@ -432,18 +434,17 @@ def _traduzir_erro_api(exc: Exception, *, modelo: str = "") -> VoiceAIError:
         )
     if any(k in msg for k in ("401", "403", "api key", "api_key", "permission_denied", "unauthenticated")):
         return VoiceAIError(
-            "Chave da IA (GEMINI_API_KEY) inválida ou sem permissão. Verifique as variáveis de ambiente do servidor.",
+            "Falha de autenticação com o serviço de IA. Contate o suporte ou verifique a configuração do servidor.",
             codigo="chave_invalida",
         )
     if _eh_erro_modelo_indisponivel(exc):
-        sufixo = f" ({modelo})" if modelo else ""
         return VoiceAIError(
-            f"Modelo de IA configurado{sufixo} indisponível na API. Verifique GEMINI_VOICE_MODEL no servidor.",
+            "O modelo de IA configurado está indisponível no momento. Tente novamente em instantes.",
             codigo="modelo_indisponivel",
         )
     if any(k in msg for k in ("400", "invalid_argument", "bad request", "unsupported mime", "unable to process input")):
         return VoiceAIError(
-            f"O áudio enviado não pôde ser reconhecido pela IA ({detalhe or 'formato inválido'}). "
+            "O áudio enviado não pôde ser reconhecido pela IA. "
             "Tente gravar novamente falando mais perto do microfone.",
             codigo="audio_invalido",
         )
@@ -457,9 +458,8 @@ def _traduzir_erro_api(exc: Exception, *, modelo: str = "") -> VoiceAIError:
             "Sem conexão com o serviço de IA. Verifique sua internet e tente novamente.",
             codigo="erro_rede",
         )
-    sufixo_diag = f" [{detalhe}]" if detalhe else ""
     return VoiceAIError(
-        f"Não foi possível processar seu comando agora{sufixo_diag}. Tente novamente em instantes.",
+        "Não foi possível processar seu comando agora. Tente novamente em instantes.",
         codigo="erro_api",
     )
 

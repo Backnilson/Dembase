@@ -18,11 +18,13 @@ Módulo de serviço financeiro (sem dependência de Flet/UI):
 from __future__ import annotations
 
 import calendar
+import math
 import re
 import unicodedata
 from datetime import date, datetime
 from typing import Any
 
+from core import security as _sec
 from core.dembox_fatura import fatura_esta_paga, restante_fatura
 
 CENT = 0.005
@@ -59,14 +61,17 @@ _DESCRICOES_TECNICAS_DEMBOX = (
 # =============================================================================
 
 def _f(v: Any) -> float:
+    if isinstance(v, bool) or v is None:
+        return 0.0
     try:
-        return float(v or 0.0)
+        val = float(v)
+        return val if math.isfinite(val) else 0.0
     except (TypeError, ValueError):
         return 0.0
 
 
 def _fmt_brl(valor: float) -> str:
-    v = round(float(valor or 0.0), 2)
+    v = round(_f(valor), 2)
     neg = v < -CENT
     s = f"{abs(v):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     return f"-R$ {s}" if neg else f"R$ {s}"
@@ -1331,24 +1336,64 @@ def carregar_plano_ondas_mes(
     dados_calendario: dict | None = None,
     resumo_potes: dict | None = None,
     resumo_caixinhas: dict | None = None,
+    demboxes_fatura_pre: list[dict] | None = None,
 ) -> dict:
     """
     Carrega e calcula o Plano Semanal (4 Semanas Fixas) do mês combinando dados
-    já carregados (ou buscando via `db`) com a configuração persistida de
-    alocações manuais e Ponte da Virada.
+    já carregados (ou buscando via `db` em paralelo preservando `ContextVar`)
+    com a configuração persistida de alocações manuais e Ponte da Virada.
     """
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+
     a = int(ano)
     m = max(1, min(12, int(mes)))
     ult_dia = calendar.monthrange(a, m)[1]
     dt_ini = f"{a:04d}-{m:02d}-01"
     dt_fim = f"{a:04d}-{m:02d}-{ult_dia:02d}"
 
-    cfg = {}
-    try:
-        if hasattr(db, "obter_ondas_config_mes"):
-            cfg = db.obter_ondas_config_mes(a, m, page=page) or {}
-    except Exception:
-        cfg = {}
+    # Fase 1: busca em paralelo todas as fontes independentes do mês atual
+    tarefas_base: dict[str, Any] = {}
+    if hasattr(db, "obter_ondas_config_mes"):
+        tarefas_base["cfg"] = lambda: db.obter_ondas_config_mes(a, m, page=page) or {}
+    if dados_calendario is None:
+        tarefas_base["cal"] = lambda: db.obter_calendario_financeiro_mes(
+            m, a, data_inicio=dt_ini, data_fim=dt_fim
+        )
+    if resumo_caixinhas is None:
+        tarefas_base["res_cx"] = lambda: db.obter_resumo_caixinhas(
+            data_inicio=dt_ini, data_fim=dt_fim
+        )
+    if demboxes_fatura_pre is None and hasattr(db, "listar_boxes_fatura"):
+        tarefas_base["boxes_fatura"] = lambda: db.listar_boxes_fatura(mes_ref=m, ano_ref=a) or []
+    if hasattr(db, "listar_faturas"):
+        tarefas_base["faturas_db"] = lambda: db.listar_faturas(mes=m, ano=a) or []
+    if resumo_potes is None and hasattr(db, "obter_config_caixa_livre_mes"):
+        tarefas_base["cfg_cl"] = lambda: db.obter_config_caixa_livre_mes(mes=m, ano=a) or {}
+
+    res_par: dict[str, Any] = {}
+    if len(tarefas_base) == 1:
+        k_u, fn_u = next(iter(tarefas_base.items()))
+        try:
+            res_par[k_u] = fn_u()
+        except Exception:
+            res_par[k_u] = None
+    elif len(tarefas_base) > 1:
+        with ThreadPoolExecutor(
+            max_workers=min(5, len(tarefas_base)),
+            thread_name_prefix="dembase-ondas",
+        ) as pool:
+            futs = {
+                k: pool.submit(contextvars.copy_context().run, fn)
+                for k, fn in tarefas_base.items()
+            }
+            for k, fut in futs.items():
+                try:
+                    res_par[k] = fut.result()
+                except Exception:
+                    res_par[k] = None
+
+    cfg = res_par.get("cfg") if isinstance(res_par.get("cfg"), dict) else {}
 
     alocs_manuais = dict(cfg.get("alocacoes_manuais") or {})
     ponte_ativa = (
@@ -1363,31 +1408,19 @@ def carregar_plano_ondas_mes(
     )
 
     # 1. Calendário financeiro do mês
-    cal = dados_calendario
-    if cal is None:
-        try:
-            cal = db.obter_calendario_financeiro_mes(m, a, data_inicio=dt_ini, data_fim=dt_fim)
-        except Exception:
-            cal = {}
-
+    cal = dados_calendario if dados_calendario is not None else (res_par.get("cal") or {})
     receitas, despesas = _extrair_lancamentos_calendario(cal, a, m)
 
     # 2. DemBoxes regulares do período
-    res_cx = resumo_caixinhas
-    if res_cx is None:
-        try:
-            res_cx = db.obter_resumo_caixinhas(data_inicio=dt_ini, data_fim=dt_fim)
-        except Exception:
-            res_cx = {}
+    res_cx = resumo_caixinhas if resumo_caixinhas is not None else (res_par.get("res_cx") or {})
     demboxes = list(res_cx.get("caixinhas") or []) if isinstance(res_cx, dict) else []
 
     # 3. DemBoxes Fatura e Faturas do mês
-    demboxes_fatura: list[dict] = []
-    try:
-        if hasattr(db, "listar_boxes_fatura"):
-            demboxes_fatura = db.listar_boxes_fatura(mes_ref=m, ano_ref=a) or []
-    except Exception:
-        demboxes_fatura = []
+    demboxes_fatura: list[dict] = (
+        list(demboxes_fatura_pre)
+        if demboxes_fatura_pre is not None
+        else list(res_par.get("boxes_fatura") or [])
+    )
 
     cartao_nome_por_id: dict[str, str] = {}
     faturas_map: dict[str, dict] = {}
@@ -1419,19 +1452,21 @@ def carregar_plano_ondas_mes(
                         f_copy["cartao_nome"] = cartao_nome_por_id[cid_cf]
                     faturas_map[fid] = f_copy
 
-    try:
-        if hasattr(db, "listar_faturas"):
-            for lf in (db.listar_faturas() or []):
-                if isinstance(lf, dict) and lf.get("id"):
-                    fid = str(lf["id"])
-                    if fid not in faturas_map:
-                        f_copy = dict(lf)
-                        cid_lf = str(f_copy.get("cartao_id") or "").strip()
-                        if not f_copy.get("cartao_nome") and cid_lf in cartao_nome_por_id:
-                            f_copy["cartao_nome"] = cartao_nome_por_id[cid_lf]
-                        faturas_map[fid] = f_copy
-    except Exception:
-        pass
+    faturas_db = res_par.get("faturas_db")
+    if not faturas_db and hasattr(db, "listar_faturas") and not faturas_map:
+        try:
+            faturas_db = db.listar_faturas() or []
+        except Exception:
+            faturas_db = []
+    for lf in (faturas_db or []):
+        if isinstance(lf, dict) and lf.get("id"):
+            fid = str(lf["id"])
+            if fid not in faturas_map:
+                f_copy = dict(lf)
+                cid_lf = str(f_copy.get("cartao_id") or "").strip()
+                if not f_copy.get("cartao_nome") and cid_lf in cartao_nome_por_id:
+                    f_copy["cartao_nome"] = cartao_nome_por_id[cid_lf]
+                faturas_map[fid] = f_copy
 
     faturas = list(faturas_map.values())
 
@@ -1439,13 +1474,9 @@ def carregar_plano_ondas_mes(
     perc_lib = 25.0
     rp = resumo_potes
     if rp is None:
-        try:
-            if hasattr(db, "obter_config_caixa_livre_mes"):
-                cfg_cl = db.obter_config_caixa_livre_mes(mes=m, ano=a) or {}
-                if cfg_cl.get("pct_investimento") is not None:
-                    perc_lib = _f(cfg_cl.get("pct_investimento"))
-        except Exception:
-            pass
+        cfg_cl = res_par.get("cfg_cl")
+        if isinstance(cfg_cl, dict) and cfg_cl.get("pct_investimento") is not None:
+            perc_lib = _f(cfg_cl.get("pct_investimento"))
     elif isinstance(rp, dict):
         cl = rp.get("caixa_livre") if isinstance(rp.get("caixa_livre"), dict) else {}
         cfg_d = rp.get("config_dinamica") if isinstance(rp.get("config_dinamica"), dict) else {}
@@ -1556,15 +1587,34 @@ def reservar_em_dembox_ponte(
     data_aporte: str | None = None,
 ) -> dict:
     """Cria/reutiliza de forma idempotente a DemBox Ponte da semana alvo e injeta o aporte Pago."""
+    valor_ok = _sec.validar_valor_monetario(
+        valor,
+        permitir_zero=False,
+        permitir_negativo=False,
+        nome_campo="Valor da reserva",
+    )
+    if valor_ok <= CENT:
+        raise ValueError("Valor da reserva deve ser maior que zero.")
+    data_aporte_ok = _sec.validar_data_iso(data_aporte, obrigatorio=False, nome_campo="Data do aporte")
+
     res = db.garantir_dembox_ponte(
         ano=int(ano),
         mes=int(mes),
         onda_destino_id=str(onda_destino_id),
         label_data=str(label_data),
-        valor=round(_f(valor), 2),
+        valor=valor_ok,
         conta_id=conta_id,
-        data_aporte=data_aporte,
+        data_aporte=data_aporte_ok,
     )
+    if isinstance(res, dict) and res.get("erro"):
+        return {
+            **res,
+            "sucesso": False,
+            "erro": _sec.mensagem_erro_amigavel(
+                res["erro"],
+                fallback="Não foi possível realizar a reserva no DemBox Ponte.",
+            ),
+        }
     if hasattr(db, "invalidar_cache"):
         for tipo_cache in ("caixinhas", "resumo_caixinhas", "dashboard", "calendario", "potes_resumo"):
             try:
@@ -1583,23 +1633,44 @@ def abastecer_dembox_direto(
 ) -> dict:
     """Abastece diretamente um DemBox específico (com status='Pago') a partir do Plano Semanal."""
     cid = str(caixinha_id or "").strip()
-    v = round(_f(valor), 2)
     if not cid:
         return {"sucesso": False, "erro": "DemBox inválido."}
-    if v <= CENT:
-        return {"sucesso": False, "erro": "Valor do abastecimento deve ser maior que zero."}
+    try:
+        v = _sec.validar_valor_monetario(
+            valor,
+            permitir_zero=False,
+            permitir_negativo=False,
+            nome_campo="Valor do abastecimento",
+        )
+        if v <= CENT:
+            return {"sucesso": False, "erro": "Valor do abastecimento deve ser maior que zero."}
+        data_aporte_ok = _sec.validar_data_iso(data_aporte, obrigatorio=False, nome_campo="Data do aporte")
+    except ValueError as ex_val:
+        return {
+            "sucesso": False,
+            "erro": _sec.mensagem_erro_amigavel(
+                ex_val,
+                fallback="Valor do abastecimento inválido.",
+            ),
+        }
 
     res = db.injetar_saldo_caixinha(
         caixinha_id=cid,
         valor=v,
         descricao="Abastecimento via Plano de Ondas",
         conta_id=conta_id,
-        data_aporte=data_aporte,
+        data_aporte=data_aporte_ok,
         gerar_despesa=True,
         status="Pago",
     )
     if isinstance(res, dict) and res.get("erro"):
-        return {"sucesso": False, "erro": str(res["erro"])}
+        return {
+            "sucesso": False,
+            "erro": _sec.mensagem_erro_amigavel(
+                res["erro"],
+                fallback="Não foi possível abastecer o DemBox. Tente novamente.",
+            ),
+        }
 
     if hasattr(db, "invalidar_cache"):
         for tipo_cache in ("caixinhas", "resumo_caixinhas", "dashboard", "calendario", "potes_resumo"):

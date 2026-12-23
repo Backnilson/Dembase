@@ -1099,7 +1099,7 @@ class TestCapturaMicrofoneWebEDesktop:
         wav = pcm16_para_wav_bytes([voz_audivel], sample_rate=16000, channels=1, validar_silencio=True)
         assert wav[:4] == b"RIFF"
 
-    def test_gemini_fallback_automatico_em_404_e_sanitizacao_erro(self, contexto_real: VoiceUserContext):
+    def test_gemini_fallback_automatico_em_404_e_sanitizacao_erro(self, contexto_real: VoiceUserContext, capsys):
         prov = GeminiVoiceProvider(api_key="AIzaSyFakeSecretKey1234567890", model="modelo-inexistente-xyz")
         fake_client = mock.MagicMock()
         # 1ª chamada (modelo custom) falha com 404; 2ª chamada (fallback gemini-2.5-flash) sucede!
@@ -1114,7 +1114,7 @@ class TestCapturaMicrofoneWebEDesktop:
         assert dados["descricao"] == "Almoço"
         assert fake_client.models.generate_content.call_count == 2
 
-        # Erro genérico sanitiza chave de API e não vaza segredo
+        # Erro genérico sanitiza chave de API no log e exibe mensagem genérica amigável na UI
         fake_client_err = mock.MagicMock()
         fake_client_err.models.generate_content.side_effect = RuntimeError(
             "Falha inesperada com AIzaSyFakeSecretKey1234567890 no payload"
@@ -1124,7 +1124,10 @@ class TestCapturaMicrofoneWebEDesktop:
                 prov.extrair_texto("Almoço 40 reais", contexto_real)
         assert exc_info.value.codigo == "erro_api"
         assert "AIzaSyFakeSecretKey" not in str(exc_info.value)
-        assert "[CHAVE_OCULTA]" in str(exc_info.value)
+        assert "Não foi possível processar seu comando agora" in str(exc_info.value)
+        stdout_log = capsys.readouterr().out
+        assert "AIzaSyFakeSecretKey" not in stdout_log
+        assert "[GEMINI_KEY_OCULTA]" in stdout_log
 
     def test_normalizacao_mime_mobile_e_nao_mascarar_erros(self):
         from services.voice_ai.gemini_provider import (
@@ -1329,7 +1332,10 @@ class TestVozV2Card4:
         fake_http = mock.MagicMock()
         fake_http.post.side_effect = [resp_stt, resp_llm]
 
-        with mock.patch("httpx.Client", return_value=fake_http):
+        with mock.patch("httpx.Client", return_value=fake_http), mock.patch(
+            "services.supabase_client.usuario_atual",
+            return_value=SimpleNamespace(id="user-groq-test", email="groq@exemplo.com"),
+        ):
             lote = svc.processar_audio_lote(b"RIFF_WAV_FAKE", "audio/wav", contexto_v2)
 
         assert lote.provedor == "groq"

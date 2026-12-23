@@ -24,16 +24,25 @@ def _cache_potes_ui_mes() -> dict[str, dict]:
     return _CACHE_POTES_UI_MES
 
 
+def _chave_potes_ui(ano: int, mes: int) -> str:
+    visao = getattr(_sec.obter_sessao_ativa(), "visao_membros_chave", "casa") or "casa"
+    return f"{visao}|{int(ano):04d}-{int(mes):02d}"
+
+
 def registrar_resumo_potes_ui_mes(ano: int, mes: int, resumo_ui: dict | None) -> None:
-    """Registra em RAM (isolado por sessão) o resumo final dos 6 Potes para o mês."""
+    """Registra em RAM (isolado por sessão e visão) o resumo final dos 6 Potes para o mês."""
     if not isinstance(resumo_ui, dict) or not resumo_ui.get("potes"):
         return
     try:
-        chave = f"{int(ano):04d}-{int(mes):02d}"
-        _cache_potes_ui_mes()[chave] = {
-            "dados": dict(resumo_ui),
-            "expira_em": time.monotonic() + _TTL_POTES_UI_MES,
-        }
+        chave = _chave_potes_ui(ano, mes)
+        with _sec.obter_sessao_ativa().lock:
+            cache_ui = _cache_potes_ui_mes()
+            cache_ui[chave] = {
+                "dados": dict(resumo_ui),
+                "expira_em": time.monotonic() + _TTL_POTES_UI_MES,
+            }
+            _sec.touch_lru_key(cache_ui, chave)
+            _sec.evict_lru_dict(cache_ui, _sec.MAX_SESSION_CACHE_ENTRIES_PERIOD)
     except Exception:
         pass
 
@@ -45,29 +54,38 @@ def obter_resumo_potes_cache_mes(ano: int, mes: int) -> dict | None:
     para o cache `potes_resumo` do `supabase_client`.
     """
     agora = time.monotonic()
-    cache_ui = _cache_potes_ui_mes()
-    # Se o cache central de potes_resumo foi invalidado (ex: após salvar lançamento), limpa o espelho UI
-    cache_central = getattr(db, "_CACHE_RAM", {}).get("potes_resumo")
-    if isinstance(cache_central, dict) and not cache_central and cache_ui:
-        cache_ui.clear()
+    with _sec.obter_sessao_ativa().lock:
+        cache_ui = _cache_potes_ui_mes()
+        # Se o cache central de potes_resumo foi invalidado (ex: após salvar lançamento), limpa o espelho UI
+        cache_central = getattr(db, "_CACHE_RAM", {}).get("potes_resumo")
+        if isinstance(cache_central, dict) and not cache_central and cache_ui:
+            cache_ui.clear()
 
-    chave = f"{int(ano):04d}-{int(mes):02d}"
-    entrada = cache_ui.get(chave)
-    if entrada and agora < float(entrada.get("expira_em") or 0.0):
-        dados = entrada.get("dados")
-        if isinstance(dados, dict) and dados.get("potes"):
-            return dict(dados)
+        chave = _chave_potes_ui(ano, mes)
+        chave_legada = f"{int(ano):04d}-{int(mes):02d}"
+        entrada = cache_ui.get(chave) or cache_ui.get(chave_legada)
+        if entrada and agora < float(entrada.get("expira_em") or 0.0):
+            dados = entrada.get("dados")
+            if isinstance(dados, dict) and dados.get("potes"):
+                if chave in cache_ui:
+                    _sec.touch_lru_key(cache_ui, chave)
+                return dict(dados)
 
-    # Fallback: procura no cache RAM central `potes_resumo` por chave do mês correspondente
-    if isinstance(cache_central, dict):
-        prefixo = f"{int(ano):04d}-{int(mes):02d}-01_{int(ano):04d}-{int(mes):02d}-"
-        for k, v in cache_central.items():
-            if not str(k).startswith(prefixo) or not isinstance(v, dict):
-                continue
-            if agora < float(v.get("expira_em") or 0.0):
-                dados = v.get("dados")
-                if isinstance(dados, dict) and dados.get("potes"):
-                    return dict(dados)
+        # Fallback: procura no cache RAM central `potes_resumo` por chave do mês correspondente
+        if isinstance(cache_central, dict):
+            visao = getattr(_sec.obter_sessao_ativa(), "visao_membros_chave", "casa") or "casa"
+            prefixo_periodo = f"{int(ano):04d}-{int(mes):02d}-01_{int(ano):04d}-{int(mes):02d}-"
+            for k, v in list(cache_central.items()):
+                ks = str(k)
+                if not (
+                    ks.startswith(prefixo_periodo)
+                    or (f"|{visao}|" in ks and prefixo_periodo in ks)
+                ) or not isinstance(v, dict):
+                    continue
+                if agora < float(v.get("expira_em") or 0.0):
+                    dados = v.get("dados")
+                    if isinstance(dados, dict) and dados.get("potes"):
+                        return dict(dados)
     return None
 
 
@@ -174,6 +192,35 @@ def salvar_config_dinamica_db(
     extras_dispensados: list[str] | None = None,
 ) -> dict:
     """Persiste as configurações dinâmicas dos potes e Caixa Livre no banco."""
+    if pct_investimento is not None:
+        pct_investimento = round(
+            _sec.validar_valor_monetario(
+                pct_investimento,
+                permitir_zero=True,
+                permitir_negativo=False,
+                maximo=100.0,
+                nome_campo="Percentual de investimento",
+            ),
+            1,
+        )
+    if dia_a_dia_teto_manual is not None:
+        dia_a_dia_teto_manual = _sec.validar_valor_monetario(
+            dia_a_dia_teto_manual,
+            permitir_zero=True,
+            permitir_negativo=False,
+            nome_campo="Teto manual Dia a Dia",
+        )
+    if pct_renda_extra is not None:
+        pct_renda_extra = round(
+            _sec.validar_valor_monetario(
+                pct_renda_extra,
+                permitir_zero=True,
+                permitir_negativo=False,
+                maximo=100.0,
+                nome_campo="Percentual de renda extra",
+            ),
+            1,
+        )
     try:
         res = db.salvar_config_dinamica_potes_mes(
             mes,
@@ -205,8 +252,15 @@ def obter_pct_investimento_db(mes: int, ano: int) -> tuple[float | None, bool]:
 
 def salvar_pct_investimento_db(mes: int, ano: int, pct_investimento: float) -> None:
     """Persiste no banco a proporção do Caixa Livre (Liberdade vs Prazeres) para o mês."""
+    pct_validado = _sec.validar_valor_monetario(
+        pct_investimento,
+        permitir_zero=True,
+        permitir_negativo=False,
+        maximo=100.0,
+        nome_campo="Percentual de investimento",
+    )
     try:
-        db.salvar_config_caixa_livre_mes(mes, ano, round(max(0.0, min(100.0, float(pct_investimento))), 1))
+        db.salvar_config_caixa_livre_mes(mes, ano, round(pct_validado, 1))
         db.invalidar_cache("dashboard")
     except Exception:
         pass
@@ -270,7 +324,16 @@ def registrar_receita(dados_lancamento: dict) -> dict:
 
     Retorna {"lancamento": {...}, "distribuicao": [{pote_id, percentual, valor}]}.
     """
-    valor = P.para_decimal(dados_lancamento.get("valor"))
+    try:
+        valor_num = _sec.validar_valor_monetario(
+            dados_lancamento.get("valor"),
+            permitir_zero=False,
+            permitir_negativo=False,
+            nome_campo="Valor da receita",
+        )
+    except ValueError as ex:
+        raise P.ErroPotes([str(ex)]) from ex
+    valor = P.para_decimal(valor_num)
     if valor <= Decimal("0"):
         raise P.ErroPotes(["O valor da receita deve ser maior que zero."])
 
@@ -301,12 +364,17 @@ def registrar_receita(dados_lancamento: dict) -> dict:
 
 
 def _mensagem_banco(ex: Exception) -> str:
-    texto = str(ex)
+    texto = str(ex or "")
     for marcador in ("POTES_INVALIDOS:",):
         if marcador in texto:
             trecho = texto.split(marcador, 1)[1]
-            return trecho.split('"')[0].split("'")[0].strip().rstrip("}").strip()
-    return f"Erro ao salvar: {texto}"
+            msg = trecho.split('"')[0].split("'")[0].strip().rstrip("}").strip()
+            if msg:
+                return _sec.sanitizar_mensagem_log(msg, limite=180)
+    return _sec.mensagem_erro_amigavel(
+        ex,
+        fallback="Não foi possível salvar a configuração dos potes. Tente novamente.",
+    )
 
 
 def ler_renda_referencia() -> Decimal:
@@ -314,18 +382,33 @@ def ler_renda_referencia() -> Decimal:
 
 
 def salvar_renda_referencia(valor) -> Decimal:
-    renda = P.para_decimal(valor, default=Decimal("0"))
-    if renda < 0:
-        raise P.ErroPotes(["A renda de referência não pode ser negativa."])
-    renda = renda.quantize(P.CENTAVO)
+    try:
+        val_num = _sec.validar_valor_monetario(
+            valor,
+            permitir_zero=True,
+            permitir_negativo=False,
+            nome_campo="Renda de referência",
+        )
+    except ValueError as ex:
+        raise P.ErroPotes([str(ex)]) from ex
+    renda = P.para_decimal(val_num).quantize(P.CENTAVO)
     db.salvar_renda_referencia(float(renda))
     return renda
 
 
 def redistribuir_receita(lancamento_id: str, valor, data: str | None = None) -> list[dict]:
     """Recalcula e regrava a distribuição de uma receita editada (valor novo)."""
+    try:
+        valor_num = _sec.validar_valor_monetario(
+            valor,
+            permitir_zero=False,
+            permitir_negativo=False,
+            nome_campo="Valor da receita",
+        )
+    except ValueError as ex:
+        raise P.ErroPotes([str(ex)]) from ex
     m_rec, a_rec = _extrair_mes_ano_data(data)
-    distribuicao = P.distribuir_valor(valor, carregar_potes(mes=m_rec, ano=a_rec))
+    distribuicao = P.distribuir_valor(valor_num, carregar_potes(mes=m_rec, ano=a_rec))
     try:
         db.registrar_distribuicao_receita(lancamento_id, distribuicao)
     except Exception as ex:

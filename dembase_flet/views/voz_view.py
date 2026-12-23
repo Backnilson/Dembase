@@ -30,6 +30,7 @@ from core.constants import MESES_NOMES, formatar_data_br, formatar_moeda_input
 from core.nav import navegar
 from core.responsive import is_mobile
 from core.router import ROTA_DASHBOARD
+from core import storage
 import core.theme as T
 from core.theme import (
     borda,
@@ -95,11 +96,13 @@ _EXEMPLOS_VOZ: list[tuple[str, str]] = [
 # =============================================================================
 # HELPERS LOCAIS
 # =============================================================================
-def _fmt_brl(valor: Any) -> str:
+def _fmt_brl(valor: Any, *, privacidade: bool = False) -> str:
     try:
         v = float(valor)
         if v <= 0:
             return ""
+        if privacidade:
+            return "R$ •••"
         return f"R$ {formatar_moeda_input(v)}"
     except (TypeError, ValueError):
         return ""
@@ -203,6 +206,7 @@ def _notificar_badge_shell(page: ft.Page) -> None:
 
 
 _MAX_PCM_BYTES = 10 * 1024 * 1024  # ~5 min de áudio mono 16kHz PCM16 (~32 KB/s)
+_MAX_UPLOAD_AUDIO_BYTES = 10 * 1024 * 1024  # Teto rígido de 10 MB para upload de áudio (anti-OOM)
 
 
 def _eh_erro_permissao_mic(exc: BaseException) -> bool:
@@ -267,6 +271,7 @@ def montar_card_preview_item(
     on_editar: Optional[Any] = None,
     on_excluir: Optional[Any] = None,
     ocupado: bool = False,
+    privacidade: bool = False,
 ) -> ft.Container:
     """Renderiza um card compacto de prévia para um lançamento extraído em `/voz` V2."""
     dados = getattr(item, "dados_estruturados", None) or {}
@@ -279,7 +284,7 @@ def montar_card_preview_item(
     tipo_cor = T.RECEITA if eh_receita else T.DESPESA
     descricao = str(dados.get("descricao") or "").strip()
     valor_raw = dados.get("valor")
-    valor_fmt = _fmt_brl(valor_raw)
+    valor_fmt = _fmt_brl(valor_raw, privacidade=privacidade)
     data_fmt = _fmt_data_segura(dados.get("data"))
     forma = str(dados.get("forma_movimentacao") or "").strip()
     total_parcelas = int(dados.get("total_parcelas") or 1)
@@ -811,7 +816,8 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                     channels=estado["stream_channels"],
                 )
         except Exception as exc:
-            print(f"[DemBase Voz] Falha ao inicializar AudioRecorder: {exc}")
+            from core import security as _sec
+            print(f"[DemBase Voz] Falha ao inicializar AudioRecorder: {_sec.sanitizar_mensagem_log(exc)}")
             rec = None
         if rec is not None:
             _registrar_servico(page, rec)
@@ -978,7 +984,8 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             if _eh_erro_permissao_mic(exc):
                 estado["aviso_mic"] = _mensagem_permissao_negada()
             else:
-                print(f"[DemBase Voz] Erro ao iniciar gravação: {exc}")
+                from core import security as _sec
+                print(f"[DemBase Voz] Erro ao iniciar gravação: {_sec.sanitizar_mensagem_log(exc)}")
                 estado["aviso_mic"] = (
                     "Não foi possível acessar o microfone neste dispositivo/navegador. "
                     "Verifique se o microfone está liberado no navegador ou use "
@@ -1000,11 +1007,14 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             try:
                 output_path = await _chamar_talvez_async(rec.stop_recording)
             except Exception as exc:
+                from core import security as _sec
                 estado["capturando_stream"] = False
                 estado["pcm_chunks"] = []
                 estado["pcm_bytes_total"] = 0
                 _apagar_temp_silencioso(temp_path)
-                estado["erro_msg"] = f"Erro ao finalizar a gravação: {exc}"
+                estado["erro_msg"] = _sec.mensagem_erro_amigavel(
+                    exc, fallback="Não foi possível finalizar a gravação. Tente novamente."
+                )
                 estado["fase"] = "error"
                 _renderizar_palco()
                 return
@@ -1031,7 +1041,10 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                 _renderizar_palco()
                 return
             except Exception as exc:
-                estado["erro_msg"] = f"Não foi possível montar o áudio gravado ({exc})."
+                from core import security as _sec
+                estado["erro_msg"] = _sec.mensagem_erro_amigavel(
+                    exc, fallback="Não foi possível montar o áudio gravado. Tente novamente."
+                )
                 estado["fase"] = "error"
                 _renderizar_palco()
                 return
@@ -1063,8 +1076,11 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             _renderizar_palco()
             return
         except Exception as exc:
+            from core import security as _sec
             _apagar_temp_silencioso(temp_path)
-            estado["erro_msg"] = f"Não foi possível ler o áudio gravado ({exc})."
+            estado["erro_msg"] = _sec.mensagem_erro_amigavel(
+                exc, fallback="Não foi possível ler o áudio gravado. Tente novamente."
+            )
             estado["fase"] = "error"
             _renderizar_palco()
             return
@@ -1101,30 +1117,65 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                 with_data=True,
             )
         except Exception as exc:
-            mostrar_feedback(page, f"Não foi possível abrir o seletor de áudio: {exc}", "erro")
+            from core import security as _sec
+            mostrar_feedback(
+                page,
+                _sec.mensagem_erro_amigavel(exc, fallback="Não foi possível abrir o seletor de áudio."),
+                "erro",
+            )
             return
 
         if not arquivos:
             return
 
+        from core import security as _sec
+
         arq = arquivos[0]
         nome = str(getattr(arq, "name", "") or "audio.wav")
         mime = detectar_mime_audio(nome)
+        tamanho_informado = getattr(arq, "size", None)
+        if isinstance(tamanho_informado, (int, float)) and tamanho_informado > _MAX_UPLOAD_AUDIO_BYTES:
+            mostrar_feedback(
+                page,
+                "Arquivo de áudio muito grande (máximo permitido: 10 MB).",
+                "alerta",
+            )
+            return
         audio_bytes = getattr(arq, "bytes", None)
 
-        if not audio_bytes:
+        if not audio_bytes and not _sec.eh_modo_web(page):
             caminho = getattr(arq, "path", None)
             if caminho and os.path.exists(caminho):
                 try:
-                    audio_bytes = Path(caminho).read_bytes()
+                    p_arq = Path(caminho)
+                    if p_arq.stat().st_size > _MAX_UPLOAD_AUDIO_BYTES:
+                        mostrar_feedback(
+                            page,
+                            "Arquivo de áudio muito grande (máximo permitido: 10 MB).",
+                            "alerta",
+                        )
+                        return
+                    audio_bytes = p_arq.read_bytes()
                 except OSError as exc:
-                    mostrar_feedback(page, f"Erro ao ler arquivo de áudio: {exc}", "erro")
+                    mostrar_feedback(
+                        page,
+                        _sec.mensagem_erro_amigavel(exc, fallback="Não foi possível ler o arquivo de áudio."),
+                        "erro",
+                    )
                     return
 
         if not audio_bytes:
             mostrar_feedback(
                 page,
                 "Não foi possível ler o conteúdo do arquivo selecionado.",
+                "alerta",
+            )
+            return
+
+        if len(audio_bytes) > _MAX_UPLOAD_AUDIO_BYTES:
+            mostrar_feedback(
+                page,
+                "Arquivo de áudio muito grande (máximo permitido: 10 MB).",
                 "alerta",
             )
             return
@@ -1201,7 +1252,12 @@ def construir_view_voz(page: ft.Page) -> ft.View:
             await _atualizar_badge_inbox()
             _notificar_badge_shell(page)
         except Exception as exc:
-            mostrar_feedback(page, f"Não foi possível enviar para o Sininho: {exc}", "erro")
+            from core import security as _sec
+            mostrar_feedback(
+                page,
+                _sec.mensagem_erro_amigavel(exc, fallback="Não foi possível enviar para o Sininho. Tente novamente."),
+                "erro",
+            )
         finally:
             estado["salvando"] = False
             _renderizar_palco()
@@ -1833,6 +1889,7 @@ def construir_view_voz(page: ft.Page) -> ft.View:
                         on_editar=_abrir_edicao_item,
                         on_excluir=_excluir_item_preview,
                         ocupado=estado["salvando"],
+                        privacidade=storage.obter_modo_privacidade(page),
                     )
                 )
 

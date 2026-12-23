@@ -60,21 +60,26 @@ def _salvar_local_json(dados: dict, page: Optional[ft.Page] = None) -> None:
         _LOCAL_DIR.mkdir(parents=True, exist_ok=True)
         with open(_LOCAL_FILE, "w", encoding="utf-8") as f:
             json.dump(dados, f, ensure_ascii=False, indent=2)
+        if os.name != "nt":
+            try:
+                os.chmod(_LOCAL_FILE, 0o600)
+            except Exception:
+                pass
     except Exception:
         pass
 
 
-def expurgar_tokens_locais() -> None:
+def expurgar_tokens_locais(page: Optional[ft.Page] = None) -> None:
     """Remove tokens de sessão salvos em disco (usado apenas no logout explícito ou sessão expirada)."""
     try:
-        dados = _ler_local_json()
+        dados = _ler_local_json(page)
         alterou = False
         for k in ("auth_access_token", "auth_refresh_token", "manter_conectado", "ultima_rota"):
             if k in dados:
                 dados.pop(k, None)
                 alterou = True
         if alterou:
-            _salvar_local_json(dados)
+            _salvar_local_json(dados, page)
     except Exception:
         pass
 
@@ -103,9 +108,9 @@ async def salvar_ultimo_email(page: ft.Page, email: str) -> None:
             await sp.set("lembrar_email", em)
         except Exception:
             pass
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["lembrar_email"] = em
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
     session_set(page, "lembrar_email", em)
 
 
@@ -119,7 +124,7 @@ async def carregar_ultimo_email(page: ft.Page) -> str:
                 return str(val).strip()
         except Exception:
             pass
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     val_local = local.get("lembrar_email") or local.get("auth_email") or ""
     if val_local:
         return str(val_local).strip()
@@ -244,13 +249,13 @@ def obter_graficos_dashboard_memoria(page: ft.Page, padrao: list[str]) -> list[s
         if migrados != val_sess:
             session_set(page, "graficos_dashboard", migrados)
         return migrados
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     val_local = local.get("graficos_dashboard")
     if isinstance(val_local, list) and val_local:
         migrados = _migrar_ids_graficos(list(val_local))
         if migrados != val_local:
             local["graficos_dashboard"] = migrados
-            _salvar_local_json(local)
+            _salvar_local_json(local, page)
         session_set(page, "graficos_dashboard", migrados)
         return migrados
     return _migrar_ids_graficos(list(padrao))
@@ -260,9 +265,9 @@ def salvar_graficos_dashboard_sync(page: ft.Page, ids: list[str]) -> None:
     """Salva de forma síncrona a lista de IDs de gráficos ativos na sessão e em disco."""
     lista = _migrar_ids_graficos(list(ids))
     session_set(page, "graficos_dashboard", lista)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["graficos_dashboard"] = lista
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 async def salvar_graficos_dashboard(page: ft.Page, ids: list[str]) -> None:
@@ -284,7 +289,7 @@ def obter_dia_ciclo_padrao(page: ft.Page) -> int:
     val = session_get(page, "dia_ciclo_financeiro")
     if isinstance(val, int) and 1 <= val <= 28:
         return val
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     dia_local = local.get("dia_ciclo_financeiro")
     if isinstance(dia_local, int) and 1 <= dia_local <= 28:
         session_set(page, "dia_ciclo_financeiro", dia_local)
@@ -296,9 +301,9 @@ def salvar_dia_ciclo_padrao(page: ft.Page, dia: int) -> None:
     """Persiste o dia inicial do ciclo financeiro (1 a 28)."""
     d = max(1, min(28, int(dia)))
     session_set(page, "dia_ciclo_financeiro", d)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["dia_ciclo_financeiro"] = d
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 
@@ -310,7 +315,7 @@ def manter_conectado_ativo(page: ft.Page) -> bool:
     val_sess = session_get(page, "manter_conectado", None)
     if isinstance(val_sess, bool):
         return val_sess
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     return bool(local.get("manter_conectado", False))
 
 
@@ -338,7 +343,7 @@ async def salvar_sessao_autenticada(
         session_set(page, "lembrar_email", em)
 
     sp = _obter_sp(page)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     if em:
         dados["lembrar_email"] = em
 
@@ -348,7 +353,7 @@ async def salvar_sessao_autenticada(
         dados["auth_refresh_token"] = refresh_token
         if em:
             dados["auth_email"] = em
-        _salvar_local_json(dados)
+        _salvar_local_json(dados, page)
 
         if sp:
             try:
@@ -364,7 +369,7 @@ async def salvar_sessao_autenticada(
         dados["manter_conectado"] = False
         dados.pop("auth_access_token", None)
         dados.pop("auth_refresh_token", None)
-        _salvar_local_json(dados)
+        _salvar_local_json(dados, page)
 
         if sp:
             try:
@@ -402,14 +407,14 @@ def salvar_sessao_autenticada_sync(
         session_set(page, "lembrar_email", em)
 
     if deve_persistir:
-        dados = _ler_local_json()
+        dados = _ler_local_json(page)
         dados["manter_conectado"] = True
         dados["auth_access_token"] = access_token
         dados["auth_refresh_token"] = refresh_token
         if em:
             dados["auth_email"] = em
             dados["lembrar_email"] = em
-        _salvar_local_json(dados)
+        _salvar_local_json(dados, page)
 
         # Agenda gravação assíncrona no SharedPreferences (Web/Mobile/Desktop)
         async def _sync_sp():
@@ -454,7 +459,7 @@ async def carregar_sessao_autenticada(page: ft.Page) -> Tuple[str, str, str]:
 
     # 2. Fallback local JSON (Desktop/IDE)
     if not acc or not ref:
-        local = _ler_local_json()
+        local = _ler_local_json(page)
         if local.get("manter_conectado", False):
             acc = str(local.get("auth_access_token") or "")
             ref = str(local.get("auth_refresh_token") or "")
@@ -477,7 +482,7 @@ def carregar_sessao_autenticada_sync(page: ft.Page) -> Tuple[str, str, str]:
     ref = session_get(page, "auth_refresh_token", "") or ""
     email = session_get(page, "auth_email", "") or ""
     if not acc or not ref:
-        local = _ler_local_json()
+        local = _ler_local_json(page)
         if local.get("manter_conectado", False):
             acc = str(local.get("auth_access_token") or "")
             ref = str(local.get("auth_refresh_token") or "")
@@ -490,28 +495,40 @@ async def limpar_sessao_autenticada(page: ft.Page) -> None:
     Limpa tokens de sessão autenticada em todos os níveis (usado no logout explícito ou token expirado).
     Preserva 'lembrar_email' para que o campo de e-mail venha pré-preenchido no próximo login.
     """
+    uid_sess = str(
+        session_get(page, "auth_user_id", "") or session_get(page, "auth_email", "") or ""
+    ).strip()
     sp = _obter_sp(page)
     if sp:
         try:
-            await sp.remove("auth_access_token")
-            await sp.remove("auth_refresh_token")
-            await sp.remove("auth_email")
-            await sp.remove("manter_conectado")
-            await sp.remove("ultima_rota")
+            for sp_key in (
+                "auth_access_token",
+                "auth_refresh_token",
+                "auth_email",
+                "manter_conectado",
+                "ultima_rota",
+                "graficos_dashboard",
+            ):
+                await sp.remove(sp_key)
+            if uid_sess:
+                await sp.remove(f"alertas_dispensados_{uid_sess}")
+                await sp.remove(f"home_widgets_cfg_{uid_sess}")
+            await sp.remove("home_widgets_cfg_default")
         except Exception:
             pass
 
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados.pop("auth_access_token", None)
     dados.pop("auth_refresh_token", None)
     dados.pop("auth_email", None)
     dados.pop("manter_conectado", None)
     dados.pop("ultima_rota", None)
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
     session_remove(page, "auth_access_token")
     session_remove(page, "auth_refresh_token")
     session_remove(page, "auth_email")
+    session_remove(page, "auth_user_id")
     session_remove(page, "manter_conectado")
     session_remove(page, "ultima_rota")
 
@@ -525,9 +542,9 @@ def salvar_ultima_rota_sync(page: ft.Page, rota: str) -> None:
         return
     r_limpa = str(rota).strip()
     session_set(page, "ultima_rota", r_limpa)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["ultima_rota"] = r_limpa
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 async def salvar_ultima_rota(page: ft.Page, rota: str) -> None:
@@ -553,7 +570,7 @@ async def carregar_ultima_rota(page: ft.Page) -> str:
         except Exception:
             pass
 
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     val_local = local.get("ultima_rota")
     if val_local and str(val_local).strip() not in ("", "/auth", "auth", "/login", "login"):
         return str(val_local).strip()
@@ -567,7 +584,7 @@ async def carregar_ultima_rota(page: ft.Page) -> str:
 
 def carregar_ultima_rota_sync(page: ft.Page) -> str:
     """Versão síncrona para recuperação da última rota."""
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     val_local = local.get("ultima_rota")
     if val_local and str(val_local).strip() not in ("", "/auth", "auth", "/login", "login"):
         return str(val_local).strip()
@@ -605,7 +622,7 @@ def obter_percentual_sobra_investimento(
     herda do mês anterior mais recente configurado ou do padrão (50%).
     """
     chave_m = _chave_mes_sobra(mes, ano)
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     mapa_mensal = local.get("sobra_pct_por_mes")
     if not isinstance(mapa_mensal, dict):
         mapa_mensal = {}
@@ -649,7 +666,7 @@ def salvar_percentual_sobra_investimento_sync(
     """
     pct = round(max(0.0, min(100.0, float(percentual))), 1)
     chave_m = _chave_mes_sobra(mes, ano)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     mapa_mensal = dados.get("sobra_pct_por_mes")
     if not isinstance(mapa_mensal, dict):
         mapa_mensal = {}
@@ -662,7 +679,7 @@ def salvar_percentual_sobra_investimento_sync(
         session_set(page, "sobra_pct_investimento", pct)
         dados["sobra_pct_investimento"] = pct
 
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 def obter_potes_liberados(page: ft.Page, mes: int | None, ano: int | None) -> set[int]:
@@ -677,7 +694,7 @@ def obter_potes_liberados(page: ft.Page, mes: int | None, ano: int | None) -> se
     val_s = session_get(page, sess_k)
     if isinstance(val_s, (list, tuple, set)):
         return {int(x) for x in val_s}
-    mapa = _ler_local_json().get("potes_liberados_por_mes")
+    mapa = _ler_local_json(page).get("potes_liberados_por_mes")
     if isinstance(mapa, dict) and isinstance(mapa.get(chave_m), list):
         res = {int(x) for x in mapa[chave_m] if str(x).isdigit()}
         session_set(page, sess_k, sorted(res))
@@ -698,13 +715,13 @@ def salvar_pote_liberado_sync(
     else:
         atual.discard(int(posicao))
     session_set(page, f"potes_liberados_{chave_m}", sorted(atual))
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     mapa = dados.get("potes_liberados_por_mes")
     if not isinstance(mapa, dict):
         mapa = {}
     mapa[chave_m] = sorted(atual)
     dados["potes_liberados_por_mes"] = mapa
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
     return atual
 
 
@@ -713,7 +730,7 @@ def obter_trava_teto_seguro_sobra(page: ft.Page, padrao: bool = True) -> bool:
     val_sess = session_get(page, "sobra_trava_teto_seguro")
     if isinstance(val_sess, bool):
         return val_sess
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     val_local = local.get("sobra_trava_teto_seguro")
     if isinstance(val_local, bool):
         session_set(page, "sobra_trava_teto_seguro", val_local)
@@ -725,9 +742,9 @@ def salvar_trava_teto_seguro_sobra_sync(page: ft.Page, travado: bool) -> None:
     """Salva o estado da trava de Teto Seguro (Pior Dia) no módulo de Caixa Livre."""
     trv = bool(travado)
     session_set(page, "sobra_trava_teto_seguro", trv)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["sobra_trava_teto_seguro"] = trv
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 
@@ -736,7 +753,7 @@ def obter_piso_custos_fixos(page, padrao: float = 1150.0) -> float:
     val_sess = session_get(page, "piso_custos_fixos")
     if isinstance(val_sess, (int, float)):
         return max(0.0, float(val_sess))
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     val_local = local.get("piso_custos_fixos")
     if isinstance(val_local, (int, float)):
         v = max(0.0, float(val_local))
@@ -749,9 +766,9 @@ def salvar_piso_custos_fixos_sync(page, valor: float) -> None:
     """Salva o piso configuravel de Custos Fixos."""
     val = round(max(0.0, float(valor or 0.0)), 2)
     session_set(page, "piso_custos_fixos", val)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["piso_custos_fixos"] = val
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 def obter_painel_sobra_expandido(page: ft.Page, padrao: bool = False) -> bool:
@@ -759,7 +776,7 @@ def obter_painel_sobra_expandido(page: ft.Page, padrao: bool = False) -> bool:
     val_sess = session_get(page, "sobra_painel_expandido")
     if isinstance(val_sess, bool):
         return val_sess
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     val_local = local.get("sobra_painel_expandido")
     if isinstance(val_local, bool):
         session_set(page, "sobra_painel_expandido", val_local)
@@ -771,9 +788,9 @@ def salvar_painel_sobra_expandido_sync(page: ft.Page, expandido: bool) -> None:
     """Salva o estado de expansão do painel de Destinação da Sobra."""
     exp = bool(expandido)
     session_set(page, "sobra_painel_expandido", exp)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["sobra_painel_expandido"] = exp
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 def obter_modo_saldo_calendario(page: ft.Page, padrao: str = "isolado") -> str:
@@ -785,7 +802,7 @@ def obter_modo_saldo_calendario(page: ft.Page, padrao: str = "isolado") -> str:
     val_sess = session_get(page, "modo_saldo_calendario")
     if val_sess in ("isolado", "com_saldo"):
         return val_sess
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     val_local = local.get("modo_saldo_calendario")
     if val_local in ("isolado", "com_saldo"):
         session_set(page, "modo_saldo_calendario", val_local)
@@ -797,9 +814,9 @@ def salvar_modo_saldo_calendario_sync(page: ft.Page, modo: str) -> None:
     """Salva a escolha do modo de saldo do Calendário/Dashboard ('isolado' ou 'com_saldo')."""
     m = "com_saldo" if modo == "com_saldo" else "isolado"
     session_set(page, "modo_saldo_calendario", m)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["modo_saldo_calendario"] = m
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 def obter_modo_faturas_relatorio(page: ft.Page, padrao: str = "agrupar_faturas") -> str:
@@ -811,7 +828,7 @@ def obter_modo_faturas_relatorio(page: ft.Page, padrao: str = "agrupar_faturas")
     val_sess = session_get(page, "relatorio_modo_faturas")
     if val_sess in ("agrupar_faturas", "itens_separados"):
         return str(val_sess)
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     val_local = local.get("relatorio_modo_faturas")
     if val_local in ("agrupar_faturas", "itens_separados"):
         session_set(page, "relatorio_modo_faturas", val_local)
@@ -823,9 +840,9 @@ def salvar_modo_faturas_relatorio_sync(page: ft.Page, modo: str) -> None:
     """Persiste a preferência de visualização de faturas nos Relatórios."""
     m = "itens_separados" if modo == "itens_separados" else "agrupar_faturas"
     session_set(page, "relatorio_modo_faturas", m)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["relatorio_modo_faturas"] = m
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 
@@ -844,7 +861,7 @@ def obter_ordem_secoes_dashboard(page: ft.Page, padrao: list[str] | None = None)
         validos = [s for s in val_sess if s in SECOES_DASHBOARD_PADRAO]
         if validos:
             return validos
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     val_local = local.get("ordem_secoes_dashboard")
     if isinstance(val_local, list) and val_local:
         validos = [s for s in val_local if s in SECOES_DASHBOARD_PADRAO]
@@ -854,14 +871,14 @@ def obter_ordem_secoes_dashboard(page: ft.Page, padrao: list[str] | None = None)
             validos.insert(idx, "calendario")
             local["ordem_secoes_dashboard"] = validos
             local["calendario_migrado_dashboard"] = True
-            _salvar_local_json(local)
+            _salvar_local_json(local, page)
         # Migração automática única: posiciona 'trabalho' imediatamente abaixo de 'calendario'
         if "trabalho" not in validos and not local.get("trabalho_migrado_dashboard"):
             idx = validos.index("calendario") + 1 if "calendario" in validos else len(validos)
             validos.insert(idx, "trabalho")
             local["ordem_secoes_dashboard"] = validos
             local["trabalho_migrado_dashboard"] = True
-            _salvar_local_json(local)
+            _salvar_local_json(local, page)
         if validos:
             session_set(page, "ordem_secoes_dashboard", validos)
             return validos
@@ -874,11 +891,11 @@ def salvar_ordem_secoes_dashboard_sync(page: ft.Page, secoes: list[str]) -> None
     if not validos:
         validos = list(SECOES_DASHBOARD_PADRAO)
     session_set(page, "ordem_secoes_dashboard", validos)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["ordem_secoes_dashboard"] = validos
     dados["calendario_migrado_dashboard"] = True
     dados["trabalho_migrado_dashboard"] = True
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 def obter_ordem_kpis_dashboard(page: ft.Page, padrao: list[str] | None = None) -> list[str]:
@@ -891,7 +908,7 @@ def obter_ordem_kpis_dashboard(page: ft.Page, padrao: list[str] | None = None) -
             if k not in validos:
                 validos.append(k)
         return validos
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     val_local = local.get("ordem_kpis_dashboard")
     if isinstance(val_local, list) and val_local:
         validos = [k for k in val_local if k in KPIS_DASHBOARD_PADRAO]
@@ -910,9 +927,9 @@ def salvar_ordem_kpis_dashboard_sync(page: ft.Page, kpis_ids: list[str]) -> None
         if k not in validos:
             validos.append(k)
     session_set(page, "ordem_kpis_dashboard", validos)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["ordem_kpis_dashboard"] = validos
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 # =============================================================================
@@ -966,7 +983,7 @@ def obter_filtros_periodo_favoritos(page: ft.Page | None = None) -> list[dict]:
             sess_carregada = True
 
     if not sess_carregada:
-        local = _ler_local_json()
+        local = _ler_local_json(page)
         val_local = local.get("filtros_periodo_favoritos_custom")
         if isinstance(val_local, list):
             custom = [dict(x) for x in val_local if isinstance(x, dict)]
@@ -999,8 +1016,10 @@ def salvar_filtro_periodo_favorito_sync(
         f"Dia {d_i:02d} a 30/31" if ate_fim_mes else f"Dia {d_i:02d} a {d_f:02d}"
     )
 
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     atuais = local.get("filtros_periodo_favoritos_custom")
+    if not isinstance(atuais, list) and page is not None:
+        atuais = session_get(page, "filtros_periodo_favoritos_custom")
     lista_custom = [dict(x) for x in atuais if isinstance(x, dict)] if isinstance(atuais, list) else []
 
     novo_obj = {
@@ -1015,7 +1034,7 @@ def salvar_filtro_periodo_favorito_sync(
     lista_custom.append(novo_obj)
 
     local["filtros_periodo_favoritos_custom"] = lista_custom
-    _salvar_local_json(local)
+    _salvar_local_json(local, page)
     if page is not None:
         session_set(page, "filtros_periodo_favoritos_custom", lista_custom)
 
@@ -1024,12 +1043,14 @@ def salvar_filtro_periodo_favorito_sync(
 
 def remover_filtro_periodo_favorito_sync(page: ft.Page | None, filtro_id: str) -> list[dict]:
     """Remove um filtro personalizado salvo pelo usuário."""
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     atuais = local.get("filtros_periodo_favoritos_custom")
+    if not isinstance(atuais, list) and page is not None:
+        atuais = session_get(page, "filtros_periodo_favoritos_custom")
     if isinstance(atuais, list):
         lista_custom = [dict(x) for x in atuais if isinstance(x, dict) and x.get("id") != filtro_id]
         local["filtros_periodo_favoritos_custom"] = lista_custom
-        _salvar_local_json(local)
+        _salvar_local_json(local, page)
         if page is not None:
             session_set(page, "filtros_periodo_favoritos_custom", lista_custom)
     return obter_filtros_periodo_favoritos(page)
@@ -1050,7 +1071,7 @@ def obter_dia_a_dia_teto_manual(page: ft.Page | None, mes: int | None, ano: int 
             return None
         if isinstance(val_s, (int, float)) and not isinstance(val_s, bool):
             return round(max(0.0, float(val_s)), 2)
-    mapa = _ler_local_json().get("dia_a_dia_teto_manual_por_mes")
+    mapa = _ler_local_json(page).get("dia_a_dia_teto_manual_por_mes")
     if isinstance(mapa, dict) and chave_m in mapa:
         raw = mapa[chave_m]
         res = None if raw is None else (
@@ -1072,7 +1093,7 @@ def salvar_dia_a_dia_teto_manual_sync(
     val_norm = None if valor is None else round(max(0.0, float(valor)), 2)
     if page is not None:
         session_set(page, f"dia_a_dia_teto_manual_{chave_m}", val_norm)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     mapa = dados.get("dia_a_dia_teto_manual_por_mes")
     if not isinstance(mapa, dict):
         mapa = {}
@@ -1081,7 +1102,7 @@ def salvar_dia_a_dia_teto_manual_sync(
     else:
         mapa[chave_m] = val_norm
     dados["dia_a_dia_teto_manual_por_mes"] = mapa
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 def obter_modos_potes_mes(page: ft.Page | None, mes: int | None, ano: int | None) -> dict:
@@ -1094,7 +1115,7 @@ def obter_modos_potes_mes(page: ft.Page | None, mes: int | None, ano: int | None
         val_s = session_get(page, sess_k)
         if isinstance(val_s, dict):
             return dict(val_s)
-    mapa = _ler_local_json().get("modos_potes_por_mes")
+    mapa = _ler_local_json(page).get("modos_potes_por_mes")
     if isinstance(mapa, dict) and isinstance(mapa.get(chave_m), dict):
         res = dict(mapa[chave_m])
         if page is not None:
@@ -1113,13 +1134,13 @@ def salvar_modos_potes_mes_sync(
     limpo = dict(modos) if isinstance(modos, dict) else {}
     if page is not None:
         session_set(page, f"modos_potes_{chave_m}", limpo)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     mapa = dados.get("modos_potes_por_mes")
     if not isinstance(mapa, dict):
         mapa = {}
     mapa[chave_m] = limpo
     dados["modos_potes_por_mes"] = mapa
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 def obter_pct_renda_extra(page: ft.Page | None, padrao: float | None = None) -> float | None:
@@ -1130,7 +1151,7 @@ def obter_pct_renda_extra(page: ft.Page | None, padrao: float | None = None) -> 
             return None
         if isinstance(val_s, (int, float)) and not isinstance(val_s, bool):
             return round(max(0.0, min(100.0, float(val_s))), 1)
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     if "pct_renda_extra" in local:
         raw = local["pct_renda_extra"]
         res = None if raw is None else (
@@ -1146,9 +1167,9 @@ def salvar_pct_renda_extra_sync(page: ft.Page | None, pct: float | None) -> None
     val = None if pct is None else round(max(0.0, min(100.0, float(pct))), 1)
     if page is not None:
         session_set(page, "pct_renda_extra", val)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["pct_renda_extra"] = val
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
 
 def obter_dias_aporte_preferidos(page: ft.Page | None, padrao: list[int] | None = None) -> list[int]:
@@ -1158,7 +1179,7 @@ def obter_dias_aporte_preferidos(page: ft.Page | None, padrao: list[int] | None 
         val_s = session_get(page, "dias_aporte_preferidos")
         if isinstance(val_s, list) and val_s:
             return sorted({max(1, min(31, int(x))) for x in val_s if str(x).isdigit()}) or default_list
-    local = _ler_local_json()
+    local = _ler_local_json(page)
     val_l = local.get("dias_aporte_preferidos")
     if isinstance(val_l, list) and val_l:
         res = sorted({max(1, min(31, int(x))) for x in val_l if str(x).isdigit()}) or default_list
@@ -1174,9 +1195,9 @@ def salvar_dias_aporte_preferidos_sync(page: ft.Page | None, dias: list[int]) ->
         limpos = [5, 20, 30]
     if page is not None:
         session_set(page, "dias_aporte_preferidos", limpos)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     dados["dias_aporte_preferidos"] = limpos
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
     return limpos
 
 
@@ -1190,7 +1211,7 @@ def obter_extras_dispensados(page: ft.Page | None, mes: int | None, ano: int | N
         val_s = session_get(page, sess_k)
         if isinstance(val_s, (list, tuple, set)):
             return {str(x) for x in val_s if str(x).strip()}
-    mapa = _ler_local_json().get("extras_dispensados_por_mes")
+    mapa = _ler_local_json(page).get("extras_dispensados_por_mes")
     if isinstance(mapa, dict) and isinstance(mapa.get(chave_m), list):
         res = {str(x) for x in mapa[chave_m] if str(x).strip()}
         if page is not None:
@@ -1212,13 +1233,13 @@ def dispensar_renda_extra_sync(
     lista = sorted(atual)
     if page is not None:
         session_set(page, f"extras_dispensados_{chave_m}", lista)
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     mapa = dados.get("extras_dispensados_por_mes")
     if not isinstance(mapa, dict):
         mapa = {}
     mapa[chave_m] = lista
     dados["extras_dispensados_por_mes"] = mapa
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
     return atual
 
 
@@ -1286,7 +1307,7 @@ def obter_alertas_dispensados(
                 session_set(page, sess_k, limpo)
             return dict(limpo)
 
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     mapa_users = dados.get("alertas_dispensados_por_user")
     if isinstance(mapa_users, dict) and isinstance(mapa_users.get(uid), dict):
         bruto = mapa_users[uid]
@@ -1294,7 +1315,7 @@ def obter_alertas_dispensados(
         if limpo != bruto:
             mapa_users[uid] = limpo
             dados["alertas_dispensados_por_user"] = mapa_users
-            _salvar_local_json(dados)
+            _salvar_local_json(dados, page)
         if page is not None:
             session_set(page, sess_k, limpo)
         return dict(limpo)
@@ -1329,13 +1350,13 @@ def dispensar_alerta_ciclo(
     if page is not None:
         session_set(page, sess_k, dict(atual))
 
-    dados = _ler_local_json()
+    dados = _ler_local_json(page)
     mapa_users = dados.get("alertas_dispensados_por_user")
     if not isinstance(mapa_users, dict):
         mapa_users = {}
     mapa_users[uid] = dict(atual)
     dados["alertas_dispensados_por_user"] = mapa_users
-    _salvar_local_json(dados)
+    _salvar_local_json(dados, page)
 
     if page is not None:
         async def _sync_sp():

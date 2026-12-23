@@ -16,6 +16,10 @@ venv/
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.sqlite*
+*.db
 
 # Supabase CLI cache
 **/.temp/
@@ -52,6 +56,8 @@ mobills_dados.xlsx
 *.xlsx
 import_script.sql
 scripts/
+backup_*.json
+dembase_flet/Arquivos/
 
 import_*.sql
 **/import_*.sql

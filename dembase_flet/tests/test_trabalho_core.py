@@ -589,6 +589,7 @@ def test_inbox_service_carrega_perfis_trabalho_e_preserva_metadado(fake_env, mon
 
     fake_env.store["perfis_trabalho"].append({
         "id": "pt-moto",
+        "user_id": "user-1",
         "nome": "Moto Entregas",
         "tipo": "veiculo_app",
         "categoria_ancora_id": "cat-moto",

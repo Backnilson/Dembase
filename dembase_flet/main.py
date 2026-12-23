@@ -155,14 +155,7 @@ async def main(page: ft.Page):
     configurar_rotas(page)
 
     # 5. Registra listener de rotação de tokens do Supabase (TOKEN_REFRESHED / SIGNED_IN)
-    def _on_tokens_atualizados(acc: str, ref: str, email: str):
-        try:
-            security.ativar_sessao_pagina(page)
-            storage.salvar_sessao_autenticada_sync(page, acc, ref, email=email, persistir=None)
-        except Exception:
-            pass
-
-    db.registrar_listener_sessao(_on_tokens_atualizados)
+    auth_flow.registrar_listener_tokens_pagina(page)
 
     # 6. Fluxo de Auto-Login Persistente (Restauração + Rotação de Refresh Token)
     #    R4: falha TRANSITÓRIA (cold start/rede) não apaga o "Manter conectado".
@@ -217,12 +210,10 @@ async def main(page: ft.Page):
             else:
                 navegar(page, ROTA_VOZ)
         else:
+            # Cold-start instantâneo: aquecer_cache() já roda em thread daemon leve;
+            # gerar_recorrentes_pendentes() vai em background após abrir o Dashboard.
             try:
-                await asyncio.to_thread(db.aquecer_cache)
-            except Exception:
-                pass
-            try:
-                await asyncio.to_thread(db.gerar_recorrentes_pendentes)
+                db.aquecer_cache()
             except Exception:
                 pass
             page.route = ROTA_DASHBOARD
@@ -230,6 +221,18 @@ async def main(page: ft.Page):
                 page._reconstruir_rota(forcar_rebuild=True)
             else:
                 navegar(page, ROTA_DASHBOARD)
+
+            async def _gerar_recorrentes_bg():
+                security.ativar_sessao_pagina(page)
+                try:
+                    await asyncio.to_thread(db.gerar_recorrentes_pendentes)
+                except Exception:
+                    pass
+
+            try:
+                page.run_task(_gerar_recorrentes_bg)
+            except Exception:
+                pass
     else:
         if aviso_login:
             session_set(page, "aviso_login", aviso_login)
@@ -251,9 +254,12 @@ async def main(page: ft.Page):
                 # Página desconectada/encerrada: NÃO renova (evita rotacionar o refresh_token
                 # que o navegador já usou após F5 e causar revogação por reuso).
                 if getattr(page, "_dembase_desconectado", False):
+                    if getattr(page, "_dembase_session_ctx", None) is None:
+                        break
                     continue
                 if getattr(page, "_dembase_session_ctx", None) is None:
-                    break
+                    # Permite re-login na mesma aba conectada sem matar o loop permanentemente
+                    continue
                 security.ativar_sessao_pagina(page)
                 sess = db.sessao_atual()
                 if not sess or not getattr(sess, "user", None):
@@ -261,6 +267,12 @@ async def main(page: ft.Page):
                 novos = await asyncio.to_thread(
                     db.renovar_sessao_se_necessario, auth_flow.REFRESH_MARGEM_SEGUNDOS
                 )
+                revogada_fn = getattr(db, "sessao_foi_revogada", None)
+                if callable(revogada_fn) and revogada_fn():
+                    await auth_flow.realizar_logout_completo(
+                        page, aviso_login=auth_flow.MSG_SESSAO_EXPIRADA
+                    )
+                    continue
                 if novos and novos.get("access_token") and novos.get("refresh_token"):
                     persistir = storage.manter_conectado_ativo(page)
                     await storage.salvar_sessao_autenticada(
@@ -287,6 +299,12 @@ async def main(page: ft.Page):
                 # Garante JWT válido ao voltar do background antes de atualizar a tela
                 try:
                     novos = await asyncio.to_thread(db.renovar_sessao_se_necessario, 600)
+                    revogada_fn = getattr(db, "sessao_foi_revogada", None)
+                    if callable(revogada_fn) and revogada_fn():
+                        await auth_flow.realizar_logout_completo(
+                            page, aviso_login=auth_flow.MSG_SESSAO_EXPIRADA
+                        )
+                        return
                     if novos and novos.get("access_token") and novos.get("refresh_token"):
                         persistir = storage.manter_conectado_ativo(page)
                         await storage.salvar_sessao_autenticada(

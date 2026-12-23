@@ -168,7 +168,7 @@ def mock_backend(monkeypatch):
     monkeypatch.setattr(dash_svc, "invalidate_dashboard_cache", lambda page=None: chamadas.__setitem__("invalidate", chamadas["invalidate"] + 1))
 
     import services.supabase_client as db
-    monkeypatch.setattr(db, "usuario_atual", lambda: SimpleNamespace(id=demo_gen.REAL_USER_DENILSON_UID, email="alvesdenilson190@gmail.com"))
+    monkeypatch.setattr(db, "usuario_atual", lambda: SimpleNamespace(id=demo_gen.REAL_USER_DENILSON_UID, email="usuario@exemplo.com"))
     monkeypatch.setattr(db, "ler_perfil", lambda: {"nome": "Denilson Alves de Assis"})
     monkeypatch.setattr(db, "atualizar_perfil", lambda d: chamadas.__setitem__("perfil", chamadas["perfil"] + 1))
     monkeypatch.setattr(db, "listar_categorias", lambda: [

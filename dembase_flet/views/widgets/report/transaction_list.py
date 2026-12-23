@@ -22,6 +22,8 @@ from core.constants import (
     formatar_data_curta_br,
     formatar_rastreio_datas,
 )
+from core import security as _sec
+from core import storage
 from core.responsive import is_mobile
 from views.widgets.lancamento_sheet import abrir_lancamento, abrir_lancamento_async
 from views.widgets.report.empty_state import criar_empty_state
@@ -39,7 +41,7 @@ POTES_PADRAO = [
 ]
 
 
-def _cabecalho_dia(data_iso: str, total_dia: float) -> ft.Container:
+def _cabecalho_dia(data_iso: str, total_dia: float, privado: bool = False) -> ft.Container:
     if not data_iso:
         lbl_data = "Sem data"
     else:
@@ -55,6 +57,7 @@ def _cabecalho_dia(data_iso: str, total_dia: float) -> ft.Container:
 
     sinal = "+" if total_dia > 0 else ("-" if total_dia < 0 else "")
     cor_tot = T.RECEITA if total_dia > 0 else (T.DESPESA if total_dia < 0 else T.TEXT_MUTED)
+    txt_total = "R$ •••" if privado else f"{sinal} {formatar_moeda(abs(total_dia))}".strip()
 
     return ft.Container(
         padding=pad(h=12, v=6),
@@ -71,7 +74,7 @@ def _cabecalho_dia(data_iso: str, total_dia: float) -> ft.Container:
                     ],
                 ),
                 ft.Text(
-                    f"{sinal} {formatar_moeda(abs(total_dia))}".strip(),
+                    txt_total,
                     color=cor_tot,
                     size=12,
                     weight=ft.FontWeight.BOLD,
@@ -153,6 +156,15 @@ class TransactionList(ft.Column):
 
         if hasattr(self, "_dirty"):
             self._dirty.clear()
+
+    def _eh_privado(self) -> bool:
+        try:
+            return bool(storage.obter_modo_privacidade(self._page))
+        except Exception:
+            return False
+
+    def _fmt_moeda(self, valor: float) -> str:
+        return "R$ •••" if self._eh_privado() else formatar_moeda(valor)
 
     def set_modo_faturas(self, modo: str):
         self.modo_faturas = "agrupar_faturas" if modo == "agrupar_faturas" else "itens_separados"
@@ -308,7 +320,7 @@ class TransactionList(ft.Column):
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
                             ft.Text(
-                                f"{sinal} {formatar_moeda(abs(total_fat))}",
+                                "R$ •••" if self._eh_privado() else f"{sinal} {formatar_moeda(abs(total_fat))}",
                                 color=cor_val,
                                 size=15 if not is_mob else 14,
                                 weight=ft.FontWeight.BOLD,
@@ -442,7 +454,11 @@ class TransactionList(ft.Column):
                         elif direcao == "Saida" or (not direcao and "desp" in tipo):
                             saldo_dia -= val
 
-                self.col_itens.controls.append(_cabecalho_dia(dt_key, saldo_dia))
+                self.col_itens.controls.append(
+                    _cabecalho_dia(dt_key, saldo_dia, privado=True)
+                    if self._eh_privado()
+                    else _cabecalho_dia(dt_key, saldo_dia)
+                )
                 # Faturas primeiro no dia (mais limpo), depois lançamentos avulsos
                 for tipo_b, payload in sorted(blocos_dia, key=lambda x: 0 if x[0] == "fatura" else 1):
                     if tipo_b == "fatura":
@@ -468,7 +484,11 @@ class TransactionList(ft.Column):
                     elif direcao == "Saida" or (not direcao and "desp" in tipo):
                         saldo_dia -= val
 
-                self.col_itens.controls.append(_cabecalho_dia(dt_key, saldo_dia))
+                self.col_itens.controls.append(
+                    _cabecalho_dia(dt_key, saldo_dia, privado=True)
+                    if self._eh_privado()
+                    else _cabecalho_dia(dt_key, saldo_dia)
+                )
                 for it in itens_dia:
                     self.col_itens.controls.append(self._criar_card_lancamento(it))
 
@@ -500,7 +520,7 @@ class TransactionList(ft.Column):
             if callable(self.on_refresh):
                 self.on_refresh()
         except Exception as ex:
-            mostrar_feedback(self._page, f"Erro ao alterar status: {ex}", "erro")
+            mostrar_feedback(self._page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao alterar status. Tente novamente."), "erro")
 
     def _abrir_seletor_pote(self, item: dict):
         """
@@ -543,7 +563,7 @@ class TransactionList(ft.Column):
                 if callable(self.on_refresh):
                     self.on_refresh()
             except Exception as ex:
-                mostrar_feedback(self._page, f"Erro ao atualizar pote: {ex}", "erro")
+                mostrar_feedback(self._page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao atualizar pote. Tente novamente."), "erro")
 
         def _perguntar_escopo(pid: str | None, pnome: str):
             dlg_escopo = None
@@ -691,7 +711,7 @@ class TransactionList(ft.Column):
                     tight=True,
                     spacing=8,
                     controls=[
-                        ft.Text(f"{desc} · {formatar_moeda(valor)}", color=T.TEXT_MUTED, size=12.5),
+                        ft.Text(f"{desc} · {self._fmt_moeda(valor)}", color=T.TEXT_MUTED, size=12.5),
                         ft.Divider(height=1, color=T.BORDER),
                         *linhas_potes,
                     ],
@@ -712,7 +732,7 @@ class TransactionList(ft.Column):
                 if callable(self.on_refresh):
                     self.on_refresh()
             except Exception as ex:
-                mostrar_feedback(self._page, f"Erro ao excluir: {ex}", "erro")
+                mostrar_feedback(self._page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao excluir. Tente novamente."), "erro")
 
         def _excluir_proximos(_=None):
             fechar_dialogo(self._page, dlg)
@@ -723,7 +743,7 @@ class TransactionList(ft.Column):
                 if callable(self.on_refresh):
                     self.on_refresh()
             except Exception as ex:
-                mostrar_feedback(self._page, f"Erro ao excluir série: {ex}", "erro")
+                mostrar_feedback(self._page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao excluir série. Tente novamente."), "erro")
 
         acoes = [
             ft.TextButton("Cancelar", on_click=lambda _: fechar_dialogo(self._page, dlg)),
@@ -745,7 +765,7 @@ class TransactionList(ft.Column):
         dlg = ft.AlertDialog(
             title=ft.Text("Confirmar Exclusão", color=T.TEXT_PRIMARY, size=16, weight=ft.FontWeight.BOLD),
             content=ft.Text(
-                f"Deseja excluir '{item.get('descricao') or 'Lançamento'}' ({formatar_moeda(float(item.get('valor', 0) or 0))})?",
+                f"Deseja excluir '{item.get('descricao') or 'Lançamento'}' ({self._fmt_moeda(float(item.get('valor', 0) or 0))})?",
                 color=T.TEXT_MUTED,
                 size=13.5,
             ),
@@ -800,14 +820,28 @@ class TransactionList(ft.Column):
         )
         forma = item.get("forma_movimentacao") or "Pix"
 
-        # Identificacao de Perfil Familiar ("Eu, Ela & Nos")
+        # Identificacao de Perfil Familiar ("Eu, Ela & Nos") — usa mapa pré-carregado (zero N+1)
         membro_nome = item.get("membro_nome")
         membro_cor = item.get("membro_cor")
         if not membro_nome and isinstance(item.get("membros"), dict):
             membro_nome = item["membros"].get("nome")
             membro_cor = item["membros"].get("cor")
         if not membro_nome and item.get("membro_id"):
-            m_info = db.obter_membro(item["membro_id"])
+            m_map = getattr(self, "_membros_lookup", None)
+            if m_map is None:
+                m_map = {}
+                try:
+                    for mb in (db.listar_membros() or []):
+                        if isinstance(mb, dict) and mb.get("id"):
+                            m_map[str(mb["id"])] = mb
+                except Exception:
+                    pass
+                self._membros_lookup = m_map
+            m_info = m_map.get(str(item["membro_id"]))
+            if m_info is None:
+                m_info = db.obter_membro(item["membro_id"])
+                if isinstance(m_info, dict):
+                    m_map[str(item["membro_id"])] = m_info
             if m_info:
                 membro_nome = m_info.get("nome")
                 membro_cor = m_info.get("cor")
@@ -982,14 +1016,17 @@ class TransactionList(ft.Column):
         ) or T.PRIMARY
         if not pote_nome and item.get("pote_id"):
             pid_norm = str(item.get("pote_id")).strip().lower()
-            pt_match = None
-            try:
-                for p_db in (db.listar_potes() or []):
-                    if isinstance(p_db, dict) and str(p_db.get("id") or "").strip().lower() == pid_norm:
-                        pt_match = p_db
-                        break
-            except Exception:
-                pass
+            p_map = getattr(self, "_potes_lookup", None)
+            if p_map is None:
+                p_map = {}
+                try:
+                    for p_db in (db.listar_potes() or []):
+                        if isinstance(p_db, dict) and p_db.get("id"):
+                            p_map[str(p_db["id"]).strip().lower()] = p_db
+                except Exception:
+                    pass
+                self._potes_lookup = p_map
+            pt_match = p_map.get(pid_norm)
             if not pt_match:
                 pt_match = next(
                     (p for p in POTES_PADRAO if str(p.get("id") or "").strip().lower() == pid_norm),
@@ -1178,7 +1215,7 @@ class TransactionList(ft.Column):
                             ],
                         ),
                         ft.Text(
-                            f"{sinal} {formatar_moeda(valor_abs)}",
+                            "R$ •••" if self._eh_privado() else f"{sinal} {formatar_moeda(valor_abs)}",
                             color=cor_valor,
                             size=15,
                             weight=ft.FontWeight.BOLD,
@@ -1275,7 +1312,7 @@ class TransactionList(ft.Column):
                         controls=col_textos_mobile,
                     ),
                     ft.Text(
-                        f"{sinal} {formatar_moeda(valor_abs)}",
+                        "R$ •••" if self._eh_privado() else f"{sinal} {formatar_moeda(valor_abs)}",
                         color=cor_valor,
                         size=14,
                         weight=ft.FontWeight.BOLD,

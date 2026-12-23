@@ -28,6 +28,7 @@ from views.widgets.report import (
     construir_card_evolucao_diaria,
     construir_card_ranking_categorias,
 )
+from core import security as _sec
 import services.supabase_client as db
 
 
@@ -79,6 +80,13 @@ def criar_view_fluxo_mensal(
         c = contexto_atual[0].com(pagina=nova_pag)
         contexto_atual[0] = c
         carregar(inicial=False)
+
+    def _priv_ativo() -> bool:
+        try:
+            from core import storage as _st
+            return _st.obter_modo_privacidade(page)
+        except Exception:
+            return False
 
     def _construir_painel_semestral(balanco_6m: list[dict], dt_ini_ativo: date, dt_fim_ativo: date) -> ft.Container:
         if not balanco_6m:
@@ -141,7 +149,7 @@ def criar_view_fluxo_mensal(
                                         bgcolor=T.cor_com_opacidade(cor_s, 0.12),
                                         border_radius=8,
                                         content=ft.Text(
-                                            formatar_moeda(saldo),
+                                            "R$ •••" if _priv_ativo() else formatar_moeda(saldo),
                                             color=cor_s,
                                             size=11.5,
                                             weight=ft.FontWeight.BOLD,
@@ -152,8 +160,8 @@ def criar_view_fluxo_mensal(
                             ft.Row(
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                                 controls=[
-                                    ft.Text(f"↑ {formatar_moeda(rec)}", color=T.RECEITA, size=11, weight=ft.FontWeight.W_600),
-                                    ft.Text(f"↓ {formatar_moeda(desp)}", color=T.DESPESA, size=11, weight=ft.FontWeight.W_600),
+                                    ft.Text(f"↑ {'R$ •••' if _priv_ativo() else formatar_moeda(rec)}", color=T.RECEITA, size=11, weight=ft.FontWeight.W_600),
+                                    ft.Text(f"↓ {'R$ •••' if _priv_ativo() else formatar_moeda(desp)}", color=T.DESPESA, size=11, weight=ft.FontWeight.W_600),
                                 ],
                             ),
                             ft.ProgressBar(
@@ -203,6 +211,8 @@ def criar_view_fluxo_mensal(
         )
 
     async def _carregar_async(inicial: bool = False):
+        from core import nav_guard
+        tok_nav = nav_guard.capturar(page)
         c = contexto_atual[0]
         di_str = c.data_inicio.isoformat()
         df_str = c.data_fim.isoformat()
@@ -212,13 +222,20 @@ def criar_view_fluxo_mensal(
             _safe_update()
 
         try:
-            balanco_6m = await db.obter_balanco_6_meses_async() or []
-            pacote = await db.obter_relatorio_lancamentos_async(
-                data_inicio=di_str,
-                data_fim=df_str,
-                filtros=c.to_rpc_filtros(),
-                incluir_transferencias=(c.tipo == "Transferencia"),
+            import asyncio
+
+            balanco_6m_raw, pacote = await asyncio.gather(
+                db.obter_balanco_6_meses_async(),
+                db.obter_relatorio_lancamentos_async(
+                    data_inicio=di_str,
+                    data_fim=df_str,
+                    filtros=c.to_rpc_filtros(),
+                    incluir_transferencias=(c.tipo == "Transferencia"),
+                ),
             )
+            balanco_6m = balanco_6m_raw or []
+            if not nav_guard.vigente(page, tok_nav):
+                return
             evolucao = pacote.get("evolucao_diaria") or []
             por_cat = pacote.get("por_categoria") or []
             itens = pacote.get("itens") or []
@@ -335,7 +352,7 @@ def criar_view_fluxo_mensal(
             container_loading.visible = False
             container_corpo.visible = True
             if not inicial:
-                mostrar_feedback(page, f"Erro ao carregar fluxo mensal: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar fluxo mensal. Tente novamente."), "erro")
         finally:
             container_loading.visible = False
             container_corpo.visible = True

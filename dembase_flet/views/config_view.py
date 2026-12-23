@@ -210,14 +210,7 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
             mobile_ctrl["set_privacy"](priv_oculto[0])
 
         def _on_perfil_mobile(_=None) -> None:
-            _carregar_dados_metas_iniciais()
-            snapshot_atual[0] = E.recalcular_metas_snapshot(
-                state,
-                potes_ini,
-                ctx_ini,
-                piso_custos_fixos=piso_fixos,
-                renda_referencia=renda_ref_ini,
-            )
+            # Evita duplo carregamento (antes chamava _carregar_dados_metas_iniciais + recarregar_mes = 7 queries)
             mobile_ctrl["recarregar_mes"]()
 
         view_mobile = criar_shell(
@@ -296,43 +289,59 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
     area_conteudo = ft.Column(spacing=16, controls=[])
     metas_ctrl_ref: list[dict | None] = [None]
     rail_ref: list[dict | None] = [None]
+    secoes_cache: dict[str, ft.Control] = {}
 
     def _ao_atualizar_snapshot(snap: dict) -> None:
         snapshot_atual[0] = snap
         if rail_ref[0]:
             rail_ref[0]["atualizar_resumo"](snap, privacy_hidden=priv_oculto[0])
 
-    def _renderizar_secao(montado: bool = True) -> None:
+    def _renderizar_secao(montado: bool = True, forcar_reconstrucao: bool = False) -> None:
         area_conteudo.controls.clear()
         sec = state.secao_ativa
+        if forcar_reconstrucao:
+            secoes_cache.pop(sec, None)
         if sec == "metas":
-            m_ctrl = construir_secao_metas(
-                page,
-                pal,
-                state,
-                potes_iniciais=potes_ini,
-                contexto_inicial=ctx_ini,
-                renda_referencia_inicial=renda_ref_ini,
-                on_snapshot_change=_ao_atualizar_snapshot,
-                privacy_hidden=priv_oculto[0],
-            )
-            metas_ctrl_ref[0] = m_ctrl
-            area_conteudo.controls.append(m_ctrl["control"])
+            if sec not in secoes_cache or metas_ctrl_ref[0] is None:
+                m_ctrl = construir_secao_metas(
+                    page,
+                    pal,
+                    state,
+                    potes_iniciais=potes_ini,
+                    contexto_inicial=ctx_ini,
+                    renda_referencia_inicial=renda_ref_ini,
+                    on_snapshot_change=_ao_atualizar_snapshot,
+                    privacy_hidden=priv_oculto[0],
+                )
+                metas_ctrl_ref[0] = m_ctrl
+                secoes_cache[sec] = m_ctrl["control"]
+            else:
+                metas_ctrl_ref[0]["set_privacy"](priv_oculto[0])
+            area_conteudo.controls.append(secoes_cache[sec])
         elif sec == "categorias":
-            metas_ctrl_ref[0] = None
-            area_conteudo.controls.append(construir_secao_categorias(page, pal, state))
+            if sec not in secoes_cache:
+                secoes_cache[sec] = construir_secao_categorias(page, pal, state)
+            area_conteudo.controls.append(secoes_cache[sec])
         elif sec == "aparencia":
-            metas_ctrl_ref[0] = None
-            area_conteudo.controls.append(construir_secao_aparencia(page, pal))
+            if sec not in secoes_cache:
+                secoes_cache[sec] = construir_secao_aparencia(page, pal)
+            area_conteudo.controls.append(secoes_cache[sec])
         else:
-            metas_ctrl_ref[0] = None
-            area_conteudo.controls.append(construir_secao_conta(page, pal))
+            if sec not in secoes_cache:
+                secoes_cache[sec] = construir_secao_conta(page, pal)
+            area_conteudo.controls.append(secoes_cache[sec])
 
         if montado:
             try:
-                page.update()
+                if getattr(area_conteudo, "page", None) is not None:
+                    area_conteudo.update()
+                else:
+                    page.update()
             except Exception:
-                pass
+                try:
+                    page.update()
+                except Exception:
+                    pass
 
     def _definir_rail_recolhido(novo_recolhido: bool, atualizar_pagina: bool = True) -> None:
         state.menu_interno_recolhido = bool(novo_recolhido)
@@ -410,19 +419,23 @@ def criar_view_config(page: ft.Page, match=None) -> ft.View:
             pass
 
     def _on_perfil_change(_=None) -> None:
-        _carregar_dados_metas_iniciais()
-        snapshot_atual[0] = E.recalcular_metas_snapshot(
-            state,
-            potes_ini,
-            ctx_ini,
-            piso_custos_fixos=piso_fixos,
-            renda_referencia=renda_ref_ini,
-        )
-        rail["atualizar_resumo"](snapshot_atual[0], privacy_hidden=priv_oculto[0])
+        secoes_cache.clear()
         if metas_ctrl_ref[0]:
+            # Evita duplo carregamento (recarregar_mes já busca potes/contexto/pct e atualiza snapshot + rail)
             metas_ctrl_ref[0]["recarregar_mes"]()
+            if state.secao_ativa != "metas":
+                _renderizar_secao(montado=True, forcar_reconstrucao=True)
         else:
-            _renderizar_secao(montado=True)
+            _carregar_dados_metas_iniciais()
+            snapshot_atual[0] = E.recalcular_metas_snapshot(
+                state,
+                potes_ini,
+                ctx_ini,
+                piso_custos_fixos=piso_fixos,
+                renda_referencia=renda_ref_ini,
+            )
+            rail["atualizar_resumo"](snapshot_atual[0], privacy_hidden=priv_oculto[0])
+            _renderizar_secao(montado=True, forcar_reconstrucao=True)
 
     return criar_shell(
         page,

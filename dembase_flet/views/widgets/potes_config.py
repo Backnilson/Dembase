@@ -18,6 +18,7 @@ from datetime import date
 from decimal import Decimal
 
 import flet as ft
+from core import security as _sec
 try:
     import flet_charts as fch
 except ImportError:
@@ -151,7 +152,7 @@ def montar_aba_potes(
         ctx_ref[0] = svc.carregar_contexto_mes(di_ini, df_ini, piso_fixos_atual)
         renda = _definir_renda_base()
     except Exception as ex:
-        mostrar_feedback(page, f"Erro ao carregar metas: {ex}", "erro")
+        mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar metas. Tente novamente."), "erro")
         return ft.Container(
             padding=pad(all_=24), bgcolor=T.SURFACE, border_radius=16, border=borda(),
             content=ft.Text("Não foi possível carregar os potes.", color=T.TEXT_MUTED),
@@ -733,7 +734,7 @@ def montar_aba_potes(
             _atualizar_info_renda()
             _atualizar_tela(montado=True)
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao carregar metas de {_nome_mes_ano(m, a)}: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar metas de {_nome_mes_ano(m, a)}. Tente novamente."), "erro")
 
     def _mudar_mes(delta: int):
         m = estado_periodo["mes"] + delta
@@ -811,7 +812,7 @@ def montar_aba_potes(
         except Exception as ex:
             btn_salvar.disabled = False
             _atualizar_cabecalho_mes()
-            mostrar_feedback(page, f"Erro ao salvar metas: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar metas. Tente novamente."), "erro")
             _atualizar_tela()
 
     def _resetar_dinamico(_):

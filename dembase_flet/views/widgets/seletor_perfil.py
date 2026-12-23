@@ -21,6 +21,7 @@ from core.membro_state import (
     definir_visao_membro_atual,
     definir_visao_trabalho_atual,
 )
+from core import security as _sec
 from core.nav import ir_trabalho
 import services.supabase_client as db
 
@@ -158,7 +159,7 @@ def criar_seletor_perfil(
                     try:
                         on_change(novo_est.get("membro_id"))
                     except Exception as ex:
-                        print(f"[SeletorPerfil] Erro no callback on_change: {ex}")
+                        print(f"[SeletorPerfil] Erro no callback on_change: {_sec.sanitizar_mensagem_log(ex)}")
 
             loop_check = getattr(page, "loop", None)
             eh_loop_ativo = (
@@ -176,7 +177,7 @@ def criar_seletor_perfil(
                         )
                         _aplicar_pos_troca(novo_est)
                     except Exception as ex:
-                        print(f"[SeletorPerfil] Erro ao trocar perfil: {ex}")
+                        print(f"[SeletorPerfil] Erro ao trocar perfil: {_sec.sanitizar_mensagem_log(ex)}")
                     finally:
                         _trocando = False
                 page.run_task(_trocar_perfil_async)
@@ -250,7 +251,7 @@ def criar_seletor_perfil(
                     # Seleciona o novo perfil imediatamente
                     _selecionar_perfil(novo.get("id"), novo)
                 except Exception as ex:
-                    mostrar_feedback(page, f"Erro ao criar perfil: {ex}", "erro")
+                    mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao criar perfil. Tente novamente."), "erro")
 
             dialog_novo = ft.AlertDialog(
                 title=ft.Text("Novo Perfil Familiar", size=17, weight=ft.FontWeight.BOLD, color=T.TEXT_PRIMARY),
@@ -305,7 +306,7 @@ def criar_seletor_perfil(
                     if pt_id:
                         ir_trabalho(page, pt_id)
             except Exception as ex:
-                print(f"[SeletorPerfil] Erro ao selecionar perfil de trabalho: {ex}")
+                print(f"[SeletorPerfil] Erro ao selecionar perfil de trabalho: {_sec.sanitizar_mensagem_log(ex)}")
             finally:
                 _trocando = False
 
@@ -336,7 +337,7 @@ def criar_seletor_perfil(
                     on_salvo=_ao_salvar_pt,
                 )
             except Exception as ex:
-                mostrar_feedback(page, f"Não foi possível abrir o cadastro de trabalho: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Não foi possível abrir o cadastro de trabalho. Tente novamente."), "erro")
 
         def _item_opcao(
             titulo: str,

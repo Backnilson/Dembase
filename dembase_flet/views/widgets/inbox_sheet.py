@@ -32,6 +32,7 @@ from core.alertas import (
     ROTULO_URGENCIA,
     filtrar_avisos_antigos,
 )
+from core import security as _sec
 from core.constants import MESES_NOMES, formatar_data_br, formatar_moeda_input
 from core.nav import ir_caixinhas, ir_cartao, ir_cartoes, navegar
 from core.responsive import is_mobile
@@ -94,11 +95,21 @@ _ROTULO_ACAO_RAPIDA: dict[str, str] = {
 }
 
 
-def _fmt_brl(valor: Any) -> str:
+def _obter_priv_inbox(page: Any) -> bool:
+    try:
+        from core import storage as _st
+        return _st.obter_modo_privacidade(page)
+    except Exception:
+        return False
+
+
+def _fmt_brl(valor: Any, *, privacidade: bool = False) -> str:
     try:
         v = float(valor)
         if v <= 0:
             return ""
+        if privacidade:
+            return "R$ •••"
         return f"R$ {formatar_moeda_input(v)}"
     except (TypeError, ValueError):
         return ""
@@ -240,6 +251,7 @@ def _montar_card_rascunho(
     on_descartar: Callable[[dict], Any],
     on_dembox: Optional[Callable[[dict], Any]] = None,
     ocupado: bool = False,
+    privacidade: bool = False,
 ) -> ft.Container:
     dados = item.get("dados_estruturados") or {}
     labels = dados.get("_labels") if isinstance(dados.get("_labels"), dict) else {}
@@ -252,7 +264,7 @@ def _montar_card_rascunho(
     eh_receita = tipo.lower() == "receita"
     descricao = str(dados.get("descricao") or "").strip()
     valor_raw = dados.get("valor")
-    valor_fmt = _fmt_brl(valor_raw)
+    valor_fmt = _fmt_brl(valor_raw, privacidade=privacidade)
     data_fmt = _fmt_data_segura(dados.get("data"))
     forma = str(dados.get("forma_movimentacao") or "").strip()
     total_parcelas = int(dados.get("total_parcelas") or 1)
@@ -566,13 +578,14 @@ def _montar_card_aviso(
     ocupado: bool = False,
     on_adiar: Optional[Callable[[AlertaFinanceiro], Any]] = None,
     on_silenciar_permanente: Optional[Callable[[AlertaFinanceiro], Any]] = None,
+    privacidade: bool = False,
 ) -> ft.Container:
     cor_urg = _cor_urgencia(alerta.urgencia)
     bg_ic, fg_ic = estilo_badge_adaptativo(cor_urg)
     icone_data = _MAPA_ICONES_ALERTA.get(alerta.icone, ft.Icons.NOTIFICATIONS_ACTIVE_ROUNDED)
     rotulo_urg = ROTULO_URGENCIA.get(alerta.urgencia, "Aviso")
     rotulo_acao = _ROTULO_ACAO_RAPIDA.get(alerta.acao_tipo, "Resolver")
-    valor_fmt = _fmt_brl(alerta.valor) if alerta.valor is not None else ""
+    valor_fmt = _fmt_brl(alerta.valor, privacidade=privacidade) if alerta.valor is not None else ""
 
     icone_box = ft.Container(
         content=ft.Icon(icone_data, size=18, color=fg_ic),
@@ -926,6 +939,7 @@ def criar_conteudo_central_notificacoes(
                             on_descartar=lambda it: page.run_task(_acao_descartar, it),
                             on_dembox=lambda it: page.run_task(_acao_editar, it, True),
                             ocupado=(estado["ocupado_lote"] or estado["ocupado_id"] == item_id),
+                            privacidade=_obter_priv_inbox(page),
                         )
                     )
         else:
@@ -1053,6 +1067,7 @@ def criar_conteudo_central_notificacoes(
                             on_adiar=lambda al: page.run_task(_executar_dispensa_aviso, al, "adiado"),
                             on_silenciar_permanente=lambda al: page.run_task(_executar_dispensa_aviso, al, "permanente"),
                             ocupado=(estado["ocupado_lote"] or estado["ocupado_id"] == alerta.chave_ciclo),
+                            privacidade=_obter_priv_inbox(page),
                         )
                     )
 
@@ -1083,7 +1098,7 @@ def criar_conteudo_central_notificacoes(
         except Exception as ex:
             estado["itens"] = []
             estado["avisos"] = []
-            mostrar_feedback(page, f"Não foi possível carregar o Sininho: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Não foi possível carregar o Sininho. Tente novamente."), "erro")
         finally:
             estado["carregando"] = False
             _renderizar_lista()
@@ -1107,9 +1122,9 @@ def criar_conteudo_central_notificacoes(
             _notificar_badge_shell(page, on_changed)
             await recarregar(forcar=True)
         except ValueError as ve:
-            mostrar_feedback(page, str(ve), "alerta")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ve, fallback="Não foi possível concluir a operação. Tente novamente."), "alerta")
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao aprovar lançamento: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao aprovar lançamento. Tente novamente."), "erro")
         finally:
             estado["ocupado_id"] = None
             _renderizar_lista()
@@ -1143,7 +1158,7 @@ def criar_conteudo_central_notificacoes(
             _notificar_badge_shell(page, on_changed)
             await recarregar(forcar=True)
         except Exception as ex:
-            mostrar_feedback(page, f"Erro na aprovação em lote: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro na aprovação em lote. Tente novamente."), "erro")
         finally:
             estado["ocupado_lote"] = False
             _renderizar_lista()
@@ -1192,7 +1207,7 @@ def criar_conteudo_central_notificacoes(
             _notificar_badge_shell(page, on_changed)
             await recarregar(forcar=True)
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao descartar rascunho: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao descartar rascunho. Tente novamente."), "erro")
         finally:
             estado["ocupado_id"] = None
             _renderizar_lista()
@@ -1254,7 +1269,7 @@ def criar_conteudo_central_notificacoes(
             else:
                 mostrar_feedback(page, msg, "erro")
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao executar ação rápida: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao executar ação rápida. Tente novamente."), "erro")
         finally:
             estado["ocupado_id"] = None
             _renderizar_lista()
@@ -1282,7 +1297,7 @@ def criar_conteudo_central_notificacoes(
             mostrar_feedback(page, msg, "info")
             _renderizar_lista()
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao dispensar aviso: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao dispensar aviso. Tente novamente."), "erro")
 
     async def _acao_silenciar_antigos(avisos_antigos: list[AlertaFinanceiro]):
         chaves = [a.chave_ciclo for a in (avisos_antigos or []) if a.chave_ciclo]
@@ -1309,7 +1324,7 @@ def criar_conteudo_central_notificacoes(
                 "info",
             )
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao silenciar avisos antigos: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao silenciar avisos antigos. Tente novamente."), "erro")
         finally:
             estado["ocupado_lote"] = False
             _renderizar_lista()

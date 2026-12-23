@@ -22,6 +22,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Optional
 
+from core import security as _sec
 from services import alertas_service
 from services import inbox_service
 from services import potes_service
@@ -31,19 +32,65 @@ from services.voice_ai.base import VoiceUserContext
 from services.voice_ai.validator import validar_e_normalizar_rascunho
 
 # =============================================================================
-# REGRA ZERO — IDENTIFICADORES E WHITELIST INVIOLÁVEL
+# REGRA ZERO — IDENTIFICADORES E ALLOWLIST INVIOLÁVEL (SEM SEGREDOS LITERAIS)
 # =============================================================================
-PROTECTED_OWNER_UID = "07614dd5-3a3a-4538-8cc0-915a18c1fd85"
-PROTECTED_OWNER_EMAIL = "alvesdenilson190@gmail.com"
-
-DEMO_EMAIL = "demo@dembase.app"
-DEMO_PASSWORD = os.getenv("DEMBASE_DEMO_PASSWORD", "Demo@2026")
+_DEFAULT_DEMO_EMAIL = "demo@dembase.app"
+DEMO_EMAIL = (os.getenv("DEMBASE_DEMO_EMAIL") or _DEFAULT_DEMO_EMAIL).strip().lower()
+DEMO_UID = (os.getenv("DEMBASE_DEMO_UID") or "").strip()
+DEMO_PASSWORD = (os.getenv("DEMBASE_DEMO_PASSWORD") or "").strip()
 DEMO_DISPLAY_NAME = "Lucas & Camila"
 
-OBSOLETE_TEST_EMAILS = frozenset({
-    "teste@dembase.com",
-    "teste@teste.com",
-})
+# Proteções opcionais via ambiente (nunca literais no código-fonte):
+#   DEMBASE_PROTECTED_UIDS="uid1,uid2"
+#   DEMBASE_PROTECTED_EMAILS="email1,email2"
+#   DEMBASE_PROTECTED_OWNER_UID / DEMBASE_PROTECTED_OWNER_EMAIL (compatibilidade)
+PROTECTED_OWNER_UID = (os.getenv("DEMBASE_PROTECTED_OWNER_UID") or "").strip()
+PROTECTED_OWNER_EMAIL = (os.getenv("DEMBASE_PROTECTED_OWNER_EMAIL") or "").strip().lower()
+
+_MIN_MESES_AVANCO = 1
+_MAX_MESES_AVANCO = 24
+
+
+def _obter_demo_email() -> str:
+    env_val = (os.getenv("DEMBASE_DEMO_EMAIL") or "").strip().lower()
+    if env_val:
+        return env_val
+    return (DEMO_EMAIL or _DEFAULT_DEMO_EMAIL).strip().lower()
+
+
+def _obter_demo_uid() -> str:
+    env_val = (os.getenv("DEMBASE_DEMO_UID") or "").strip().lower()
+    if env_val:
+        return env_val
+    return (DEMO_UID or "").strip().lower()
+
+
+def _obter_uids_protegidos() -> frozenset[str]:
+    itens: set[str] = set()
+    for raw in (
+        os.getenv("DEMBASE_PROTECTED_UIDS", ""),
+        os.getenv("DEMBASE_PROTECTED_OWNER_UID", ""),
+        PROTECTED_OWNER_UID,
+    ):
+        for part in str(raw or "").split(","):
+            val = part.strip().lower()
+            if val:
+                itens.add(val)
+    return frozenset(itens)
+
+
+def _obter_emails_protegidos() -> frozenset[str]:
+    itens: set[str] = set()
+    for raw in (
+        os.getenv("DEMBASE_PROTECTED_EMAILS", ""),
+        os.getenv("DEMBASE_PROTECTED_OWNER_EMAIL", ""),
+        PROTECTED_OWNER_EMAIL,
+    ):
+        for part in str(raw or "").split(","):
+            val = part.strip().lower()
+            if val:
+                itens.add(val)
+    return frozenset(itens)
 
 # Ordem de limpeza respeitando Foreign Keys sob RLS
 TABELAS_LIMPEZA_DEMO: list[tuple[str, list[str]]] = [
@@ -94,15 +141,23 @@ def operacao_demo_em_andamento() -> bool:
 def eh_usuario_demo(email: Optional[str] = None, uid: Optional[str] = None) -> bool:
     """
     Retorna True estritamente se o par (email, uid) pertencer à conta demo oficial.
-    Nunca retorna True para a conta principal protegida ou qualquer outro e-mail.
+    Nunca retorna True para contas protegidas, e-mail vazio ou qualquer outro e-mail.
+    Se DEMBASE_DEMO_UID estiver configurado, exige correspondência exata do UID.
     """
     uid_n = str(uid or "").strip().lower()
     email_n = str(email or "").strip().lower()
-    if uid_n and uid_n == PROTECTED_OWNER_UID.lower():
+    if uid is not None and not uid_n:
         return False
-    if not email_n or email_n == PROTECTED_OWNER_EMAIL.lower():
+    if uid_n and uid_n in _obter_uids_protegidos():
         return False
-    return email_n == DEMO_EMAIL.lower()
+    if not email_n or email_n in _obter_emails_protegidos():
+        return False
+    if email_n != _obter_demo_email():
+        return False
+    demo_uid = _obter_demo_uid()
+    if demo_uid and uid_n != demo_uid:
+        return False
+    return True
 
 
 def eh_conta_demo_atual() -> bool:
@@ -111,22 +166,24 @@ def eh_conta_demo_atual() -> bool:
         user = db.usuario_atual()
         if not user:
             return False
-        return eh_usuario_demo(
-            email=getattr(user, "email", None),
-            uid=getattr(user, "id", None),
-        )
+        uid = str(getattr(user, "id", None) or "").strip()
+        email = str(getattr(user, "email", None) or "").strip()
+        if not uid or not email:
+            return False
+        return eh_usuario_demo(email=email, uid=uid)
     except Exception:
         return False
 
 
 def assert_not_protected(uid: Optional[str], email: Optional[str], contexto: str = "") -> None:
-    """Trava absoluta da Regra Zero: jamais operar sobre a conta principal."""
+    """Trava absoluta da Regra Zero: jamais operar sobre contas protegidas."""
     uid_n = str(uid or "").strip().lower()
     email_n = str(email or "").strip().lower()
-    if uid_n == PROTECTED_OWNER_UID.lower() or email_n == PROTECTED_OWNER_EMAIL.lower():
+    if (uid_n and uid_n in _obter_uids_protegidos()) or (
+        email_n and email_n in _obter_emails_protegidos()
+    ):
         raise DemoSecurityError(
-            f"[REGRA ZERO] ABORTADO ({contexto}): Operação bloqueada na conta "
-            f"principal protegida ({PROTECTED_OWNER_EMAIL} / {PROTECTED_OWNER_UID})."
+            f"[REGRA ZERO] ABORTADO ({contexto}): Operação bloqueada em conta protegida."
         )
 
 
@@ -136,22 +193,42 @@ def validar_acesso_demo(
     *,
     contexto: str = "demo_op",
 ) -> str:
-    """Valida estritamente que (uid, email) é a conta demo oficial e retorna `uid` limpo."""
+    """
+    Valida estritamente que (uid, email) e a sessão ativa (`db.usuario_atual()`)
+    pertencem à conta demo oficial e retorna o `uid` verificado da sessão.
+    """
     assert_not_protected(uid, email, contexto=contexto)
     uid_limpo = str(uid or "").strip()
+    email_limpo = str(email or "").strip().lower()
     if not uid_limpo:
         raise DemoSecurityError(f"[REGRA ZERO] ABORTADO ({contexto}): user_id vazio ou inválido.")
-    if not eh_usuario_demo(email=email, uid=uid_limpo):
+    if not email_limpo or not eh_usuario_demo(email=email_limpo, uid=uid_limpo):
         raise DemoSecurityError(
-            f"[REGRA ZERO] ABORTADO ({contexto}): Conta '{email}' ({uid_limpo}) "
-            f"não é a conta demonstrativa oficial '{DEMO_EMAIL}'."
+            f"[REGRA ZERO] ABORTADO ({contexto}): Conta informada não é a conta demonstrativa oficial."
         )
-    return uid_limpo
+
+    user = db.usuario_atual()
+    if not user or not getattr(user, "id", None):
+        raise DemoSecurityError(
+            f"[REGRA ZERO] ABORTADO ({contexto}): Nenhuma sessão demonstrativa autenticada."
+        )
+    sess_uid = str(getattr(user, "id", "") or "").strip()
+    sess_email = str(getattr(user, "email", "") or "").strip().lower()
+    assert_not_protected(sess_uid, sess_email, contexto=contexto)
+    if not sess_email or not eh_usuario_demo(email=sess_email, uid=sess_uid):
+        raise DemoSecurityError(
+            f"[REGRA ZERO] ABORTADO ({contexto}): Sessão ativa não pertence à conta demonstrativa oficial."
+        )
+    if uid_limpo.lower() != sess_uid.lower():
+        raise DemoSecurityError(
+            f"[REGRA ZERO] ABORTADO ({contexto}): user_id informado diverge da sessão demonstrativa autenticada."
+        )
+    return sess_uid
 
 
 def _validar_sessao_demo_ativa(user_id: Optional[str] = None, contexto: str = "in_app") -> str:
     """
-    Valida no backend/serviço que a sessão autenticada atual é `demo@dembase.app`.
+    Valida no backend/serviço que a sessão autenticada atual é a conta demo oficial.
     Se `user_id` for informado explicitamente, exige correspondência exata com a sessão
     (bloqueando qualquer tentativa de passar `user_id` de outra conta).
     """
@@ -171,8 +248,7 @@ def _validar_sessao_demo_ativa(user_id: Optional[str] = None, contexto: str = "i
     )
     if user_id is not None and str(user_id).strip().lower() != sess_uid.lower():
         raise DemoSecurityError(
-            f"[REGRA ZERO] ABORTADO ({contexto}): user_id informado ({user_id}) "
-            f"diverge da sessão demo autenticada ({sess_uid})."
+            f"[REGRA ZERO] ABORTADO ({contexto}): user_id informado diverge da sessão demo autenticada."
         )
     return sess_uid
 
@@ -279,7 +355,7 @@ def invalidar_todos_caches_demo() -> None:
 def limpar_dados_usuario_demo(
     uid: str,
     *,
-    email: str = DEMO_EMAIL,
+    email: Optional[str] = None,
     progress_cb: Optional[Callable[[str], None]] = None,
 ) -> None:
     """Limpa 100% dos registros da conta demo respeitando FKs e triggers."""
@@ -295,7 +371,10 @@ def limpar_dados_usuario_demo(
     for tabela, cols in TABELAS_LIMPEZA_DEMO:
         for col in cols:
             try:
-                db.supabase.table(tabela).delete().eq(col, uid_ok).execute()
+                q = db.supabase.table(tabela).delete().eq(col, uid_ok)
+                if col != "user_id" and "user_id" in cols:
+                    q = q.eq("user_id", uid_ok)
+                q.execute()
             except Exception:
                 pass
 
@@ -308,11 +387,19 @@ def limpar_dados_usuario_demo(
     invalidar_todos_caches_demo()
 
 
-def _inserir_lancamento_seguro(payload: dict[str, Any]) -> dict[str, Any]:
-    resp = db.criar_lancamento(dict(payload))
+def _inserir_lancamento_seguro(
+    payload: dict[str, Any],
+    *,
+    uid_ok: Optional[str] = None,
+) -> dict[str, Any]:
+    uid_verificado = _validar_sessao_demo_ativa(user_id=uid_ok, contexto="_inserir_lancamento_seguro")
+    dados = dict(payload)
+    dados["user_id"] = uid_verificado
+    dados["perfil_id"] = uid_verificado
+    resp = db.criar_lancamento(dados)
     if resp and getattr(resp, "data", None):
         return dict(resp.data[0])
-    return dict(payload)
+    return dados
 
 
 def _garantir_status_data(
@@ -320,13 +407,22 @@ def _garantir_status_data(
     status: str,
     data_iso: str,
     data_pag: Optional[str] = None,
+    *,
+    uid_ok: Optional[str] = None,
 ) -> None:
+    uid_verificado = _validar_sessao_demo_ativa(user_id=uid_ok, contexto="_garantir_status_data")
     upd: dict[str, Any] = {"status": status, "data": data_iso}
     if status == "Pago":
         upd["data_pagamento"] = data_pag or data_iso
     else:
         upd["data_pagamento"] = None
-    db.supabase.table("lancamentos").update(upd).eq("id", lanc_id).execute()
+    (
+        db.supabase.table("lancamentos")
+        .update(upd)
+        .eq("id", lanc_id)
+        .eq("user_id", uid_verificado)
+        .execute()
+    )
 
 
 def _executar_seed_demo_interno(
@@ -336,7 +432,8 @@ def _executar_seed_demo_interno(
     progress_cb: Optional[Callable[[str], None]] = None,
 ) -> dict[str, Any]:
     """Motor interno de população da conta Casal Lucas & Camila ancorado em `reference_date`."""
-    uid_ok = validar_acesso_demo(uid, DEMO_EMAIL, contexto="seed_casal_lucas_e_camila")
+    uid_ok = _validar_sessao_demo_ativa(user_id=uid, contexto="seed_casal_lucas_e_camila")
+    sess_email = str(getattr(db.usuario_atual(), "email", "") or "").strip().lower()
     ref = _normalizar_reference_date(reference_date)
     meses_seed = meses_janela_demo(ref)
     ym_atual = (ref.year, ref.month)
@@ -350,7 +447,7 @@ def _executar_seed_demo_interno(
             except Exception:
                 pass
 
-    limpar_dados_usuario_demo(uid_ok, email=DEMO_EMAIL, progress_cb=progress_cb)
+    limpar_dados_usuario_demo(uid_ok, email=sess_email, progress_cb=progress_cb)
 
     # -------------------------------------------------------------------------
     # [2/9] PERFIL, MEMBROS DO CASAL & 6 POTES CALIBRADOS
@@ -373,7 +470,7 @@ def _executar_seed_demo_interno(
                 "icone": "person",
                 "ativo": True,
                 "ordem": 0,
-            }).eq("id", lucas_id).execute()
+            }).eq("id", lucas_id).eq("user_id", uid_ok).execute()
             break
 
     if not lucas_id:
@@ -687,6 +784,7 @@ def _executar_seed_demo_interno(
     provs_aluguel = (
         db.supabase.table("lancamentos")
         .select("id, data, status")
+        .eq("user_id", uid_ok)
         .eq("caixinha_id", cx_aluguel_id)
         .eq("subtipo", "Provisionamento")
         .order("data")
@@ -715,7 +813,7 @@ def _executar_seed_demo_interno(
                 "data_vencimento": dt_prov_aluguel_m0.isoformat(),
                 "status": "Pendente",
                 "data_pagamento": None,
-            }).eq("id", str(pr["id"])).execute()
+            }).eq("id", str(pr["id"])).eq("user_id", uid_ok).execute()
     if not tem_m1_aluguel:
         db.injetar_saldo_caixinha(
             caixinha_id=cx_aluguel_id,
@@ -837,6 +935,7 @@ def _executar_seed_demo_interno(
     provs_moto = (
         db.supabase.table("lancamentos")
         .select("id, data, status")
+        .eq("user_id", uid_ok)
         .eq("caixinha_id", cx_moto_id)
         .eq("subtipo", "Provisionamento")
         .order("data")
@@ -1008,6 +1107,7 @@ def _executar_seed_demo_interno(
     provs_div = (
         db.supabase.table("lancamentos")
         .select("id, data, status, valor")
+        .eq("user_id", uid_ok)
         .eq("caixinha_id", cx_divida_id)
         .eq("subtipo", "Provisionamento")
         .order("data")
@@ -1036,7 +1136,7 @@ def _executar_seed_demo_interno(
                 "data_vencimento": dt_prov_divida_m0.isoformat(),
                 "status": "Pendente",
                 "data_pagamento": None,
-            }).eq("id", str(pr["id"])).execute()
+            }).eq("id", str(pr["id"])).eq("user_id", uid_ok).execute()
         elif dt_pr.startswith(prefixo_m_plus2):
             parcela_m_plus2_id = str(pr["id"])
 
@@ -1347,7 +1447,7 @@ def _executar_seed_demo_interno(
     ]:
         fat_row = db.obter_fatura_por_id(fat_id)
         if fat_row and float(fat_row.get("valor_total") or 0) > 0:
-            db.supabase.table("faturas").update({"status": "fechada", "valor_pago": 0.0}).eq("id", fat_id).execute()
+            db.supabase.table("faturas").update({"status": "fechada", "valor_pago": 0.0}).eq("id", fat_id).eq("user_id", uid_ok).execute()
             db.liquidar_pagamento_fatura(
                 fatura_id=fat_id,
                 valor_pago=float(fat_row["valor_total"]),
@@ -1610,7 +1710,7 @@ def _executar_seed_demo_interno(
 
     return {
         "uid": uid_ok,
-        "email": DEMO_EMAIL,
+        "email": _obter_demo_email(),
         "reference_date": ref.isoformat(),
         "meses": [f"{a:04d}-{m:02d}" for a, m in meses_seed],
         "membros": {"Lucas": lucas_id, "Camila": camila_id},
@@ -1646,7 +1746,6 @@ def resetar_conta_demo(
     - Bloqueia execuções simultâneas via trava `_DEMO_OP_LOCK`.
     """
     uid_ok = _validar_sessao_demo_ativa(user_id=user_id, contexto="resetar_conta_demo")
-    from core import security as _sec
     if _sec.eh_modo_web():
         _sec.DEMO_RATE_LIMITER.consumir(f"demo:reset:{uid_ok}")
 
@@ -1680,12 +1779,22 @@ def avancar_datas_demo(
       - Rascunhos pendentes na Inbox (/voz)
       - Recálculo final de saldos, faturas e DemBoxes + invalidação total de caches
     """
-    delta = int(meses)
-    if delta == 0:
-        raise ValueError("Informe um deslocamento de meses diferente de zero.")
+    if isinstance(meses, bool):
+        raise ValueError(
+            f"O deslocamento de meses deve ser um inteiro entre {_MIN_MESES_AVANCO} e {_MAX_MESES_AVANCO}."
+        )
+    try:
+        delta = int(meses)
+    except (TypeError, ValueError) as ex:
+        raise ValueError(
+            f"O deslocamento de meses deve ser um inteiro entre {_MIN_MESES_AVANCO} e {_MAX_MESES_AVANCO}."
+        ) from ex
+    if delta < _MIN_MESES_AVANCO or delta > _MAX_MESES_AVANCO:
+        raise ValueError(
+            f"O deslocamento de meses deve estar entre {_MIN_MESES_AVANCO} e {_MAX_MESES_AVANCO}."
+        )
 
     uid_ok = _validar_sessao_demo_ativa(user_id=user_id, contexto="avancar_datas_demo")
-    from core import security as _sec
     if _sec.eh_modo_web():
         _sec.DEMO_RATE_LIMITER.consumir(f"demo:avancar:{uid_ok}")
 
@@ -1873,7 +1982,7 @@ def avancar_datas_demo(
         invalidar_todos_caches_demo()
         return {
             "uid": uid_ok,
-            "email": DEMO_EMAIL,
+            "email": _obter_demo_email(),
             "meses_avancados": delta,
             "contadores": contadores,
         }

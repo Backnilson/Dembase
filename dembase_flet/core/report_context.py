@@ -297,9 +297,29 @@ class ReportContext:
             alteracoes["preset"] = alteracoes.pop("preset_ativo")
 
         if "data_inicio" in alteracoes and isinstance(alteracoes["data_inicio"], str):
-            alteracoes["data_inicio"] = date.fromisoformat(alteracoes["data_inicio"][:10])
+            d_i = _parse_date_safe(alteracoes["data_inicio"])
+            if d_i is not None:
+                alteracoes["data_inicio"] = d_i
+            else:
+                alteracoes.pop("data_inicio", None)
         if "data_fim" in alteracoes and isinstance(alteracoes["data_fim"], str):
-            alteracoes["data_fim"] = date.fromisoformat(alteracoes["data_fim"][:10])
+            d_f = _parse_date_safe(alteracoes["data_fim"])
+            if d_f is not None:
+                alteracoes["data_fim"] = d_f
+            else:
+                alteracoes.pop("data_fim", None)
+        for campo_uuid in (
+            "conta_id",
+            "cartao_id",
+            "fatura_id",
+            "categoria_id",
+            "subcategoria_id",
+            "pote_id",
+            "caixinha_id",
+            "membro_id",
+        ):
+            if campo_uuid in alteracoes:
+                alteracoes[campo_uuid] = _validar_uuid(alteracoes[campo_uuid])
         if "tipo" in alteracoes:
             alteracoes["tipo"] = normalizar_tipo_filtro(alteracoes["tipo"])
         if "regra" in alteracoes:

@@ -163,39 +163,42 @@ class FilterBar(ft.Column):
             self._dirty.clear()
 
     def _carregar_metadados(self):
-        try:
-            self.contas_cache = db.listar_contas() or []
-        except Exception:
-            self.contas_cache = []
-        try:
-            self.cartoes_cache = db.listar_cartoes() or []
-        except Exception:
-            self.cartoes_cache = []
-        try:
-            self.categorias_cache = db.listar_categorias() or []
-        except Exception:
-            self.categorias_cache = []
-        try:
-            self.potes_cache = db.listar_potes() or []
-        except Exception:
-            self.potes_cache = []
-        try:
-            cxs = list(db.listar_caixinhas() or [])
-            try:
-                fats = list(db.listar_boxes_fatura() or [])
-            except Exception:
-                fats = []
-            vistas = {str(c.get("id")) for c in cxs if c.get("id")}
-            for fb in fats:
-                if str(fb.get("id")) not in vistas:
-                    cxs.append(fb)
-            self.caixinhas_cache = cxs
-        except Exception:
-            self.caixinhas_cache = []
-        try:
-            self.membros_cache = db.listar_membros_familia() or []
-        except Exception:
-            self.membros_cache = []
+        import contextvars
+        from concurrent.futures import ThreadPoolExecutor
+
+        tarefas = {
+            "contas": lambda: db.listar_contas() or [],
+            "cartoes": lambda: db.listar_cartoes() or [],
+            "categorias": lambda: db.listar_categorias() or [],
+            "potes": lambda: db.listar_potes() or [],
+            "caixinhas": lambda: list(db.listar_caixinhas() or []),
+            "boxes_fatura": lambda: list(db.listar_boxes_fatura() or []),
+            "membros": lambda: db.listar_membros_familia() or [],
+        }
+        res: dict = {}
+        with ThreadPoolExecutor(max_workers=6, thread_name_prefix="dembase-filterbar") as pool:
+            futs = {
+                k: pool.submit(contextvars.copy_context().run, fn)
+                for k, fn in tarefas.items()
+            }
+            for k, fut in futs.items():
+                try:
+                    res[k] = fut.result() or []
+                except Exception:
+                    res[k] = []
+
+        self.contas_cache = res.get("contas", [])
+        self.cartoes_cache = res.get("cartoes", [])
+        self.categorias_cache = res.get("categorias", [])
+        self.potes_cache = res.get("potes", [])
+        cxs = list(res.get("caixinhas", []))
+        fats = list(res.get("boxes_fatura", []))
+        vistas = {str(c.get("id")) for c in cxs if isinstance(c, dict) and c.get("id")}
+        for fb in fats:
+            if isinstance(fb, dict) and str(fb.get("id")) not in vistas:
+                cxs.append(fb)
+        self.caixinhas_cache = cxs
+        self.membros_cache = res.get("membros", [])
 
     def atualizar_contexto(self, novo_ctx: ReportContext, emitir: bool = True):
         self.ctx = novo_ctx

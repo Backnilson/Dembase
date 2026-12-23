@@ -1339,6 +1339,9 @@ def construir_aba_extrato_mobile(
     on_delete_item: Callable[[dict], None],
     on_limpar_filtros: Callable,
     on_novo_lancamento: Callable,
+    limite_visivel: int | None = 50,
+    passo_paginacao: int = 50,
+    on_carregar_mais: Callable[[], None] | None = None,
 ) -> ft.Column:
     """
     Aba 1 (`Extrato Geral`) Mobile:
@@ -1414,9 +1417,18 @@ def construir_aba_extrato_mobile(
 
     sel_set = set(selecionados_ids or set())
     blocos_card: list[ft.Control] = []
+    total_itens_all = len(itens_lista)
+    cap_mob = (
+        max(1, int(limite_visivel))
+        if (limite_visivel is not None and int(limite_visivel) > 0)
+        else total_itens_all
+    )
+    renderizados_mob = 0
 
     if agrupado_por_dia and grupos_dia:
         for g_idx, grp in enumerate(grupos_dia):
+            if renderizados_mob >= cap_mob:
+                break
             if not isinstance(grp, dict):
                 continue
             dt_key = str(grp.get("data_iso") or grp.get("data") or "")
@@ -1427,7 +1439,10 @@ def construir_aba_extrato_mobile(
             )
             saldo_dia = _safe_float(grp.get("saldo_dia", grp.get("subtotal", 0.0)), 0.0)
             saldo_str = formatar_valor_privacidade(saldo_dia, privacidade, sinal_explicito=True)
-            itens_dia = [it for it in (grp.get("itens") or []) if isinstance(it, dict)]
+            itens_dia_bruto = [it for it in (grp.get("itens") or []) if isinstance(it, dict)]
+            itens_dia = itens_dia_bruto[: max(0, cap_mob - renderizados_mob)]
+            if not itens_dia:
+                continue
 
             borda_faixa = (
                 ft.Border(
@@ -1474,6 +1489,7 @@ def construir_aba_extrato_mobile(
             total_dia = len(itens_dia)
             for i_idx, it in enumerate(itens_dia):
                 iid = str(it.get("id") or "")
+                renderizados_mob += 1
                 blocos_card.append(
                     _linha_extrato_mobile(
                         paleta,
@@ -1489,11 +1505,13 @@ def construir_aba_extrato_mobile(
                     )
                 )
     else:
-        total_itens = len(itens_lista)
-        for i_idx, it in enumerate(itens_lista):
+        fatia_plana = itens_lista[:cap_mob]
+        total_itens = len(fatia_plana)
+        for i_idx, it in enumerate(fatia_plana):
             if not isinstance(it, dict):
                 continue
             iid = str(it.get("id") or "")
+            renderizados_mob += 1
             blocos_card.append(
                 _linha_extrato_mobile(
                     paleta,
@@ -1508,6 +1526,46 @@ def construir_aba_extrato_mobile(
                     on_delete_item=on_delete_item,
                 )
             )
+
+    restantes_mob = max(0, total_itens_all - renderizados_mob)
+    if restantes_mob > 0:
+        prox_lote_mob = min(max(1, int(passo_paginacao or 50)), restantes_mob)
+        blocos_card.append(
+            ft.Container(
+                data="relatorios_paginacao_rodape",
+                padding=pad(h=14, v=12),
+                border=ft.Border(top=ft.BorderSide(1, paleta["row_divider"])),
+                alignment=ft.Alignment(0, 0),
+                content=ft.Column(
+                    spacing=6,
+                    tight=True,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[
+                        ft.Text(
+                            f"Mostrando {renderizados_mob} de {total_itens_all} lançamentos",
+                            size=11.5,
+                            color=paleta["text_muted"],
+                        ),
+                        ft.OutlinedButton(
+                            data="relatorios_btn_carregar_mais",
+                            content=ft.Text(
+                                f"Carregar mais {prox_lote_mob}",
+                                size=12,
+                                weight=ft.FontWeight.W_600,
+                                color=paleta["primary_accent"],
+                            ),
+                            icon=ft.Icons.EXPAND_MORE_ROUNDED,
+                            style=ft.ButtonStyle(
+                                color=paleta["primary_accent"],
+                                side=ft.BorderSide(1, paleta["primary_accent"]),
+                                shape=ft.RoundedRectangleBorder(radius=T.RADIUS_FULL),
+                            ),
+                            on_click=(lambda _e: on_carregar_mais()) if callable(on_carregar_mais) else None,
+                        ),
+                    ],
+                ),
+            )
+        )
 
     card_extrato = ft.Container(
         data="relatorios_card_extrato",

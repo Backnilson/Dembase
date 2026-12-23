@@ -512,7 +512,7 @@ def mock_backend(monkeypatch):
 
     potes_fake = _make_potes_padrao()
     ctx_ref = [_make_contexto_padrao()]
-    user_ref = [SimpleNamespace(id=demo_gen.REAL_USER_DENILSON_UID, email="alvesdenilson190@gmail.com")]
+    user_ref = [SimpleNamespace(id=demo_gen.REAL_USER_DENILSON_UID, email="usuario@exemplo.com")]
     chamadas: dict[str, Any] = {
         "carregar_potes": [],
         "carregar_ctx": [],
@@ -881,8 +881,8 @@ def test_troca_funcional_entre_4_abas_e_handlers_reais(mock_backend, is_dark):
     _disparar_click(_encontrar_por_data(view, "config_btn_demo_gerar"))
     assert len(page._dialogs) == 0
 
-    # Conta oficial de testes (teste@dembase.com) pode abrir confirmação do Modo Demo
-    mock_backend["user_ref"][0] = SimpleNamespace(id="demo-uid-1", email="teste@dembase.com")
+    # Conta oficial de demonstração (allowlist estrita) pode abrir confirmação do Modo Demo
+    mock_backend["user_ref"][0] = SimpleNamespace(id="demo-uid-1", email=demo_gen.DEMO_USER_EMAIL)
     _disparar_click(_encontrar_por_data(view, "config_nav_metas"))
     _disparar_click(_encontrar_por_data(view, "config_nav_conta"))
     _disparar_click(_encontrar_por_data(view, "config_btn_demo_gerar"))

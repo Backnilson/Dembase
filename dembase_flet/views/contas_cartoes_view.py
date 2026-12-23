@@ -33,6 +33,7 @@ from core.card_styles import (
     normalize_hex_color,
     suggest_account_color,
 )
+from core import security as _sec
 from core.constants import (
     ROTA_CONTAS_CARTOES,
     formatar_moeda,
@@ -1849,7 +1850,7 @@ def build_conta_modal(
                 on_saved(dados)
         except Exception as ex:
             if page is not None:
-                mostrar_feedback(page, f"Erro ao salvar conta: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar conta. Tente novamente."), "erro")
 
     campos_modal: list[ft.Control] = (
         [txt_saldo, panel_ajuste.control]
@@ -2008,7 +2009,7 @@ def criar_view_contas_cartoes(
                 mostrar_feedback(page, "Conta inativada com sucesso!", "sucesso")
                 carregar_dados(inicial=False, forcar=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao inativar conta: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao inativar conta. Tente novamente."), "erro")
 
         dialog = ft.AlertDialog(
             title=ft.Text("Inativar Conta", color=tk_m["on_surface"], size=18, weight=ft.FontWeight.BOLD),
@@ -2043,7 +2044,7 @@ def criar_view_contas_cartoes(
                 mostrar_feedback(page, "Cartão excluído com sucesso!", "sucesso")
                 carregar_dados(inicial=False, forcar=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao excluir cartão: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao excluir cartão. Tente novamente."), "erro")
 
         dialog = ft.AlertDialog(
             title=ft.Text("Excluir Cartão", color=tk_m["on_surface"], size=18, weight=ft.FontWeight.BOLD),
@@ -2285,7 +2286,7 @@ def criar_view_contas_cartoes(
                     estado_dados["loading"] = False
                     renderizar()
                     if not inicial:
-                        mostrar_feedback(page, f"Erro ao carregar Contas & Cartões: {ex}", "erro")
+                        mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar Contas & Cartões. Tente novamente."), "erro")
                 finally:
                     if nav_guard.vigente(page, _tok_nav):
                         _safe_update()

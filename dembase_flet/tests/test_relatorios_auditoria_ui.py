@@ -643,7 +643,8 @@ def test_selecao_lote_guarda_cartao_e_privacidade(monkeypatch):
 def test_mobile_bottom_sheet_e_exportacao_csv_pdf(monkeypatch, tmp_path):
     _patch_shell_basico(monkeypatch)
     contas, cats, potes, lancs, cartoes, faturas = _dataset_mock()
-    page = _FakePage(width=390, height=844, is_dark=False)
+    # Modo Desktop (web=False) para validar fallback local salvar_arquivo_exportacao
+    page = _FakePage(width=390, height=844, is_dark=False, web=False)
 
     view = hub_view.criar_view_hub_relatorios(page)
     _hidratar_view(view, contas, cats, potes, lancs, cartoes, faturas)

@@ -21,7 +21,7 @@ from typing import Any
 
 import flet as ft
 
-from core import nav_guard, storage
+from core import nav_guard, security as _sec, storage
 from core import theme as T
 from core import theme_tokens as TT
 from core.constants import formatar_data_br, formatar_moeda
@@ -176,7 +176,13 @@ def criar_view_hub_relatorios(
         "potes": list(POTES_PADRAO),
         "carregando": False,
         "ultima_carga_key": None,
+        "ultima_carga_cartoes_key": None,
+        "ultima_carga_banco_key": None,
     }
+    _PASSO_PAGINACAO = 50
+    limite_visivel_ref: list[int] = [_PASSO_PAGINACAO]
+    busca_seq_ref: list[int] = [0]
+    busca_timer_task: list[Any] = [None]
     view_ref: list[ft.View | None] = [None]
     file_picker = _registrar_file_picker(page)
 
@@ -185,6 +191,21 @@ def criar_view_hub_relatorios(
             page.update()
         except Exception:
             pass
+
+    def _update_hosts(*hosts: ft.Control):
+        """Atualiza apenas os containers alterados no WebSocket (evita page.update global)."""
+        algum_ok = False
+        for h in hosts:
+            if h is None:
+                continue
+            try:
+                if getattr(h, "page", None) is not None:
+                    h.update()
+                    algum_ok = True
+            except Exception:
+                pass
+        if not algum_ok:
+            _safe_update()
 
     def _invalidar_caches_sessao():
         for tipo_cache in ("dashboard", "lancamentos", "contas", "cartoes", "faturas"):
@@ -225,13 +246,45 @@ def criar_view_hub_relatorios(
         else None
     )
 
-    # ── 3. Campo de busca persistente (preserva foco durante digitação) ──────
+    # ── 3. Campo de busca persistente (debounce 250ms + preserva foco e último termo) ─
+    def _aplicar_busca_imediata(novo_txt: str):
+        estado_ref[0] = replace(estado_ref[0], busca_texto=novo_txt, selecionados_ids=set())
+        limite_visivel_ref[0] = _PASSO_PAGINACAO
+        _renderizar_resultados()
+
     def _ao_digitar_busca(e):
         novo_txt = str(e.control.value or "") if (e and e.control) else ""
         if novo_txt == estado_ref[0].busca_texto:
             return
+        # Atualiza estado do termo imediatamente para nunca perder o último texto digitado
         estado_ref[0] = replace(estado_ref[0], busca_texto=novo_txt, selecionados_ids=set())
-        _renderizar_resultados()
+        limite_visivel_ref[0] = _PASSO_PAGINACAO
+        busca_seq_ref[0] += 1
+        seq_atual = busca_seq_ref[0]
+
+        anterior = busca_timer_task[0]
+        if anterior is not None and hasattr(anterior, "cancel"):
+            try:
+                anterior.cancel()
+            except Exception:
+                pass
+
+        async def _debounced_render(seq_esperada: int):
+            try:
+                await asyncio.sleep(0.25)
+            except asyncio.CancelledError:
+                return
+            if busca_seq_ref[0] != seq_esperada:
+                return
+            _renderizar_resultados()
+
+        # Em runtime assíncrono (Flet WebSocket) aplica debounce de 250ms;
+        # em testes unitários síncronos sem event loop, renderiza imediatamente.
+        try:
+            loop = asyncio.get_running_loop()
+            busca_timer_task[0] = loop.create_task(_debounced_render(seq_atual))
+        except RuntimeError:
+            _renderizar_resultados()
 
     txt_busca = ft.TextField(
         data="relatorios_busca_input",
@@ -316,8 +369,14 @@ def criar_view_hub_relatorios(
                     titulo="Relatórios & Auditoria",
                 )
         except Exception as ex:
-            T.mostrar_feedback(page, f"Erro ao gerar {extensao.upper()}: {ex}", "erro")
+            T.mostrar_feedback(
+                page,
+                _sec.mensagem_erro_amigavel(ex, fallback=f"Não foi possível gerar o arquivo {extensao.upper()}."),
+                "erro",
+            )
             return
+
+        eh_web = _sec.eh_modo_web(page)
 
         # Tenta salvar/baixar via FilePicker nativo do Flet 1.0.1 (Desktop e Web)
         salvo_picker = False
@@ -329,20 +388,21 @@ def criar_view_hub_relatorios(
                     allowed_extensions=[extensao],
                     src_bytes=conteudo_bytes,
                 )
-                if caminho_escolhido:
+                if eh_web:
+                    # Na Web o save_file dispara o download direto com src_bytes no navegador.
+                    # NUNCA gravar em caminho enviado pelo cliente no filesystem do servidor.
+                    T.mostrar_feedback(
+                        page,
+                        f"Download de {nome_arq} iniciado ({len(lancs)} lançamento(s)).",
+                        "sucesso",
+                    )
+                    salvo_picker = True
+                elif caminho_escolhido:
                     with open(caminho_escolhido, "wb") as fh:
                         fh.write(conteudo_bytes)
                     T.mostrar_feedback(
                         page,
-                        f"{extensao.upper()} exportado ({len(lancs)} lançamento(s)): {caminho_escolhido}",
-                        "sucesso",
-                    )
-                    salvo_picker = True
-                elif bool(getattr(page, "web", False)):
-                    # Na Web o save_file dispara o download direto com src_bytes e retorna None
-                    T.mostrar_feedback(
-                        page,
-                        f"Download de {nome_arq} iniciado ({len(lancs)} lançamento(s)).",
+                        f"{extensao.upper()} exportado ({len(lancs)} lançamento(s)).",
                         "sucesso",
                     )
                     salvo_picker = True
@@ -350,6 +410,13 @@ def criar_view_hub_relatorios(
                 salvo_picker = False
 
         if not salvo_picker:
+            if eh_web:
+                T.mostrar_feedback(
+                    page,
+                    f"Não foi possível iniciar o download do {extensao.upper()} no navegador. Tente novamente.",
+                    "erro",
+                )
+                return
             try:
                 caminho_local = salvar_arquivo_exportacao(conteudo_bytes, nome_arq)
                 T.mostrar_feedback(
@@ -358,7 +425,11 @@ def criar_view_hub_relatorios(
                     "sucesso",
                 )
             except Exception as ex_save:
-                T.mostrar_feedback(page, f"Não foi possível salvar {extensao.upper()}: {ex_save}", "erro")
+                T.mostrar_feedback(
+                    page,
+                    _sec.mensagem_erro_amigavel(ex_save, fallback=f"Não foi possível salvar o arquivo {extensao.upper()}."),
+                    "erro",
+                )
 
     def _on_export_csv():
         _executar_async(page, _exportar_async, "csv")
@@ -595,7 +666,7 @@ def criar_view_hub_relatorios(
             _renderizar_tudo()
             await _carregar_dados_async(forcar=True)
         except Exception as ex:
-            T.mostrar_feedback(page, f"Erro ao atualizar status em lote: {ex}", "erro")
+            T.mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao atualizar status em lote. Tente novamente."), "erro")
 
     def _on_bulk_marcar_pago():
         _executar_async(page, _marcar_selecionados_pago_async)
@@ -607,12 +678,20 @@ def criar_view_hub_relatorios(
             return
         excluidos: set[str] = set()
         erros = 0
-        for lid in ids_sel:
-            try:
-                await asyncio.to_thread(db.deletar_lancamento, lid)
-                excluidos.add(lid)
-            except Exception:
-                erros += 1
+
+        async def _del_um(lid: str):
+            await asyncio.to_thread(db.deletar_lancamento, lid)
+            return lid
+
+        # Executa exclusões em lotes paralelos (evita gargalo sequencial 1-a-1)
+        for i_ini in range(0, len(ids_sel), 6):
+            fatia = ids_sel[i_ini: i_ini + 6]
+            res_lote = await asyncio.gather(*(_del_um(lid) for lid in fatia), return_exceptions=True)
+            for item_r in res_lote:
+                if isinstance(item_r, Exception):
+                    erros += 1
+                else:
+                    excluidos.add(str(item_r))
         if excluidos:
             dados["lancamentos_brutos"] = [
                 it for it in dados["lancamentos_brutos"]
@@ -702,7 +781,7 @@ def criar_view_hub_relatorios(
                 _renderizar_tudo()
                 await _carregar_dados_async(forcar=True)
             except Exception as ex:
-                T.mostrar_feedback(page, f"Erro ao alterar pote em lote: {ex}", "erro")
+                T.mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao alterar pote em lote. Tente novamente."), "erro")
 
         linhas_potes: list[ft.Control] = []
         for p in potes_lista:
@@ -782,7 +861,7 @@ def criar_view_hub_relatorios(
             T.mostrar_feedback(page, f"Status alterado para {novo_status}.", "sucesso")
             _renderizar_tudo()
         except Exception as ex:
-            T.mostrar_feedback(page, f"Erro ao alterar status: {ex}", "erro")
+            T.mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao alterar status. Tente novamente."), "erro")
 
     def _on_edit_item(item: dict):
         async def _abrir_edicao():
@@ -824,7 +903,7 @@ def criar_view_hub_relatorios(
                 T.mostrar_feedback(page, "Lançamento excluído!", "sucesso")
                 _renderizar_tudo()
             except Exception as ex:
-                T.mostrar_feedback(page, f"Erro ao excluir lançamento: {ex}", "erro")
+                T.mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao excluir lançamento. Tente novamente."), "erro")
 
         def _confirmar_serie(_=None):
             T.fechar_dialogo(page, dlg_ref[0])
@@ -835,7 +914,7 @@ def criar_view_hub_relatorios(
                 T.mostrar_feedback(page, "Série excluída a partir desta data!", "sucesso")
                 _carregar_dados(forcar=True)
             except Exception as ex:
-                T.mostrar_feedback(page, f"Erro ao excluir série: {ex}", "erro")
+                T.mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao excluir série. Tente novamente."), "erro")
 
         acoes: list[ft.Control] = [
             ft.TextButton("Cancelar", on_click=lambda _: T.fechar_dialogo(page, dlg_ref[0])),
@@ -1017,6 +1096,10 @@ def criar_view_hub_relatorios(
                     on_select_cartao=lambda cid: _on_select_banco(cid),
                 )
         else:
+            def _on_carregar_mais():
+                limite_visivel_ref[0] += _PASSO_PAGINACAO
+                _renderizar_resultados()
+
             if mobile:
                 host_body.content = construir_aba_extrato_mobile(
                     paleta,
@@ -1034,6 +1117,9 @@ def criar_view_hub_relatorios(
                     on_delete_item=_on_delete_item,
                     on_limpar_filtros=_on_limpar_filtros,
                     on_novo_lancamento=_on_novo_lancamento,
+                    limite_visivel=limite_visivel_ref[0],
+                    passo_paginacao=_PASSO_PAGINACAO,
+                    on_carregar_mais=_on_carregar_mais,
                 )
             else:
                 host_body.content = construir_card_extrato_detalhado(
@@ -1055,6 +1141,9 @@ def criar_view_hub_relatorios(
                     on_delete_item=_on_delete_item,
                     on_limpar_filtros=_on_limpar_filtros,
                     on_novo_lancamento=_on_novo_lancamento,
+                    limite_visivel=limite_visivel_ref[0],
+                    passo_paginacao=_PASSO_PAGINACAO,
+                    on_carregar_mais=_on_carregar_mais,
                 )
 
         resumo_sel = rec["resumo_sel"]
@@ -1085,7 +1174,7 @@ def criar_view_hub_relatorios(
         host_bulk.content = bulk_ctrl.content
 
         if atualizar:
-            _safe_update()
+            _update_hosts(host_metrics, host_body, host_bulk)
 
     def _renderizar_tudo(atualizar: bool = True):
         if txt_periodo_mobile is not None:
@@ -1094,7 +1183,9 @@ def criar_view_hub_relatorios(
         rec = _computar_recorte()
         _renderizar_banner_filtro()
         _renderizar_command(rec["qtd_pendentes"])
-        _renderizar_resultados(recorte=rec, atualizar=atualizar)
+        _renderizar_resultados(recorte=rec, atualizar=False)
+        if atualizar:
+            _update_hosts(host_banner_filtro, host_command, host_metrics, host_body, host_bulk)
 
     # ── 11. Carregamento Assíncrono (Supabase Client) ────────────────────────
     async def _carregar_relatorio_conta_async():
@@ -1117,8 +1208,12 @@ def criar_view_hub_relatorios(
             dados["relatorio_conta"] = None
         _renderizar_resultados()
 
-    async def _carregar_visao_banco_async():
+    async def _carregar_visao_banco_async(forcar: bool = False):
         st = estado_ref[0]
+        b_key = (st.data_inicio.isoformat(), st.data_fim.isoformat(), st.conta_cartao_id)
+        if not forcar and dados.get("ultima_carga_banco_key") == b_key and dados.get("contas_resumo"):
+            _renderizar_resultados()
+            return
         try:
             fn_res = getattr(db, "obter_lista_contas_resumo_async", None)
             if callable(fn_res):
@@ -1129,26 +1224,34 @@ def criar_view_hub_relatorios(
                     dados["contas_resumo"] = res
         except Exception:
             pass
+        dados["ultima_carga_banco_key"] = b_key
         await _carregar_relatorio_conta_async()
 
-    async def _carregar_visao_cartoes_async():
+    async def _carregar_visao_cartoes_async(forcar: bool = False):
         st = estado_ref[0]
-        try:
+        c_key = (st.data_fim.month, st.data_fim.year)
+        if not forcar and dados.get("ultima_carga_cartoes_key") == c_key and dados.get("faturas"):
+            _renderizar_resultados()
+            return
+
+        async def _f_cartoes():
             fn_cartoes = getattr(db, "listar_cartoes", None)
             if callable(fn_cartoes):
-                res_c = await asyncio.to_thread(fn_cartoes)
-                if isinstance(res_c, list):
-                    dados["cartoes"] = res_c
-        except Exception:
-            pass
-        try:
+                return await asyncio.to_thread(fn_cartoes)
+            return None
+
+        async def _f_faturas():
             fn_fat = getattr(db, "listar_faturas_async", None)
             if callable(fn_fat):
-                res_f = await fn_fat(mes=st.data_fim.month, ano=st.data_fim.year)
-                if isinstance(res_f, list):
-                    dados["faturas"] = res_f
-        except Exception:
-            pass
+                return await fn_fat(mes=st.data_fim.month, ano=st.data_fim.year)
+            return None
+
+        res_c, res_f = await asyncio.gather(_f_cartoes(), _f_faturas(), return_exceptions=True)
+        if isinstance(res_c, list):
+            dados["cartoes"] = res_c
+        if isinstance(res_f, list):
+            dados["faturas"] = res_f
+        dados["ultima_carga_cartoes_key"] = c_key
         _renderizar_resultados()
 
     async def _carregar_dados_async(forcar: bool = False):
@@ -1269,8 +1372,8 @@ def criar_view_hub_relatorios(
     # Renderização inicial síncrona (garante árvore completa e hidratável desde o 1º frame)
     _renderizar_tudo(atualizar=False)
 
-    # Dispara carga assíncrona inicial
-    _carregar_dados(forcar=True)
+    # Dispara carga assíncrona inicial reutilizando caches de sessão frescos
+    _carregar_dados(forcar=False)
 
     # ── 12. Montagem do Conteúdo + Shell com Header Global Refatorado ────────
     conteudo_interno = ft.Column(

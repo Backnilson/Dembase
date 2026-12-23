@@ -7,6 +7,16 @@ services:
     branch: main
     envVars:
       - key: PORT
-        value: 8000
+        value: "8080"
       - key: PYTHONUNBUFFERED
-        value: 1
+        value: "1"
+      - key: FLET_FORCE_WEB_SERVER
+        value: "true"
+      - key: DEMBASE_ALLOW_PUBLIC_SIGNUP
+        value: "false"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false

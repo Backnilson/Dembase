@@ -11,7 +11,8 @@ Popula o perfil de demonstração com 15 meses de histórico realista:
 - 6 Potes, Caixinhas de Teto e Cartões com parcelamentos em cascata.
 
 TRAVA DE SEGURANÇA CRÍTICA:
-Atua EXCLUSIVAMENTE no perfil teste/demo (teste@dembase.com).
+Atua EXCLUSIVAMENTE na conta demonstrativa oficial configurada via ambiente
+(padrão `demo@dembase.app`) e validada contra a sessão autenticada ativa.
 Dados reais de usuários são 100% blindados e intocáveis.
 =============================================================================
 """
@@ -19,22 +20,62 @@ from __future__ import annotations
 
 import calendar
 import os
-import sys
 import uuid
-from datetime import date, timedelta
+from datetime import date
 from typing import Callable, Optional
 
-from services.supabase_client import (
-    fazer_login,
-    invalidar_cache,
-    supabase,
-    usuario_atual,
-)
+from core import security as _sec
+from services import supabase_client as db
 
-# ── IDENTIFICADORES E SEGURANÇA ──────────────────────────────────────────────
-DEMO_USER_EMAIL = "teste@dembase.com"
-DEMO_USER_UID = "2d3e295a-e0a4-4679-9bfd-cb160b8e0f50"
-REAL_USER_DENILSON_UID = "07614dd5-3a3a-4538-8cc0-915a18c1fd85"
+# ── IDENTIFICADORES E SEGURANÇA (ALLOWLIST ESTRITA, SEM SEGREDOS LITERAIS) ──
+_DEFAULT_DEMO_EMAIL = "demo@dembase.app"
+DEMO_USER_EMAIL = (os.getenv("DEMBASE_DEMO_EMAIL") or _DEFAULT_DEMO_EMAIL).strip().lower()
+DEMO_USER_UID = (os.getenv("DEMBASE_DEMO_UID") or "").strip()
+# Proteção opcional via ambiente (lista separada por vírgula em DEMBASE_PROTECTED_UIDS)
+PROTECTED_OWNER_UID = (os.getenv("DEMBASE_PROTECTED_OWNER_UID") or "").strip()
+# Alias legado mantido vazio (sem literal) até limpeza dos testes antigos
+REAL_USER_DENILSON_UID = PROTECTED_OWNER_UID
+
+
+def _obter_demo_email() -> str:
+    env_val = (os.getenv("DEMBASE_DEMO_EMAIL") or "").strip().lower()
+    if env_val:
+        return env_val
+    return (DEMO_USER_EMAIL or _DEFAULT_DEMO_EMAIL).strip().lower()
+
+
+def _obter_demo_uid() -> str:
+    env_val = (os.getenv("DEMBASE_DEMO_UID") or "").strip().lower()
+    if env_val:
+        return env_val
+    return (DEMO_USER_UID or "").strip().lower()
+
+
+def _obter_uids_protegidos() -> frozenset[str]:
+    itens: set[str] = set()
+    for raw in (
+        os.getenv("DEMBASE_PROTECTED_UIDS", ""),
+        os.getenv("DEMBASE_PROTECTED_OWNER_UID", ""),
+        PROTECTED_OWNER_UID,
+    ):
+        for part in str(raw or "").split(","):
+            val = part.strip().lower()
+            if val:
+                itens.add(val)
+    return frozenset(itens)
+
+
+def _obter_emails_protegidos() -> frozenset[str]:
+    itens: set[str] = set()
+    for raw in (
+        os.getenv("DEMBASE_PROTECTED_EMAILS", ""),
+        os.getenv("DEMBASE_PROTECTED_OWNER_EMAIL", ""),
+    ):
+        for part in str(raw or "").split(","):
+            val = part.strip().lower()
+            if val:
+                itens.add(val)
+    return frozenset(itens)
 
 
 class SecurityDemoError(PermissionError):
@@ -42,26 +83,81 @@ class SecurityDemoError(PermissionError):
     pass
 
 
-def validar_seguranca_demo(uid: str, email: str = "") -> None:
+def _validar_sessao_demo_vitrine(
+    uid: Optional[str] = None,
+    email: Optional[str] = None,
+) -> tuple[str, str]:
     """
-    Trava absoluta contra acidentes: impede qualquer operação em perfil real.
-    Garante que a operação ocorra estritamente no UID de teste.
+    Allowlist estrita do Modo Demo:
+    - Exige sessão autenticada ativa em `db.usuario_atual()`.
+    - Exige `usuario_atual().email` preenchido e exatamente igual ao e-mail demo configurado.
+    - Se `DEMBASE_DEMO_UID` estiver definido, exige `usuario_atual().id == DEMBASE_DEMO_UID`.
+    - Se `uid` for informado, exige correspondência exata com `usuario_atual().id`.
+    - Bloqueia qualquer UID/e-mail presente em `DEMBASE_PROTECTED_UIDS`/`DEMBASE_PROTECTED_EMAILS`.
     """
-    uid_str = str(uid).strip().lower()
-    denilson_str = str(REAL_USER_DENILSON_UID).strip().lower()
-    demo_str = str(DEMO_USER_UID).strip().lower()
+    uids_protegidos = _obter_uids_protegidos()
+    emails_protegidos = _obter_emails_protegidos()
+    demo_email = _obter_demo_email()
+    demo_uid = _obter_demo_uid()
 
-    if uid_str == denilson_str:
+    uid_param = "" if uid is None else str(uid).strip()
+    email_param = "" if email is None else str(email).strip().lower()
+
+    if uid is not None and not uid_param:
         raise SecurityDemoError(
-            "TRAVA DE SEGURANÇA MÁXIMA: Tentativa de modificação no perfil real de Denilson bloqueada!"
+            "TRAVA DE SEGURANÇA: Operação cancelada. Identificador de usuário vazio ou inválido."
+        )
+    if uid_param and uid_param.lower() in uids_protegidos:
+        raise SecurityDemoError(
+            "TRAVA DE SEGURANÇA MÁXIMA: Operação bloqueada em conta protegida."
+        )
+    if email_param and email_param in emails_protegidos:
+        raise SecurityDemoError(
+            "TRAVA DE SEGURANÇA MÁXIMA: Operação bloqueada em conta protegida."
+        )
+    if email_param and email_param != demo_email:
+        raise SecurityDemoError(
+            "TRAVA DE SEGURANÇA: Operação permitida exclusivamente na conta demonstrativa oficial."
         )
 
-    if uid_str != demo_str:
-        # Se for outro UID, verifica se o e-mail tem explicitamente 'teste'
-        if not email or "teste" not in email.lower():
-            raise SecurityDemoError(
-                f"TRAVA DE SEGURANÇA: Operação cancelada. O UID '{uid}' não pertence ao usuário de demonstração."
-            )
+    u = db.usuario_atual()
+    if not u or not getattr(u, "id", None):
+        raise SecurityDemoError(
+            "TRAVA DE SEGURANÇA: Nenhuma sessão demonstrativa autenticada."
+        )
+
+    sess_uid = str(getattr(u, "id", "") or "").strip()
+    sess_email = str(getattr(u, "email", "") or "").strip().lower()
+
+    if not sess_uid or sess_uid.lower() in uids_protegidos:
+        raise SecurityDemoError(
+            "TRAVA DE SEGURANÇA MÁXIMA: Operação bloqueada em conta protegida."
+        )
+    if not sess_email or sess_email in emails_protegidos:
+        raise SecurityDemoError(
+            "TRAVA DE SEGURANÇA: Sessão autenticada sem e-mail demonstrativo válido."
+        )
+    if sess_email != demo_email:
+        raise SecurityDemoError(
+            "TRAVA DE SEGURANÇA: Operação permitida exclusivamente na conta demonstrativa oficial."
+        )
+    if demo_uid and sess_uid.lower() != demo_uid:
+        raise SecurityDemoError(
+            "TRAVA DE SEGURANÇA: Sessão ativa não corresponde ao UID demonstrativo configurado."
+        )
+    if uid is not None and uid_param.lower() != sess_uid.lower():
+        raise SecurityDemoError(
+            "TRAVA DE SEGURANÇA: O identificador informado diverge da sessão demonstrativa autenticada."
+        )
+    return sess_uid, sess_email
+
+
+def validar_seguranca_demo(uid: str, email: str = "") -> None:
+    """
+    Trava absoluta contra acidentes: impede qualquer operação fora da conta demo autenticada.
+    Garante allowlist estrita conferida contra `db.usuario_atual()`.
+    """
+    _validar_sessao_demo_vitrine(uid=uid, email=email or None)
 
 
 # ── AUXILIARES DE DATA RELATIVA ──────────────────────────────────────────────
@@ -94,37 +190,34 @@ def limpar_dados_demo(uid: str, status_cb: Optional[Callable[[str], None]] = Non
         if status_cb:
             status_cb(msg)
 
-    validar_seguranca_demo(uid)
+    uid_ok, _ = _validar_sessao_demo_vitrine(uid=uid)
 
     log("Limpando movimentações e investimentos do perfil demo...")
-    supabase.table("cofres_movimentacoes").delete().eq("user_id", uid).execute()
-    supabase.table("cofres_investimento").delete().eq("user_id", uid).execute()
-    supabase.table("cofres_config").delete().eq("user_id", uid).execute()
+    db.supabase.table("cofres_movimentacoes").delete().eq("user_id", uid_ok).execute()
+    db.supabase.table("cofres_investimento").delete().eq("user_id", uid_ok).execute()
+    db.supabase.table("cofres_config").delete().eq("user_id", uid_ok).execute()
 
     log("Limpando lançamentos e caixinhas...")
-    supabase.table("lancamentos").delete().eq("user_id", uid).execute()
-    supabase.table("lancamentos").delete().eq("perfil_id", uid).execute()
-    supabase.table("caixinhas_teto_movimentacoes").delete().eq("user_id", uid).execute()
-    supabase.table("caixinhas_teto").delete().eq("user_id", uid).execute()
+    db.supabase.table("lancamentos").delete().eq("user_id", uid_ok).execute()
+    db.supabase.table("caixinhas_teto_movimentacoes").delete().eq("user_id", uid_ok).execute()
+    db.supabase.table("caixinhas_teto").delete().eq("user_id", uid_ok).execute()
 
     log("Limpando faturas e cartões...")
-    supabase.table("faturas").delete().eq("user_id", uid).execute()
-    supabase.table("cartoes").delete().eq("user_id", uid).execute()
+    db.supabase.table("faturas").delete().eq("user_id", uid_ok).execute()
+    db.supabase.table("cartoes").delete().eq("user_id", uid_ok).execute()
 
     log("Limpando subcategorias, categorias e contas...")
-    supabase.table("subcategorias").delete().eq("user_id", uid).execute()
-    supabase.table("categorias").delete().eq("user_id", uid).execute()
-    supabase.table("categorias").delete().eq("perfil_id", uid).execute()
-    supabase.table("contas").delete().eq("user_id", uid).execute()
-    supabase.table("contas").delete().eq("perfil_id", uid).execute()
+    db.supabase.table("subcategorias").delete().eq("user_id", uid_ok).execute()
+    db.supabase.table("categorias").delete().eq("user_id", uid_ok).execute()
+    db.supabase.table("contas").delete().eq("user_id", uid_ok).execute()
 
     log("Resetando membros familiares secundários...")
     try:
-        supabase.table("visao_ativa").delete().eq("user_id", uid).execute()
+        db.supabase.table("visao_ativa").delete().eq("user_id", uid_ok).execute()
     except Exception:
         pass
     # Deleta apenas membros não-principais para respeitar a trigger fn_trg_membros_guarda
-    supabase.table("membros").delete().eq("user_id", uid).eq("principal", False).execute()
+    db.supabase.table("membros").delete().eq("user_id", uid_ok).eq("principal", False).execute()
 
 
 # ── GERADOR DO PERFIL VITRINE ────────────────────────────────────────────────
@@ -133,7 +226,7 @@ def gerar_perfil_vitrine(
     status_cb: Optional[Callable[[str], None]] = None,
 ) -> dict:
     """
-    Popula o usuário de teste com 15 meses de vida financeira realista da Família Silva:
+    Popula o usuário demonstrativo autenticado com 15 meses de vida financeira realista da Família Silva:
     - Carlos (Principal) & Marina (Esposa)
     - Nubank Carlos, Inter Marina e Carteira Dinheiro
     - Nubank Ultravioleta e Inter Mastercard Black com faturas e parcelas
@@ -145,58 +238,49 @@ def gerar_perfil_vitrine(
         if status_cb:
             status_cb(msg)
 
-    # 1. Obter e validar usuário
-    u = usuario_atual()
-    user_email = u.email if u and u.email else DEMO_USER_EMAIL
+    # 1. Obter e validar sessão demonstrativa (allowlist estrita, sem auto-login/fallback)
+    uid_ok, user_email = _validar_sessao_demo_vitrine(uid=uid)
+    if _sec.eh_modo_web():
+        _sec.DEMO_RATE_LIMITER.consumir(f"demo:vitrine_gerar:{uid_ok}")
 
-    if not uid:
-        if u and u.id:
-            uid = u.id
-        else:
-            auth_resp = fazer_login(DEMO_USER_EMAIL, "teste123")
-            if not auth_resp or not auth_resp.user:
-                raise RuntimeError("Falha ao autenticar o usuário demo (teste@dembase.com).")
-            uid = auth_resp.user.id
-            user_email = auth_resp.user.email or DEMO_USER_EMAIL
-
-    validar_seguranca_demo(uid, user_email)
-    log(f"Iniciando Perfil Vitrine para usuário de demonstração ({user_email})...")
+    uid = uid_ok
+    log("Iniciando Perfil Vitrine para a conta de demonstração...")
 
     hoje = date.today()
 
     # 2. Limpar dados anteriores (Idempotência garantida)
-    limpar_dados_demo(uid, status_cb=status_cb)
+    limpar_dados_demo(uid_ok, status_cb=status_cb)
 
     # 3. Configurar Perfil e Membros da Família
     log("Configurando Família Silva (Carlos & Marina)...")
     try:
-        supabase.table("perfis").update({
+        db.supabase.table("perfis").update({
             "nome": "Carlos & Marina Silva",
             "renda_referencia": 10500.00,
-        }).eq("id", uid).execute()
+        }).eq("id", uid_ok).execute()
     except Exception:
         pass
 
     # Membro Principal (Carlos)
-    membros_existentes = supabase.table("membros").select("id, principal").eq("user_id", uid).execute().data or []
+    membros_existentes = db.supabase.table("membros").select("id, principal").eq("user_id", uid_ok).execute().data or []
     carlos_id = None
     for m in membros_existentes:
         if m.get("principal"):
             carlos_id = m["id"]
-            supabase.table("membros").update({
+            db.supabase.table("membros").update({
                 "nome": "Carlos",
                 "cor": "#3B82F6",
                 "icone": "person",
                 "ativo": True,
                 "ordem": 0,
-            }).eq("id", carlos_id).execute()
+            }).eq("id", carlos_id).eq("user_id", uid_ok).execute()
             break
 
     if not carlos_id:
         carlos_id = str(uuid.uuid4())
-        supabase.table("membros").insert({
+        db.supabase.table("membros").insert({
             "id": carlos_id,
-            "user_id": uid,
+            "user_id": uid_ok,
             "nome": "Carlos",
             "cor": "#3B82F6",
             "icone": "person",
@@ -207,9 +291,9 @@ def gerar_perfil_vitrine(
 
     # Membro Secundário (Marina)
     marina_id = str(uuid.uuid4())
-    supabase.table("membros").insert({
+    db.supabase.table("membros").insert({
         "id": marina_id,
-        "user_id": uid,
+        "user_id": uid_ok,
         "nome": "Marina",
         "cor": "#EC4899",
         "icone": "favorite",
@@ -220,8 +304,8 @@ def gerar_perfil_vitrine(
 
     # Visão Inicial: Casa (todos os membros = NULL)
     try:
-        supabase.table("visao_ativa").upsert({
-            "user_id": uid,
+        db.supabase.table("visao_ativa").upsert({
+            "user_id": uid_ok,
             "membro_ids": None,
         }).execute()
     except Exception:
@@ -230,11 +314,11 @@ def gerar_perfil_vitrine(
     # 4. Configurar Potes Financeiros
     log("Configurando os 6 Potes Financeiros...")
     try:
-        supabase.rpc("seed_potes_usuario", {"p_user": uid}).execute()
+        db.supabase.rpc("seed_potes_usuario", {"p_user": uid_ok}).execute()
     except Exception:
         pass
 
-    potes_resp = supabase.table("potes").select("id, posicao, nome").eq("user_id", uid).order("posicao").execute()
+    potes_resp = db.supabase.table("potes").select("id, posicao, nome").eq("user_id", uid_ok).order("posicao").execute()
     potes_map = {row["posicao"]: row["id"] for row in (potes_resp.data or [])}
     pote_fixo = potes_map.get(1)
     pote_semi = potes_map.get(2)
@@ -296,7 +380,7 @@ def gerar_perfil_vitrine(
             "ativo": True,
         },
     ]
-    supabase.table("contas").insert(contas_data).execute()
+    db.supabase.table("contas").insert(contas_data).execute()
 
     # 6. Criar Cartões de Crédito e Faturas dos 15 Meses (-12 a +2)
     log("Criando Cartões de Crédito e Faturas (15 Meses)...")
@@ -335,7 +419,7 @@ def gerar_perfil_vitrine(
             "ativo": True,
         },
     ]
-    supabase.table("cartoes").insert(cartoes_data).execute()
+    db.supabase.table("cartoes").insert(cartoes_data).execute()
 
     # Faturas para cada mês de -12 a +2
     faturas_data = []
@@ -395,7 +479,7 @@ def gerar_perfil_vitrine(
             "status": status_in,
         })
 
-    supabase.table("faturas").insert(faturas_data).execute()
+    db.supabase.table("faturas").insert(faturas_data).execute()
 
     # 7. Criar Categorias e Subcategorias
     log("Criando Categorias e Subcategorias financeiras...")
@@ -420,7 +504,7 @@ def gerar_perfil_vitrine(
         {"id": cat_inv_id,   "perfil_id": uid, "user_id": uid, "nome": "Investimento",     "icone": "trending_up",     "cor": "#14B8A6", "tipo": "ambos", "ativo": True},
         {"id": cat_out_id,   "perfil_id": uid, "user_id": uid, "nome": "Outros",           "icone": "more_horiz",      "cor": "#64748B", "tipo": "ambos", "ativo": True},
     ]
-    supabase.table("categorias").insert(categorias_data).execute()
+    db.supabase.table("categorias").insert(categorias_data).execute()
 
     sub_mercado_id = str(uuid.uuid4())
     sub_rest_id    = str(uuid.uuid4())
@@ -465,7 +549,7 @@ def gerar_perfil_vitrine(
         {"id": sub_reserva_id, "categoria_id": cat_inv_id,   "user_id": uid, "nome": "Reserva de Emergência", "cor": "#14B8A6", "ativo": True},
         {"id": sub_cdi_id,     "categoria_id": cat_inv_id,   "user_id": uid, "nome": "Renda Fixa 102% CDI",   "cor": "#14B8A6", "ativo": True},
     ]
-    supabase.table("subcategorias").insert(subcategorias_data).execute()
+    db.supabase.table("subcategorias").insert(subcategorias_data).execute()
 
     # 8. Caixinhas de Teto
     log("Criando Caixinhas de Teto com Provisões...")
@@ -535,20 +619,20 @@ def gerar_perfil_vitrine(
             "ativo": True,
         },
     ]
-    supabase.table("caixinhas_teto").insert(caixinhas_data).execute()
+    db.supabase.table("caixinhas_teto").insert(caixinhas_data).execute()
 
     # 9. Configurar Módulo "Meu Cofre" (Investimentos e Patrimônio)
     log("Configurando Módulo Meu Cofre (Porquinho e CDI 102%)...")
     cofre_reserva_id = str(uuid.uuid4())
     cofre_cdi_id     = str(uuid.uuid4())
 
-    supabase.table("cofres_config").upsert({
-        "user_id": uid,
+    db.supabase.table("cofres_config").upsert({
+        "user_id": uid_ok,
         "taxa_cdi_anual": 10.75,
     }).execute()
 
     # Cofres
-    supabase.table("cofres_investimento").insert([
+    db.supabase.table("cofres_investimento").insert([
         {
             "id": cofre_reserva_id,
             "user_id": uid,
@@ -1063,53 +1147,59 @@ def gerar_perfil_vitrine(
     log(f"Inserindo {len(lancamentos)} lançamentos financeiros no banco de dados...")
     batch_size = 80
     for i in range(0, len(lancamentos), batch_size):
-        chunk = lancamentos[i : i + batch_size]
-        supabase.table("lancamentos").insert(chunk).execute()
+        chunk = [
+            {**row, "user_id": uid_ok, "perfil_id": uid_ok}
+            for row in lancamentos[i : i + batch_size]
+        ]
+        db.supabase.table("lancamentos").insert(chunk).execute()
 
     # Inserir movimentações dos cofres
     log(f"Inserindo {len(cofres_movs)} movimentações históricas no Meu Cofre...")
     for i in range(0, len(cofres_movs), batch_size):
-        chunk = cofres_movs[i : i + batch_size]
-        supabase.table("cofres_movimentacoes").insert(chunk).execute()
+        chunk = [
+            {**row, "user_id": uid_ok}
+            for row in cofres_movs[i : i + batch_size]
+        ]
+        db.supabase.table("cofres_movimentacoes").insert(chunk).execute()
 
     # Atualizar saldos consolidados dos cofres
-    supabase.table("cofres_investimento").update({
+    db.supabase.table("cofres_investimento").update({
         "saldo_atual": round(saldo_reserva, 2),
         "total_aportado": round(tot_aport_reserva, 2),
         "total_rendimentos": round(tot_rend_reserva, 2),
         "total_resgatado": round(tot_resg_reserva, 2),
-    }).eq("id", cofre_reserva_id).execute()
+    }).eq("id", cofre_reserva_id).eq("user_id", uid_ok).execute()
 
-    supabase.table("cofres_investimento").update({
+    db.supabase.table("cofres_investimento").update({
         "saldo_atual": round(saldo_cdi, 2),
         "total_aportado": round(tot_aport_cdi, 2),
         "total_rendimentos": round(tot_rend_cdi, 2),
         "total_resgatado": 0.0,
-    }).eq("id", cofre_cdi_id).execute()
+    }).eq("id", cofre_cdi_id).eq("user_id", uid_ok).execute()
 
     # 11. Recalcular Saldos, Faturas e Limites no PostgreSQL
     log("Recalculando saldos, faturas e limites no PostgreSQL...")
     try:
-        supabase.rpc("fn_recalcular_saldos_usuario", {"p_user_id": uid}).execute()
+        db.supabase.rpc("fn_recalcular_saldos_usuario", {"p_user_id": uid_ok}).execute()
     except Exception as ex:
-        print(f"  (Aviso) fn_recalcular_saldos_usuario: {ex}")
+        print(f"  (Aviso) fn_recalcular_saldos_usuario: {_sec.sanitizar_mensagem_log(ex)}")
 
     try:
         todas_fats = list(fat_map_nu.values()) + list(fat_map_in.values())
-        supabase.rpc("fn_recalcular_totais_faturas", {"p_faturas_ids": todas_fats}).execute()
+        db.supabase.rpc("fn_recalcular_totais_faturas", {"p_faturas_ids": todas_fats}).execute()
     except Exception as ex:
-        print(f"  (Aviso) fn_recalcular_totais_faturas: {ex}")
+        print(f"  (Aviso) fn_recalcular_totais_faturas: {_sec.sanitizar_mensagem_log(ex)}")
 
     # Limpar caches em memória
-    invalidar_cache(f"cofres_investimento_{uid}")
-    invalidar_cache(f"contas_{uid}")
-    invalidar_cache(f"cartoes_{uid}")
-    invalidar_cache(f"membros_{uid}")
+    db.invalidar_cache(f"cofres_investimento_{uid_ok}")
+    db.invalidar_cache(f"contas_{uid_ok}")
+    db.invalidar_cache(f"cartoes_{uid_ok}")
+    db.invalidar_cache(f"membros_{uid_ok}")
 
     resumo = {
         "sucesso": True,
         "usuario": user_email,
-        "uid": uid,
+        "uid": uid_ok,
         "total_lancamentos": len(lancamentos),
         "total_faturas": len(faturas_data),
         "total_movimentacoes_cofre": len(cofres_movs),
@@ -1129,33 +1219,23 @@ def resetar_perfil_vitrine(
     status_cb: Optional[Callable[[str], None]] = None,
 ) -> dict:
     """
-    Limpa completamente o perfil demo, deixando-o zerado.
+    Limpa completamente o perfil demo autenticado, deixando-o zerado.
     """
     def log(msg: str):
         if status_cb:
             status_cb(msg)
 
-    u = usuario_atual()
-    user_email = u.email if u and u.email else DEMO_USER_EMAIL
+    uid_ok, _ = _validar_sessao_demo_vitrine(uid=uid)
+    if _sec.eh_modo_web():
+        _sec.DEMO_RATE_LIMITER.consumir(f"demo:vitrine_reset:{uid_ok}")
 
-    if not uid:
-        if u and u.id:
-            uid = u.id
-        else:
-            auth_resp = fazer_login(DEMO_USER_EMAIL, "teste123")
-            if not auth_resp or not auth_resp.user:
-                raise RuntimeError("Falha ao autenticar o usuário demo (teste@dembase.com).")
-            uid = auth_resp.user.id
-            user_email = auth_resp.user.email or DEMO_USER_EMAIL
+    log("Resetando perfil demo...")
+    limpar_dados_demo(uid_ok, status_cb=status_cb)
 
-    validar_seguranca_demo(uid, user_email)
-    log(f"Resetando perfil demo ({user_email})...")
-    limpar_dados_demo(uid, status_cb=status_cb)
-
-    invalidar_cache(f"cofres_investimento_{uid}")
-    invalidar_cache(f"contas_{uid}")
-    invalidar_cache(f"cartoes_{uid}")
-    invalidar_cache(f"membros_{uid}")
+    db.invalidar_cache(f"cofres_investimento_{uid_ok}")
+    db.invalidar_cache(f"contas_{uid_ok}")
+    db.invalidar_cache(f"cartoes_{uid_ok}")
+    db.invalidar_cache(f"membros_{uid_ok}")
 
     log("Perfil demo resetado e limpo com sucesso!")
-    return {"sucesso": True, "uid": uid, "mensagem": "Perfil demo limpo com sucesso."}
+    return {"sucesso": True, "uid": uid_ok, "mensagem": "Perfil demo limpo com sucesso."}

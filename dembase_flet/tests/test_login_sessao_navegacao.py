@@ -261,11 +261,13 @@ class TestLoginTimeoutRetry:
 # =============================================================================
 class TestMapeamentoErros:
     def test_senha_incorreta_e_credenciais(self):
-        assert auth_flow.mapear_erro_login(Exception("Invalid login credentials")) == "E-mail ou senha incorretos."
-        assert auth_flow.mapear_erro_login(Exception("wrong password")) == "Senha incorreta."
+        # Anti-enumeração de contas: qualquer erro de credencial retorna mensagem unificada
+        assert auth_flow.mapear_erro_login(Exception("Invalid login credentials")) == auth_flow.MSG_CREDENCIAIS
+        assert auth_flow.mapear_erro_login(Exception("wrong password")) == auth_flow.MSG_CREDENCIAIS
 
     def test_usuario_nao_encontrado(self):
-        assert auth_flow.mapear_erro_login(Exception("User not found")) == "Usuário não encontrado."
+        # Anti-enumeração de contas: não revela se o e-mail existe no sistema
+        assert auth_flow.mapear_erro_login(Exception("User not found")) == auth_flow.MSG_CREDENCIAIS
 
     def test_rate_limit(self):
         m = auth_flow.mapear_erro_login(security.RateLimitExceededError("Muitas tentativas. Aguarde 30s.", 30))

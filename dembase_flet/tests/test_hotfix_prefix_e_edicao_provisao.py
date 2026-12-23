@@ -301,6 +301,7 @@ def test_atualizar_lancamento_preserva_caixinha_id_em_provisao_mesmo_com_none_no
 
     with (
         patch.object(db, "supabase", stub),
+        patch.object(db, "usuario_atual", return_value=MagicMock(id="u-test")),
         patch.object(db, "invalidar_cache"),
         patch.object(db, "recalcular_saldo_caixinha") as m_recalc,
     ):

@@ -21,6 +21,7 @@ from core.theme import pad, borda, mostrar_feedback, abrir_dialogo, fechar_dialo
 from core.theme_tokens import estilo_badge_adaptativo
 from core.constants import formatar_moeda
 import services.supabase_client as db
+from core import security as _sec
 
 COR_STATUS = {
     DF.STATUS_COBERTO: "#10B981",
@@ -125,7 +126,7 @@ def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = Non
             if callable(ao_mudar):
                 ao_mudar()
         except Exception as ex:
-            mostrar_feedback(page, str(ex) or "Erro ao executar a operação.", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao executar a operação."), "erro")
             if botao is not None:
                 botao.disabled = False
                 _safe(botao)
@@ -572,7 +573,7 @@ def montar_secao_fatura(page: ft.Page, ao_mudar: Callable[[], None] | None = Non
             ano_r = est_p.get("ano")
             return db.listar_boxes_fatura(mes_ref=mes_r, ano_ref=ano_r), db.listar_cartoes_sem_box_fatura()
         except Exception as ex:
-            print(f"[DemBoxFatura] erro ao carregar: {ex}")
+            print(f"[DemBoxFatura] erro ao carregar: {_sec.sanitizar_mensagem_log(ex)}")
             return [], []
 
     def recarregar(dados=None):

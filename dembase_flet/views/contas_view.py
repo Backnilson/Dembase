@@ -21,6 +21,7 @@ from core.constants import (
     parse_moeda_seguro,
     formatar_moeda_input,
 )
+from core import security as _sec
 from core.periodo import obter_estado_periodo_atual
 from core.nav import ir_conta, ir_relatorio_lancamentos
 from core.report_context import ReportContext
@@ -109,9 +110,11 @@ def criar_view_contas(
 
         mov_periodo = float(total_ent or 0) - float(total_sai or 0)
 
-        txt_total_atual.value    = formatar_moeda(float(total_atual or 0))
-        txt_total_previsto.value = formatar_moeda(float(total_prev or 0))
-        txt_total_mov.value      = formatar_moeda(mov_periodo)
+        from core import storage as _st
+        _priv = _st.obter_modo_privacidade(page)
+        txt_total_atual.value    = "R$ •••••" if _priv else formatar_moeda(float(total_atual or 0))
+        txt_total_previsto.value = "R$ •••••" if _priv else formatar_moeda(float(total_prev or 0))
+        txt_total_mov.value      = "R$ •••••" if _priv else formatar_moeda(mov_periodo)
         txt_total_mov.color      = T.RECEITA if mov_periodo >= 0 else T.DESPESA
         txt_qtd_contas.value     = f"{len(contas_lista)} ativa(s)"
 
@@ -147,7 +150,7 @@ def criar_view_contas(
                     if not nav_guard.vigente(page, _tok_nav):
                         return
                     if not inicial:
-                        mostrar_feedback(page, f"Erro ao listar contas: {ex}", "erro")
+                        mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao listar contas. Tente novamente."), "erro")
                 finally:
                     if nav_guard.vigente(page, _tok_nav):
                         spinner.visible = False
@@ -165,7 +168,7 @@ def criar_view_contas(
             _aplicar_pacote_contas(pacote or {})
         except Exception as ex:
             if not inicial:
-                mostrar_feedback(page, f"Erro ao listar contas: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao listar contas. Tente novamente."), "erro")
         finally:
             spinner.visible = False
             if not inicial:
@@ -333,7 +336,7 @@ def criar_view_contas(
                 mostrar_feedback(page, msg_ok, "sucesso")
                 carregar_contas(inicial=False)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao salvar: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar. Tente novamente."), "erro")
 
         def fechar_modal(_):
             fechar_dialogo(page, modal)
@@ -377,7 +380,7 @@ def criar_view_contas(
                 mostrar_feedback(page, "Conta inativada com sucesso!", "sucesso")
                 carregar_contas(inicial=False)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao excluir: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao excluir. Tente novamente."), "erro")
 
         dialog = ft.AlertDialog(
             title=ft.Text("Inativar Conta", color=T.TEXT_PRIMARY, size=18, weight=ft.FontWeight.BOLD),

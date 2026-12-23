@@ -40,6 +40,7 @@ from core.storage import (
     obter_modo_saldo_calendario,
     salvar_modo_saldo_calendario_sync,
 )
+from core import security as _sec
 from core.analises_engine import (
     AnalisesState,
     MESES_ABREV_PT,
@@ -488,44 +489,86 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
     ) -> tuple[dict | None, list[dict] | None]:
         if mes_comp is None:
             return None, None
+        import contextvars
+        from concurrent.futures import ThreadPoolExecutor
+
         a_c, m_c = mes_comp
         di_c, df_c = _limites_mes(a_c, m_c)
-        try:
-            pac_c = db.obter_calendario_financeiro_mes(m_c, a_c, data_inicio=di_c, data_fim=df_c)
-            if isinstance(pac_c, dict):
-                s_c = (
-                    pac_c.get("saldo_contas_consolidado")
-                    if pac_c.get("saldo_contas_consolidado") is not None
-                    else saldo_contas_ref
-                )
-                try:
-                    db.recalcular_modo_calendario(pac_c, modo_st, saldo_contas=s_c)
-                except Exception:
-                    pass
-        except Exception:
-            pac_c = None
 
-        lancs_c: list[dict] = []
-        try:
+        def _f_pac_c():
+            return db.obter_calendario_financeiro_mes(m_c, a_c, data_inicio=di_c, data_fim=df_c)
+
+        def _f_lancs_c():
             res_l = db.listar_lancamentos(data_inicio=di_c, data_fim=df_c)
-            if isinstance(res_l, list):
-                lancs_c = res_l
-        except Exception:
-            lancs_c = []
+            return res_l if isinstance(res_l, list) else []
+
+        pac_c: dict | None = None
+        lancs_c: list[dict] = []
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="dembase-anl-comp") as pool:
+            f_p = pool.submit(contextvars.copy_context().run, _f_pac_c)
+            f_l = pool.submit(contextvars.copy_context().run, _f_lancs_c)
+            try:
+                pac_c = f_p.result()
+            except Exception:
+                pac_c = None
+            try:
+                lancs_c = f_l.result() or []
+            except Exception:
+                lancs_c = []
+
+        if isinstance(pac_c, dict):
+            s_c = (
+                pac_c.get("saldo_contas_consolidado")
+                if pac_c.get("saldo_contas_consolidado") is not None
+                else saldo_contas_ref
+            )
+            try:
+                db.recalcular_modo_calendario(pac_c, modo_st, saldo_contas=s_c)
+            except Exception:
+                pass
+
         if not lancs_c and isinstance(pac_c, dict):
             lancs_c = _extrair_lancamentos_de_pacote(pac_c, a_c, m_c)
         return pac_c, lancs_c
 
     def _buscar_dados_completos_sync(st: AnalisesState) -> dict[str, Any]:
+        import contextvars
+        from concurrent.futures import ThreadPoolExecutor
+
         a_p, m_p = st.mes_principal
         di_p, df_p = _limites_mes(a_p, m_p)
         modo_st = _modo_engine_para_storage(st.modo_calculo)
 
-        pac_p: dict = {}
-        try:
-            pac_p = db.obter_calendario_financeiro_mes(m_p, a_p, data_inicio=di_p, data_fim=df_p) or {}
-        except Exception:
-            pac_p = {}
+        # Onda paralela única (reduz até 8 chamadas sequenciais para 1 RTT efetivo)
+        tarefas_anl: dict[str, Any] = {
+            "pac_p": lambda: db.obter_calendario_financeiro_mes(m_p, a_p, data_inicio=di_p, data_fim=df_p) or {},
+            "lancs_p": lambda: db.listar_lancamentos(data_inicio=di_p, data_fim=df_p),
+            "cartoes": lambda: db.listar_cartoes(),
+            "faturas": lambda: db.listar_faturas(mes=m_p, ano=a_p),
+            "potes": lambda: db.obter_resumo_potes(di_p, df_p),
+        }
+        if st.mes_comparacao is not None:
+            a_c, m_c = st.mes_comparacao
+            di_c, df_c = _limites_mes(a_c, m_c)
+            tarefas_anl["pac_c"] = lambda: db.obter_calendario_financeiro_mes(m_c, a_c, data_inicio=di_c, data_fim=df_c)
+            tarefas_anl["lancs_c"] = lambda: db.listar_lancamentos(data_inicio=di_c, data_fim=df_c)
+
+        res_anl: dict[str, Any] = {}
+        with ThreadPoolExecutor(
+            max_workers=min(6, len(tarefas_anl)),
+            thread_name_prefix="dembase-analises",
+        ) as pool:
+            futs = {
+                k: pool.submit(contextvars.copy_context().run, fn)
+                for k, fn in tarefas_anl.items()
+            }
+            for k, fut in futs.items():
+                try:
+                    res_anl[k] = fut.result()
+                except Exception:
+                    res_anl[k] = None
+
+        pac_p: dict = res_anl.get("pac_p") if isinstance(res_anl.get("pac_p"), dict) else {}
 
         s_contas = pac_p.get("saldo_contas_consolidado")
         if s_contas is None:
@@ -539,43 +582,42 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
             except Exception:
                 pass
 
-        lancs_p: list[dict] = []
-        try:
-            res_lp = db.listar_lancamentos(data_inicio=di_p, data_fim=df_p)
-            if isinstance(res_lp, list):
-                lancs_p = res_lp
-        except Exception:
-            lancs_p = []
+        res_lp = res_anl.get("lancs_p")
+        lancs_p: list[dict] = list(res_lp) if isinstance(res_lp, list) else []
         if not lancs_p:
             lancs_p = _extrair_lancamentos_de_pacote(pac_p, a_p, m_p)
 
-        cartoes: list[dict] = []
-        try:
-            res_c = db.listar_cartoes()
-            if isinstance(res_c, list):
-                cartoes = res_c
-        except Exception:
-            cartoes = []
+        res_c = res_anl.get("cartoes")
+        cartoes: list[dict] = list(res_c) if isinstance(res_c, list) else []
 
-        faturas: list[dict] = []
-        try:
-            res_f = db.listar_faturas(mes=m_p, ano=a_p)
-            if isinstance(res_f, list):
-                faturas = res_f
-        except Exception:
-            faturas = []
+        res_f = res_anl.get("faturas")
+        faturas: list[dict] = list(res_f) if isinstance(res_f, list) else []
         if not faturas and isinstance(pac_p, dict):
             faturas = list(pac_p.get("cartoes_faturas") or [])
 
-        potes_resumo: Any = {"potes": []}
-        try:
-            pr = db.obter_resumo_potes(di_p, df_p)
-            if isinstance(pr, (dict, list)):
-                potes_resumo = pr
-        except Exception:
-            potes_resumo = {"potes": []}
+        pr = res_anl.get("potes")
+        potes_resumo: Any = pr if isinstance(pr, (dict, list)) else {"potes": []}
 
-        pac_c, lancs_c = _buscar_mes_comparacao_sync(st.mes_comparacao, modo_st, s_contas)
+        pac_c: dict | None = None
+        lancs_c: list[dict] | None = None
+        if st.mes_comparacao is not None:
+            a_c, m_c = st.mes_comparacao
+            raw_pc = res_anl.get("pac_c")
+            pac_c = raw_pc if isinstance(raw_pc, dict) else None
+            if isinstance(pac_c, dict):
+                s_c = (
+                    pac_c.get("saldo_contas_consolidado")
+                    if pac_c.get("saldo_contas_consolidado") is not None
+                    else s_contas
+                )
+                try:
+                    db.recalcular_modo_calendario(pac_c, modo_st, saldo_contas=s_c)
+                except Exception:
+                    pass
+            raw_lc = res_anl.get("lancs_c")
+            lancs_c = list(raw_lc) if isinstance(raw_lc, list) else []
+            if not lancs_c and isinstance(pac_c, dict):
+                lancs_c = _extrair_lancamentos_de_pacote(pac_c, a_c, m_c)
 
         return {
             "pacote_atual": pac_p,
@@ -606,7 +648,7 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
             mostrar_feedback(page, f"Status alterado para {novo_st}!", "sucesso")
             _ao_mutar_dados()
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao atualizar status: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao atualizar status. Tente novamente."), "erro")
 
     def _on_edit_item(item: dict[str, Any]) -> None:
         if isinstance(item, dict) and item.get("id"):
@@ -625,7 +667,7 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
                 mostrar_feedback(page, "Lançamento excluído com sucesso!", "sucesso")
                 _ao_mutar_dados()
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao excluir: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao excluir. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             modal=True,
@@ -1365,7 +1407,7 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
                 except Exception as ex:
                     if not nav_guard.vigente(page, tok):
                         return
-                    mostrar_feedback(page, f"Erro ao carregar análises: {ex}", "erro")
+                    mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar análises. Tente novamente."), "erro")
 
             page.run_task(_carregar_async)
             return
@@ -1376,7 +1418,7 @@ def criar_view_analises(page: ft.Page, match: Any = None) -> ft.View:
             _renderizar(atualizar_ui=not inicial)
         except Exception as ex:
             _renderizar(atualizar_ui=not inicial)
-            mostrar_feedback(page, f"Erro ao carregar análises: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar análises. Tente novamente."), "erro")
 
     def _ao_mutar_dados() -> None:
         _invalidar_caches()

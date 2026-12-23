@@ -29,6 +29,7 @@ from views.widgets.report import (
     construir_card_evolucao_diaria,
     construir_card_ranking_categorias,
 )
+from core import security as _sec
 import services.supabase_client as db
 
 LABELS_TIPOS_CONTA = {
@@ -167,6 +168,8 @@ def criar_view_relatorio_conta(
     )
 
     async def _carregar_async(inicial: bool = False):
+        from core import nav_guard
+        tok_nav = nav_guard.capturar(page)
         c = contexto_atual[0]
         di_str = c.data_inicio.isoformat()
         df_str = c.data_fim.isoformat()
@@ -182,6 +185,8 @@ def criar_view_relatorio_conta(
                 data_fim=df_str,
                 filtros=c.to_rpc_filtros(),
             )
+            if not nav_guard.vigente(page, tok_nav):
+                return
             conta_info = pacote.get("conta") or {}
             kpis = pacote.get("kpis") or {}
             evolucao = pacote.get("evolucao_saldo") or []
@@ -202,7 +207,9 @@ def criar_view_relatorio_conta(
 
             txt_nome_conta.value = nome_conta
             txt_sub_conta.value = sub_c
-            txt_saldo_global.value = formatar_moeda(saldo_atual_global)
+            from core import storage as _st
+            _priv = _st.obter_modo_privacidade(page)
+            txt_saldo_global.value = "R$ •••••" if _priv else formatar_moeda(saldo_atual_global)
             txt_saldo_global.color = T.PRIMARY if saldo_atual_global >= 0 else T.DESPESA
             icone_hero_box.bgcolor = T.cor_com_opacidade(cor_c, 0.13)
             icone_hero_box.content = ft.Icon(ft.Icons.ACCOUNT_BALANCE_ROUNDED, color=cor_c, size=22)
@@ -332,7 +339,7 @@ def criar_view_relatorio_conta(
             container_loading.visible = False
             container_corpo.visible = True
             if not inicial:
-                mostrar_feedback(page, f"Erro ao carregar extrato da conta: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar extrato da conta. Tente novamente."), "erro")
         finally:
             container_loading.visible = False
             container_corpo.visible = True

@@ -133,7 +133,8 @@ def definir_visao_membro_atual(
     try:
         db.definir_visao_membros([m_id] if m_id else None)
     except Exception as ex:
-        print(f"[MembroState] Aviso ao sincronizar visao no Supabase: {ex}")
+        from core import security as _sec
+        print(f"[MembroState] Aviso ao sincronizar visao no Supabase: {_sec.sanitizar_mensagem_log(ex)}")
 
     estado = {
         "modo": modo,
@@ -204,7 +205,8 @@ def definir_visao_trabalho_atual(
     try:
         db.definir_visao_membros([m_id] if m_id else None)
     except Exception as ex:
-        print(f"[MembroState] Aviso ao sincronizar membro do perfil de trabalho: {ex}")
+        from core import security as _sec
+        print(f"[MembroState] Aviso ao sincronizar membro do perfil de trabalho: {_sec.sanitizar_mensagem_log(ex)}")
 
     estado = {
         "modo": "trabalho",

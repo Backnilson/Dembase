@@ -29,6 +29,7 @@ from views.relatorios_view import (
     ler_filtro_inicial_relatorio,
     limpar_filtro_inicial_relatorio,
 )
+from core import security as _sec
 from views.widgets.lancamento_sheet import abrir_lancamento
 from views.widgets.report import (
     ReportScaffold,
@@ -129,6 +130,8 @@ def criar_view_relatorio_lancamentos(
         filter_bar.atualizar_contexto(novo, emitir=True)
 
     async def _carregar_async(inicial: bool = False):
+        from core import nav_guard
+        tok_nav = nav_guard.capturar(page)
         c = ctx_atual[0]
         tit, cor_t, _ = _titulo_por_tipo(c.tipo)
         txt_titulo.value = tit
@@ -150,6 +153,8 @@ def criar_view_relatorio_lancamentos(
                 limite=limite_atual[0],
                 offset=0,
             )
+            if not nav_guard.vigente(page, tok_nav):
+                return
             totais = pacote.get("totais") or {}
             tot_val = float(totais.get("total_filtrado", 0) or 0)
             pago_val = float(totais.get("pago", 0) or 0)
@@ -157,10 +162,12 @@ def criar_view_relatorio_lancamentos(
             med_val = float(totais.get("media_diaria", 0) or 0)
             qtd_reg = int(pacote.get("total_registros", 0) or 0)
 
-            txt_kpi_total.value    = formatar_moeda(tot_val)
-            txt_kpi_pago.value     = formatar_moeda(pago_val)
-            txt_kpi_pendente.value = formatar_moeda(pend_val)
-            txt_kpi_media.value    = formatar_moeda(med_val)
+            from core import storage as _st
+            _priv = _st.obter_modo_privacidade(page)
+            txt_kpi_total.value    = "R$ •••••" if _priv else formatar_moeda(tot_val)
+            txt_kpi_pago.value     = "R$ •••••" if _priv else formatar_moeda(pago_val)
+            txt_kpi_pendente.value = "R$ •••••" if _priv else formatar_moeda(pend_val)
+            txt_kpi_media.value    = "R$ •••••" if _priv else formatar_moeda(med_val)
 
             lbl_pago = "Recebido" if c.tipo == "Receita" else "Pago / Realizado"
             kpi_container.content = criar_kpi_strip(
@@ -257,7 +264,7 @@ def criar_view_relatorio_lancamentos(
 
         except Exception as ex:
             if not inicial:
-                mostrar_feedback(page, f"Erro ao carregar relatório: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar relatório. Tente novamente."), "erro")
         finally:
             scaffold.set_loading(False, page)
             spinner.visible = False

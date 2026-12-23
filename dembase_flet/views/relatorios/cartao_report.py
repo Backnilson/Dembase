@@ -61,6 +61,7 @@ from views.widgets.report import (
     construir_card_ranking_categorias,
     construir_card_ranking_potes,
 )
+from core import security as _sec
 
 import services.supabase_client as db
 
@@ -371,6 +372,8 @@ def criar_view_relatorio_cartao(
 
 
     async def _carregar_async(inicial: bool = False):
+        from core import nav_guard
+        tok_nav = nav_guard.capturar(page)
 
         c = contexto_atual[0]
 
@@ -414,7 +417,7 @@ def criar_view_relatorio_cartao(
 
                 except Exception as ex_fat:
 
-                    print(f"[CartaoReport] Aviso ao garantir fatura {m_alvo}/{a_alvo}: {ex_fat}")
+                    print(f"[CartaoReport] Aviso ao garantir fatura {m_alvo}/{a_alvo}: {_sec.sanitizar_mensagem_log(ex_fat)}")
 
             else:
 
@@ -457,6 +460,8 @@ def criar_view_relatorio_cartao(
                 filtros=filtros_rpc,
 
             )
+            if not nav_guard.vigente(page, tok_nav):
+                return
 
             cartao_info = pacote.get("cartao") or {}
 
@@ -1010,7 +1015,7 @@ def criar_view_relatorio_cartao(
                             if fat_real and fat_real.get("id"):
                                 fid_alvo = str(fat_real["id"])
                         except Exception as ex_fat:
-                            print(f"[CartaoReport] Erro ao assegurar fatura real: {ex_fat}")
+                            print(f"[CartaoReport] Erro ao assegurar fatura real: {_sec.sanitizar_mensagem_log(ex_fat)}")
 
                     btn_confirmar.disabled = True
                     btn_confirmar.content = ft.Row(
@@ -1053,7 +1058,7 @@ def criar_view_relatorio_cartao(
                             modal_pagar.update()
                         except Exception:
                             pass
-                        mostrar_feedback(page, f"Erro ao liquidar fatura: {ex_pag}", "erro")
+                        mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex_pag, fallback="Erro ao liquidar fatura. Tente novamente."), "erro")
 
                 btn_confirmar.on_click = lambda e: page.run_task(_executar_pagamento, e)
 
@@ -1179,7 +1184,7 @@ def criar_view_relatorio_cartao(
                     mostrar_feedback(page, f"Fatura de {nome_mes_alvo}/{f_ano_alvo} reaberta e pagamento estornado!", "sucesso")
                     carregar(inicial=False)
                 except Exception as ex_est:
-                    mostrar_feedback(page, f"Erro ao estornar fatura: {ex_est}", "erro")
+                    mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex_est, fallback="Erro ao estornar fatura. Tente novamente."), "erro")
 
             # ── Modal de Reajuste Rápido do Valor Total da Fatura ────────────
             def abrir_modal_reajustar_fatura(_=None):
@@ -1586,7 +1591,7 @@ def criar_view_relatorio_cartao(
                             modal_reajuste.update()
                         except Exception:
                             pass
-                        mostrar_feedback(page, f"Erro ao reajustar fatura: {ex_aj}", "erro")
+                        mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex_aj, fallback="Erro ao reajustar fatura. Tente novamente."), "erro")
 
                 btn_salvar_reajuste.on_click = lambda e: page.run_task(_executar_reajuste, e)
 
@@ -2006,7 +2011,7 @@ def criar_view_relatorio_cartao(
 
             if not inicial:
 
-                mostrar_feedback(page, f"Erro ao carregar extrato do cartão: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar extrato do cartão. Tente novamente."), "erro")
 
         finally:
 

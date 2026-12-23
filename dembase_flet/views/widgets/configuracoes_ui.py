@@ -43,6 +43,7 @@ except ImportError:
 
 from core import configuracoes_engine as E
 from core import potes as P
+from core import security as _sec
 from core import storage
 from core import theme as T
 from core import theme_tokens as TT
@@ -982,7 +983,7 @@ def construir_secao_metas(
 
             _atualizar_tela(montado=True)
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao carregar metas de {E.formatar_mes_ano_pt(ano, mes)}: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar metas de {E.formatar_mes_ano_pt(ano, mes)}. Tente novamente."), "erro")
 
     def _mudar_mes(delta: int) -> None:
         ano, mes = E.avancar_mes_metas(state, delta)
@@ -1039,7 +1040,7 @@ def construir_secao_metas(
                 pass
             mostrar_feedback(page, f"Metas de {rot} salvas e sincronizadas!", "sucesso")
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao salvar metas: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar metas. Tente novamente."), "erro")
 
     btn_salvar.on_click = _salvar_metas
 
@@ -1463,7 +1464,7 @@ def construir_secao_categorias(
             except Exception:
                 pass
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao listar categorias: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao listar categorias. Tente novamente."), "erro")
 
     def _renderizar_grid(montado: bool = True) -> None:
         res = E.filtrar_categorias_e_subcategorias(
@@ -1771,7 +1772,7 @@ def construir_secao_categorias(
                 _carregar_do_banco()
                 _renderizar_grid(montado=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao excluir categoria: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao excluir categoria. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Text("Excluir Categoria?", size=17, weight=ft.FontWeight.BOLD, color=pal["text"]),
@@ -1792,7 +1793,7 @@ def construir_secao_categorias(
                 _carregar_do_banco()
                 _renderizar_grid(montado=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao remover subcategoria: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao remover subcategoria. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Text("Remover Subcategoria?", size=17, weight=ft.FontWeight.BOLD, color=pal["text"]),
@@ -1830,7 +1831,7 @@ def construir_secao_categorias(
                 _carregar_do_banco()
                 _renderizar_grid(montado=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao salvar: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Text("Editar Categoria" if cat_id_edicao else "Nova Categoria", size=17, weight=ft.FontWeight.BOLD, color=pal["text"]),
@@ -1868,7 +1869,7 @@ def construir_secao_categorias(
                 _carregar_do_banco()
                 _renderizar_grid(montado=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao salvar: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Text("Editar Subcategoria" if sub_id_edicao else "Nova Subcategoria", size=17, weight=ft.FontWeight.BOLD, color=pal["text"]),
@@ -1883,10 +1884,37 @@ def construir_secao_categorias(
         )
         abrir_dialogo(page, dlg)
 
-    txt_busca.on_change = lambda e: (
-        setattr(state, "busca_categoria", str(e.control.value or "")),
-        _renderizar_grid(montado=True),
-    )
+    _busca_seq_cfg = [0]
+    _busca_task_cfg = [None]
+
+    def _on_busca_cat_desktop(e):
+        import asyncio as _aio
+        state.busca_categoria = str(e.control.value or "") if (e and e.control) else ""
+        _busca_seq_cfg[0] += 1
+        seq = _busca_seq_cfg[0]
+        ant = _busca_task_cfg[0]
+        if ant is not None and hasattr(ant, "cancel"):
+            try:
+                ant.cancel()
+            except Exception:
+                pass
+
+        async def _debounced(seq_esp: int):
+            try:
+                await _aio.sleep(0.25)
+            except _aio.CancelledError:
+                return
+            if _busca_seq_cfg[0] != seq_esp:
+                return
+            _renderizar_grid(montado=True)
+
+        try:
+            loop = _aio.get_running_loop()
+            _busca_task_cfg[0] = loop.create_task(_debounced(seq))
+        except RuntimeError:
+            _renderizar_grid(montado=True)
+
+    txt_busca.on_change = _on_busca_cat_desktop
 
     largura_hdr = getattr(page, "width", None) or 1280
     acoes_cat_row = ft.Row(
@@ -2252,18 +2280,11 @@ def construir_secao_conta(
             _safe_update(page)
             mostrar_feedback(page, "Perfil atualizado com sucesso!", "sucesso")
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao atualizar perfil: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao atualizar perfil. Tente novamente."), "erro")
 
     async def _sair_app(_=None) -> None:
-        try:
-            await storage.limpar_sessao_autenticada(page)
-            await storage.salvar_ultima_rota(page, ROTA_AUTH)
-            db.fazer_logout()
-        except Exception:
-            pass
-        from core.window_manager import ajustar_janela_login
-        await ajustar_janela_login(page)
-        navegar(page, ROTA_AUTH)
+        from core import auth_flow
+        await auth_flow.realizar_logout_completo(page)
 
     card_perfil = _card_principal(
         pal,
@@ -2335,8 +2356,9 @@ def construir_secao_conta(
             txt_status_demo.value = "Perfil Vitrine gerado com sucesso!"
             mostrar_feedback(page, "Base de demonstração gerada com sucesso!", "sucesso")
         except Exception as ex:
-            txt_status_demo.value = f"Erro: {ex}"
-            mostrar_feedback(page, f"Falha na geração demo: {ex}", "erro")
+            msg_seg = _sec.mensagem_erro_amigavel(ex, fallback="Não foi possível gerar os dados de demonstração.")
+            txt_status_demo.value = msg_seg
+            mostrar_feedback(page, msg_seg, "erro")
         finally:
             spinner_demo.visible = False
             _safe_update(page)
@@ -2350,8 +2372,9 @@ def construir_secao_conta(
             txt_status_demo.value = "Perfil demo resetado com sucesso!"
             mostrar_feedback(page, "Perfil demo limpo com sucesso!", "sucesso")
         except Exception as ex:
-            txt_status_demo.value = f"Erro: {ex}"
-            mostrar_feedback(page, f"Falha ao resetar demo: {ex}", "erro")
+            msg_seg = _sec.mensagem_erro_amigavel(ex, fallback="Não foi possível resetar o perfil demo.")
+            txt_status_demo.value = msg_seg
+            mostrar_feedback(page, msg_seg, "erro")
         finally:
             spinner_demo.visible = False
             _safe_update(page)
@@ -2512,4 +2535,5 @@ def construir_secao_conta(
         border_color=pal["demo_border"],
     )
 
+    card_demo.visible = bool(permitido_demo)
     return ft.Column(spacing=16, controls=[card_perfil, card_demo])

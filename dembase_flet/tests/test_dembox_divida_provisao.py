@@ -444,15 +444,27 @@ class TestEscopoEIntegracaoSupabaseClient:
 
         def _make_table_mock():
             tbl = MagicMock()
-            tbl.select.return_value.eq.return_value.maybe_single.return_value.execute.return_value = MagicMock(data=lanc_mock)
-            tbl.delete.return_value.eq.return_value.execute.return_value = MagicMock(data=[])
-            tbl.delete.return_value.eq.return_value.eq.return_value.gt.return_value.execute.return_value = MagicMock(data=[])
-            tbl.update.return_value.eq.return_value.execute.return_value = MagicMock(data=[])
+            q_sel = MagicMock()
+            q_sel.eq.return_value = q_sel
+            q_sel.maybe_single.return_value.execute.return_value = MagicMock(data=lanc_mock)
+            tbl.select.return_value = q_sel
+
+            q_del = MagicMock()
+            q_del.eq.return_value = q_del
+            q_del.gt.return_value = q_del
+            q_del.execute.return_value = MagicMock(data=[])
+            tbl.delete.return_value = q_del
+
+            q_upd = MagicMock()
+            q_upd.eq.return_value = q_upd
+            q_upd.execute.return_value = MagicMock(data=[])
+            tbl.update.return_value = q_upd
             return tbl
 
         # Escopo individual: NÃO toca em transacoes_recorrentes
         tbl_ind = _make_table_mock()
         with patch.object(db.supabase, "table", return_value=tbl_ind) as mock_tbl, \
+             patch.object(db, "usuario_atual", return_value=MagicMock(id="user-1")), \
              patch.object(db, "recalcular_saldo_caixinha"), \
              patch.object(db, "recalcular_provisoes_divida") as mock_recalc, \
              patch.object(db, "invalidar_cache"):
@@ -465,6 +477,7 @@ class TestEscopoEIntegracaoSupabaseClient:
         # Escopo próximos: remove futuros pendentes e desativa transacoes_recorrentes
         tbl_prox = _make_table_mock()
         with patch.object(db.supabase, "table", return_value=tbl_prox) as mock_tbl2, \
+             patch.object(db, "usuario_atual", return_value=MagicMock(id="user-1")), \
              patch.object(db, "recalcular_saldo_caixinha"), \
              patch.object(db, "recalcular_provisoes_divida"), \
              patch.object(db, "invalidar_cache"):

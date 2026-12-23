@@ -17,6 +17,7 @@ Regras invioláveis:
 from __future__ import annotations
 
 import calendar
+import math
 import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
@@ -41,7 +42,6 @@ from services import supabase_client as db
 from services import trabalho_service
 
 _ALERTAS_CACHE_TTL = 15.0  # segundos
-_ALERTAS_CACHE_TTL = 15.0  # segundos
 _ALERTAS_CACHE: dict[str, Any] = _sec.SessionDictProxy("alertas_cache")
 
 
@@ -51,24 +51,26 @@ def _alertas_cache() -> dict[str, Any]:
 
 def invalidar_cache_alertas() -> None:
     """Invalida o cache local em RAM dos avisos financeiros e dispensados da sessão ativa."""
-    c = _alertas_cache()
-    c["brutos"] = None
-    c["expira"] = 0.0
-    c["dispensados_db"] = None
-    c["dispensados_expira"] = 0.0
+    with _sec.obter_sessao_ativa().lock:
+        c = _alertas_cache()
+        c["brutos"] = None
+        c["expira"] = 0.0
+        c["dispensados_db"] = None
+        c["dispensados_expira"] = 0.0
 
 
 def _obter_dispensados_supabase(uid: str, forcar: bool = False) -> set[str]:
     """Lê chaves dispensadas (permanentes ou snooze ativo) persistidas no Supabase."""
-    c = _alertas_cache()
     agora_mono = time.monotonic()
-    if (
-        not forcar
-        and c.get("user_id") == uid
-        and c.get("dispensados_db") is not None
-        and agora_mono < float(c.get("dispensados_expira") or 0.0)
-    ):
-        return set(c["dispensados_db"])
+    with _sec.obter_sessao_ativa().lock:
+        c = _alertas_cache()
+        if (
+            not forcar
+            and c.get("user_id") == uid
+            and c.get("dispensados_db") is not None
+            and agora_mono < float(c.get("dispensados_expira") or 0.0)
+        ):
+            return set(c["dispensados_db"])
 
     ativos: set[str] = set()
     try:
@@ -98,38 +100,59 @@ def _obter_dispensados_supabase(uid: str, forcar: bool = False) -> set[str]:
                     ativos.add(chave)
             except Exception:
                 ativos.add(chave)
-        c["dispensados_db"] = set(ativos)
-        c["dispensados_expira"] = agora_mono + _ALERTAS_CACHE_TTL
+        with _sec.obter_sessao_ativa().lock:
+            c = _alertas_cache()
+            c["dispensados_db"] = set(ativos)
+            c["dispensados_expira"] = agora_mono + _ALERTAS_CACHE_TTL
     except Exception as ex:
-        print(f"[AlertasService] Aviso ao ler alertas_dispensados no Supabase: {ex}")
+        print(f"[AlertasService] Aviso ao ler alertas_dispensados no Supabase: {_sec.sanitizar_mensagem_log(ex)}")
     return ativos
 
 
 def _obter_user_id(user_id: Optional[str] = None) -> Optional[str]:
-    if user_id and str(user_id).strip():
-        return str(user_id).strip()
+    """
+    Retorna exclusivamente o `user_id` da sessão autenticada (`db.usuario_atual()`).
+    Nunca aceita `user_id` externo divergente do autenticado (anti-IDOR).
+    """
+    auth_uid: Optional[str] = None
     try:
         user = db.usuario_atual()
         if user and getattr(user, "id", None):
-            return str(user.id)
+            auth_uid = str(user.id).strip() or None
     except Exception:
-        pass
-    return None
+        auth_uid = None
+
+    solicitado = str(user_id).strip() if user_id is not None and str(user_id).strip() else None
+    if not auth_uid:
+        if solicitado is not None:
+            raise PermissionError("Usuário não autenticado.")
+        return None
+
+    if solicitado is not None and solicitado != auth_uid:
+        raise PermissionError("Acesso negado: identificador de usuário diverge da sessão autenticada.")
+    return auth_uid
 
 
 def _garantir_cache_do_usuario(uid: Optional[str]) -> None:
-    c = _alertas_cache()
-    if c.get("user_id") != uid:
-        invalidar_cache_alertas()
-        c["user_id"] = uid
+    ctx = _sec.obter_sessao_ativa()
+    visao_atual = getattr(ctx, "visao_membros_chave", "casa") or "casa"
+    with ctx.lock:
+        c = _alertas_cache()
+        if c.get("user_id") != uid or c.get("visao_chave") != visao_atual:
+            invalidar_cache_alertas()
+            c["user_id"] = uid
+            c["visao_chave"] = visao_atual
 
 
 # =============================================================================
 # COLETORES INDIVIDUAIS (COM DEGRADAÇÃO SEGURA E SINALIZAÇÃO DE ERRO)
 # =============================================================================
-def _buscar_despesas_pendentes(uid: str) -> tuple[list[dict], bool]:
+def _buscar_despesas_pendentes(uid: str, hoje: Optional[date] = None) -> tuple[list[dict], bool]:
     try:
-        resp = (
+        ref = hoje or date.today()
+        # Janela segura até +JANELA_DIAS_PROXIMO dias (evita trazer pendentes de anos futuros)
+        limite_iso = (ref + timedelta(days=JANELA_DIAS_PROXIMO + 2)).isoformat()
+        q = (
             db.supabase.table("lancamentos")
             .select(
                 "id, tipo, subtipo, descricao, valor, data, data_vencimento, "
@@ -138,12 +161,13 @@ def _buscar_despesas_pendentes(uid: str) -> tuple[list[dict], bool]:
             .eq("user_id", uid)
             .eq("tipo", "Despesa")
             .eq("status", "Pendente")
-            .limit(250)
-            .execute()
         )
+        if hasattr(q, "lte"):
+            q = q.lte("data", limite_iso)
+        resp = q.limit(250).execute()
         return list(resp.data or []), False
     except Exception as ex:
-        print(f"[AlertasService] Aviso ao buscar despesas pendentes: {ex}")
+        print(f"[AlertasService] Aviso ao buscar despesas pendentes: {_sec.sanitizar_mensagem_log(ex)}")
         return [], True
 
 
@@ -152,7 +176,7 @@ def _buscar_faturas_abertas() -> tuple[list[dict], bool]:
         faturas = db.listar_faturas() or []
         return list(faturas), False
     except Exception as ex:
-        print(f"[AlertasService] Aviso ao buscar faturas: {ex}")
+        print(f"[AlertasService] Aviso ao buscar faturas: {_sec.sanitizar_mensagem_log(ex)}")
         return [], True
 
 
@@ -174,7 +198,7 @@ def _buscar_demboxes_periodo(hoje: date) -> tuple[list[dict], bool]:
             return list(resumo), False
         return [], False
     except Exception as ex:
-        print(f"[AlertasService] Aviso ao buscar DemBoxes: {ex}")
+        print(f"[AlertasService] Aviso ao buscar DemBoxes: {_sec.sanitizar_mensagem_log(ex)}")
         return [], True
 
 
@@ -198,7 +222,7 @@ def _buscar_repasses_trabalho_pendentes(uid: str, hoje: date) -> tuple[list[dict
         )
         return list(resp.data or []), False
     except Exception as ex:
-        print(f"[AlertasService] Aviso ao buscar repasses pendentes de trabalho: {ex}")
+        print(f"[AlertasService] Aviso ao buscar repasses pendentes de trabalho: {_sec.sanitizar_mensagem_log(ex)}")
         return [], True
 
 
@@ -221,7 +245,7 @@ def _buscar_reembolsos_pendentes(uid: str, hoje: date) -> tuple[list[dict], bool
         )
         return list(resp.data or []), False
     except Exception as ex:
-        print(f"[AlertasService] Aviso ao buscar reembolsos pendentes: {ex}")
+        print(f"[AlertasService] Aviso ao buscar reembolsos pendentes: {_sec.sanitizar_mensagem_log(ex)}")
         return [], True
 
 
@@ -229,7 +253,7 @@ def _buscar_manutencao_km(uid: str) -> tuple[list[dict], dict[str, float], bool]
     try:
         perfis = trabalho_service.listar_perfis_trabalho(apenas_ativos=True) or []
     except Exception as ex:
-        print(f"[AlertasService] Aviso ao listar perfis de trabalho: {ex}")
+        print(f"[AlertasService] Aviso ao listar perfis de trabalho: {_sec.sanitizar_mensagem_log(ex)}")
         return [], {}, True
 
     perfis_com_manut = [
@@ -260,12 +284,14 @@ def _buscar_manutencao_km(uid: str) -> tuple[list[dict], dict[str, float], bool]
             pid = str(row.get("perfil_trabalho_id") or "")
             if pid in km_por_perfil and row.get("km_rodados") is not None:
                 try:
-                    km_por_perfil[pid] += float(row["km_rodados"] or 0.0)
+                    km_v = float(row["km_rodados"] or 0.0)
+                    if math.isfinite(km_v) and km_v >= 0.0:
+                        km_por_perfil[pid] += km_v
                 except (TypeError, ValueError):
                     pass
         return perfis_com_manut, km_por_perfil, False
     except Exception as ex:
-        print(f"[AlertasService] Aviso ao somar KM de manutenção: {ex}")
+        print(f"[AlertasService] Aviso ao somar KM de manutenção: {_sec.sanitizar_mensagem_log(ex)}")
         return perfis_com_manut, km_por_perfil, True
 
 
@@ -276,48 +302,90 @@ def _coletar_alertas_brutos(
     forcar: bool = False,
 ) -> list[AlertaFinanceiro]:
     _garantir_cache_do_usuario(uid)
-    c = _alertas_cache()
     agora = time.monotonic()
-    if (
-        not forcar
-        and hoje is None
-        and c["brutos"] is not None
-        and agora < c["expira"]
-    ):
-        return list(c["brutos"])
+    with _sec.obter_sessao_ativa().lock:
+        c = _alertas_cache()
+        if (
+            not forcar
+            and hoje is None
+            and c["brutos"] is not None
+            and agora < c["expira"]
+        ):
+            return list(c["brutos"])
 
     ref = hoje or date.today()
     houve_erro = False
     todos: list[AlertaFinanceiro] = []
 
-    despesas, err1 = _buscar_despesas_pendentes(uid)
-    houve_erro = houve_erro or err1
-    todos.extend(gerar_alertas_despesas_pendentes(despesas, hoje=ref))
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
 
-    faturas, err2 = _buscar_faturas_abertas()
-    houve_erro = houve_erro or err2
-    todos.extend(gerar_alertas_faturas(faturas, hoje=ref))
+    tarefas = {
+        "despesas": lambda: _buscar_despesas_pendentes(uid, ref),
+        "faturas": _buscar_faturas_abertas,
+        "demboxes": lambda: _buscar_demboxes_periodo(ref),
+        "repasses": lambda: _buscar_repasses_trabalho_pendentes(uid, ref),
+        "manut": lambda: _buscar_manutencao_km(uid),
+        "reembolsos": lambda: _buscar_reembolsos_pendentes(uid, ref),
+    }
+    res_coleta: dict[str, Any] = {}
+    with ThreadPoolExecutor(max_workers=6, thread_name_prefix="dembase-alertas") as pool:
+        futs = {
+            nome: pool.submit(contextvars.copy_context().run, fn)
+            for nome, fn in tarefas.items()
+        }
+        for nome, fut in futs.items():
+            try:
+                res_coleta[nome] = fut.result()
+            except Exception as ex:
+                print(f"[AlertasService] Falha no coletor {nome}: {_sec.sanitizar_mensagem_log(ex)}")
+                houve_erro = True
+                res_coleta[nome] = None
 
-    demboxes, err3 = _buscar_demboxes_periodo(ref)
-    houve_erro = houve_erro or err3
-    todos.extend(gerar_alertas_demboxes(demboxes, hoje=ref))
+    desp_r = res_coleta.get("despesas")
+    if isinstance(desp_r, tuple) and len(desp_r) == 2:
+        despesas, err1 = desp_r
+        houve_erro = houve_erro or err1
+        todos.extend(gerar_alertas_despesas_pendentes(despesas, hoje=ref))
 
-    repasses, err4 = _buscar_repasses_trabalho_pendentes(uid, ref)
-    houve_erro = houve_erro or err4
-    todos.extend(gerar_alertas_repasses_trabalho(repasses, hoje=ref))
+    fat_r = res_coleta.get("faturas")
+    if isinstance(fat_r, tuple) and len(fat_r) == 2:
+        faturas, err2 = fat_r
+        houve_erro = houve_erro or err2
+        todos.extend(gerar_alertas_faturas(faturas, hoje=ref))
 
-    perfis_manut, km_mapa, err5 = _buscar_manutencao_km(uid)
-    houve_erro = houve_erro or err5
-    todos.extend(gerar_alertas_manutencao_km(perfis_manut, km_mapa, hoje=ref))
+    dbx_r = res_coleta.get("demboxes")
+    if isinstance(dbx_r, tuple) and len(dbx_r) == 2:
+        demboxes, err3 = dbx_r
+        houve_erro = houve_erro or err3
+        todos.extend(gerar_alertas_demboxes(demboxes, hoje=ref))
 
-    reembolsos, err6 = _buscar_reembolsos_pendentes(uid, ref)
-    houve_erro = houve_erro or err6
-    todos.extend(gerar_alertas_reembolsos_pendentes(reembolsos, hoje=ref))
+    rep_r = res_coleta.get("repasses")
+    if isinstance(rep_r, tuple) and len(rep_r) == 2:
+        repasses, err4 = rep_r
+        houve_erro = houve_erro or err4
+        todos.extend(gerar_alertas_repasses_trabalho(repasses, hoje=ref))
+
+    man_r = res_coleta.get("manut")
+    if isinstance(man_r, tuple) and len(man_r) == 3:
+        perfis_manut, km_mapa, err5 = man_r
+        houve_erro = houve_erro or err5
+        todos.extend(gerar_alertas_manutencao_km(perfis_manut, km_mapa, hoje=ref))
+
+    reemb_r = res_coleta.get("reembolsos")
+    if isinstance(reemb_r, tuple) and len(reemb_r) == 2:
+        reembolsos, err6 = reemb_r
+        houve_erro = houve_erro or err6
+        todos.extend(gerar_alertas_reembolsos_pendentes(reembolsos, hoje=ref))
 
     # Anti-cache poisoning: só grava em RAM se todas as fontes responderam sem exceção
     if not houve_erro and hoje is None:
-        c["brutos"] = list(todos)
-        c["expira"] = agora + _ALERTAS_CACHE_TTL
+        ctx = _sec.obter_sessao_ativa()
+        with ctx.lock:
+            c = _alertas_cache()
+            c["brutos"] = list(todos)
+            c["expira"] = agora + _ALERTAS_CACHE_TTL
+            c["visao_chave"] = getattr(ctx, "visao_membros_chave", "casa") or "casa"
 
     return todos
 
@@ -354,8 +422,10 @@ def contar_avisos_ativos(
     """Retorna a quantidade de avisos ativos não dispensados."""
     try:
         return len(listar_avisos_ativos(page=page, user_id=user_id, forcar=forcar))
+    except PermissionError:
+        raise
     except Exception as ex:
-        print(f"[AlertasService] Aviso ao contar avisos ativos: {ex}")
+        print(f"[AlertasService] Aviso ao contar avisos ativos: {_sec.sanitizar_mensagem_log(ex)}")
         return 0
 
 
@@ -373,11 +443,13 @@ def contar_central_notificacoes(
     try:
         qtd_inbox = int(inbox_service.contar_inbox_pendentes(forcar_atualizacao=forcar) or 0)
     except Exception as ex:
-        print(f"[AlertasService] Aviso ao contar inbox pendente: {ex}")
+        print(f"[AlertasService] Aviso ao contar inbox pendente: {_sec.sanitizar_mensagem_log(ex)}")
     try:
         qtd_avisos = contar_avisos_ativos(page=page, user_id=user_id, forcar=forcar)
+    except PermissionError:
+        raise
     except Exception as ex:
-        print(f"[AlertasService] Aviso ao contar avisos: {ex}")
+        print(f"[AlertasService] Aviso ao contar avisos: {_sec.sanitizar_mensagem_log(ex)}")
     return max(0, qtd_inbox) + max(0, qtd_avisos)
 
 
@@ -394,6 +466,8 @@ def dispensar_aviso(
       - modo='permanente': silencia definitivamente esta pendência (`expira_em = NULL`).
     """
     uid = _obter_user_id(user_id)
+    if not uid:
+        raise PermissionError("Usuário não autenticado.")
     chave = str(chave_ciclo or "").strip()
     modo_norm = "adiado" if str(modo or "").strip().lower() == "adiado" else "permanente"
     dias_efetivos = max(1, int(dias_validade or 3)) if modo_norm == "adiado" else 3650
@@ -415,7 +489,7 @@ def dispensar_aviso(
                 on_conflict="user_id,chave_ciclo",
             ).execute()
         except Exception as ex:
-            print(f"[AlertasService] Aviso ao persistir alerta dispensado no Supabase: {ex}")
+            print(f"[AlertasService] Aviso ao persistir alerta dispensado no Supabase: {_sec.sanitizar_mensagem_log(ex)}")
 
     invalidar_cache_alertas()
     try:
@@ -443,6 +517,8 @@ def silenciar_avisos_em_lote(
     Retorna a quantidade de chaves silenciadas.
     """
     uid = _obter_user_id(user_id)
+    if not uid:
+        raise PermissionError("Usuário não autenticado.")
     chaves_unicas = list(dict.fromkeys(
         str(ch or "").strip() for ch in (chaves_ciclo or []) if str(ch or "").strip()
     ))
@@ -473,7 +549,7 @@ def silenciar_avisos_em_lote(
                 on_conflict="user_id,chave_ciclo",
             ).execute()
         except Exception as ex:
-            print(f"[AlertasService] Aviso ao persistir lote de alertas dispensados no Supabase: {ex}")
+            print(f"[AlertasService] Aviso ao persistir lote de alertas dispensados no Supabase: {_sec.sanitizar_mensagem_log(ex)}")
 
     for chave in chaves_unicas:
         storage.dispensar_alerta_ciclo(
@@ -545,11 +621,19 @@ def executar_acao_rapida_alerta(alerta: AlertaFinanceiro) -> tuple[bool, str]:
             cx_id = str(payload.get("caixinha_id") or "").strip() or None
             if not lanc_id and not cx_id:
                 return False, "Provisão de DemBox não identificada."
+            valor_prov = payload.get("valor")
+            if valor_prov is not None:
+                valor_prov = _sec.validar_valor_monetario(
+                    valor_prov,
+                    permitir_zero=False,
+                    permitir_negativo=False,
+                    nome_campo="Valor da provisão",
+                )
             kwargs_pag = {
                 "caixinha_id": cx_id,
                 "conta_id": payload.get("conta_id"),
                 "pote_id": payload.get("pote_id"),
-                "valor": payload.get("valor"),
+                "valor": valor_prov,
                 "data_pagamento": hoje_iso,
                 "lancamento_id": lanc_id or None,
             }
@@ -592,7 +676,13 @@ def executar_acao_rapida_alerta(alerta: AlertaFinanceiro) -> tuple[bool, str]:
             pt_id = str(payload.get("perfil_trabalho_id") or alerta.entidade_id or "").strip()
             if not pt_id:
                 return False, "Perfil de trabalho não identificado."
-            km_atual = round(float(payload.get("km_atual") or 0.0), 2)
+            km_raw = payload.get("km_atual")
+            km_atual = _sec.validar_valor_monetario(
+                0.0 if km_raw is None else km_raw,
+                permitir_zero=True,
+                permitir_negativo=False,
+                nome_campo="Quilometragem",
+            )
             trabalho_service.salvar_campos_extras_perfil(
                 pt_id,
                 {"manutencao_ultimo_km": km_atual},
@@ -604,9 +694,18 @@ def executar_acao_rapida_alerta(alerta: AlertaFinanceiro) -> tuple[bool, str]:
             cx_id = str(payload.get("caixinha_id") or alerta.entidade_id or "").strip()
             origem_tipo = str(payload.get("origem_tipo") or "").strip().lower()
             if cx_id and origem_tipo in ("conta", "dembox", "mes"):
+                valor_raw = payload.get("valor_deficit")
+                if valor_raw is None:
+                    valor_raw = alerta.valor
+                valor_cob = _sec.validar_valor_monetario(
+                    valor_raw,
+                    permitir_zero=False,
+                    permitir_negativo=False,
+                    nome_campo="Valor de cobertura",
+                )
                 db.cobrir_saldo_dembox(
                     caixinha_id=cx_id,
-                    valor=float(payload.get("valor_deficit") or alerta.valor or 0.0),
+                    valor=valor_cob,
                     origem_tipo=origem_tipo,
                     conta_id=payload.get("conta_id"),
                     caixinha_origem_id=payload.get("caixinha_origem_id"),
@@ -620,6 +719,15 @@ def executar_acao_rapida_alerta(alerta: AlertaFinanceiro) -> tuple[bool, str]:
         if acao == "abrir_fatura":
             return True, "Abrindo fatura do cartão."
 
-        return False, f"Ação rápida não suportada: {acao}"
+        return False, "Ação rápida não suportada."
+    except ValueError as ex_val:
+        return False, _sec.mensagem_erro_amigavel(
+            ex_val,
+            fallback="Dados inválidos para executar a ação.",
+        )
     except Exception as ex:
-        return False, f"Não foi possível executar a ação: {ex}"
+        print(f"[AlertasService] Erro ao executar ação rápida ({acao}): {_sec.sanitizar_mensagem_log(ex)}")
+        return False, _sec.mensagem_erro_amigavel(
+            ex,
+            fallback="Não foi possível executar a ação. Tente novamente.",
+        )

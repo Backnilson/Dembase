@@ -30,6 +30,7 @@ from core.theme import (
     botao_outline,
     mostrar_feedback,
 )
+from core import security as _sec
 from core import theme_tokens as TT
 from core.constants import formatar_moeda, formatar_data_br
 from core.responsive import is_mobile
@@ -931,7 +932,7 @@ def abrir_fechamento_dia_sheet(
         except Exception as ex:
             estado["salvando"] = False
             btn_salvar.disabled = False
-            mostrar_feedback(page, f"Erro ao salvar fechamento: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar fechamento. Tente novamente."), "erro")
             try:
                 page.update()
             except Exception:

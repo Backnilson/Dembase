@@ -59,6 +59,7 @@ from views.widgets.report import (
     construir_card_ranking_categorias,
 
 )
+from core import security as _sec
 
 import services.supabase_client as db
 
@@ -425,6 +426,8 @@ def criar_view_relatorio_regra(
 
 
     async def _carregar_async(inicial: bool = False):
+        from core import nav_guard
+        tok_nav = nav_guard.capturar(page)
 
         c = contexto_atual[0]
 
@@ -447,22 +450,19 @@ def criar_view_relatorio_regra(
 
 
         try:
-
             import asyncio
 
-            resumo_5030 = await asyncio.to_thread(db.obter_resumo_5030, di_str, df_str)
-
-            pacote = await db.obter_relatorio_lancamentos_async(
-
-                data_inicio=di_str,
-
-                data_fim=df_str,
-
-                filtros=c.to_rpc_filtros(),
-
-                incluir_transferencias=False,
-
+            resumo_5030, pacote = await asyncio.gather(
+                asyncio.to_thread(db.obter_resumo_5030, di_str, df_str),
+                db.obter_relatorio_lancamentos_async(
+                    data_inicio=di_str,
+                    data_fim=df_str,
+                    filtros=c.to_rpc_filtros(),
+                    incluir_transferencias=False,
+                ),
             )
+            if not nav_guard.vigente(page, tok_nav):
+                return
 
             evolucao = pacote.get("evolucao_diaria") or []
 
@@ -714,7 +714,7 @@ def criar_view_relatorio_regra(
 
             if not inicial:
 
-                mostrar_feedback(page, f"Erro ao carregar Regra 50/30/20: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar Regra 50/30/20. Tente novamente."), "erro")
 
         finally:
 

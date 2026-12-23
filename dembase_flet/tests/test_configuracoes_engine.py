@@ -246,16 +246,33 @@ class TestAparenciaETravaDemo:
         cat = [{"id": "a"}, {"id": "b"}, {"id": "c"}]
         assert E.contar_widgets_ativos(cat, ["a", "c"]) == (2, 3, "2 de 3 ativos")
 
-    def test_trava_isolamento_modo_demo(self):
-        ok_demo, _ = E.verificar_permissao_modo_demo(demo_gen.DEMO_USER_UID, demo_gen.DEMO_USER_EMAIL)
+    def test_trava_isolamento_modo_demo(self, monkeypatch):
+        from types import SimpleNamespace
+        from services import supabase_client as db
+
+        demo_uid = "99999999-9999-9999-9999-999999999999"
+        real_uid = "22222222-2222-2222-2222-222222222222"
+        monkeypatch.setenv("DEMBASE_PROTECTED_UIDS", real_uid)
+
+        monkeypatch.setattr(
+            db, "usuario_atual", lambda: SimpleNamespace(id=demo_uid, email=demo_gen.DEMO_USER_EMAIL)
+        )
+        ok_demo, _ = E.verificar_permissao_modo_demo(demo_uid, demo_gen.DEMO_USER_EMAIL)
         assert ok_demo is True
 
-        ok_real, msg_real = E.verificar_permissao_modo_demo(demo_gen.REAL_USER_DENILSON_UID, "alvesdenilson190@gmail.com")
+        monkeypatch.setattr(
+            db, "usuario_atual", lambda: SimpleNamespace(id=real_uid, email="usuario@exemplo.com")
+        )
+        ok_real, msg_real = E.verificar_permissao_modo_demo(real_uid, "usuario@exemplo.com")
         assert ok_real is False
-        assert "TRAVA DE SEGURANÇA" in msg_real
+        assert "demonstração" in msg_real.lower() or "trava de segurança" in msg_real.lower()
 
+        monkeypatch.setattr(
+            db, "usuario_atual", lambda: SimpleNamespace(id="11111111-1111-1111-1111-111111111111", email="outro@empresa.com")
+        )
         ok_outro, _ = E.verificar_permissao_modo_demo("11111111-1111-1111-1111-111111111111", "outro@empresa.com")
         assert ok_outro is False
 
+        monkeypatch.setattr(db, "usuario_atual", lambda: None)
         ok_vazio, _ = E.verificar_permissao_modo_demo(None, None)
         assert ok_vazio is False

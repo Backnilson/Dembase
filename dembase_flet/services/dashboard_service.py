@@ -1277,7 +1277,10 @@ def _reconstruir_calendario_de_lancamentos(
         try:
             db.recalcular_modo_calendario(pacote, modo_saldo, saldo_contas=saldo_contas)
         except Exception as ex_rec:
-            logger.warning("[DashboardService] Aviso ao recalcular calendário reconstruído: %s", ex_rec)
+            logger.warning(
+                "[DashboardService] Aviso ao recalcular calendário reconstruído: %s",
+                _sec.sanitizar_mensagem_log(ex_rec),
+            )
     return pacote
 
 
@@ -1587,18 +1590,35 @@ def _obter_store_cache(
 
 
 def _resolver_user_id(user_id: str | None = None, page: Any = None) -> str:
+    """
+    Resolve o identificador do usuário priorizando sempre a sessão autenticada
+    (`db.usuario_atual().id`). Quando há sessão autenticada, `user_id` externo
+    divergente é rejeitado com `PermissionError` e `session_get` divergente é
+    ignorado em favor do uid autenticado. Em modo Web sem sessão autenticada,
+    retorna sempre `'anon'`.
+    """
+    auth_uid: str | None = None
+    try:
+        u = db.usuario_atual()
+        if u and getattr(u, "id", None):
+            auth_uid = str(u.id).strip() or None
+    except Exception:
+        auth_uid = None
+
+    if auth_uid:
+        if user_id is not None and str(user_id).strip() and str(user_id).strip() != auth_uid:
+            raise PermissionError("Acesso negado: identificador de usuário diverge da sessão autenticada.")
+        return auth_uid
+
+    if _sec.eh_modo_web(page):
+        return "anon"
+
     if user_id is not None and str(user_id).strip():
         return str(user_id).strip()
     if page is not None:
         uid_sess = session_get(page, "user_id")
         if uid_sess:
             return str(uid_sess).strip()
-    try:
-        u = db.usuario_atual()
-        if u and getattr(u, "id", None):
-            return str(u.id).strip()
-    except Exception:
-        pass
     return "anon"
 
 
@@ -1606,10 +1626,27 @@ def _resolver_perfil_id(perfil_id: str | None = None, page: Any = None) -> str:
     if perfil_id is not None and str(perfil_id).strip():
         return str(perfil_id).strip()
     if page is not None:
+        # Prioriza chaves reais de core/membro_state.py (Casa <-> Membro <-> Trabalho)
+        modo = session_get(page, "visao_membro_modo", None)
+        m_id = session_get(page, "visao_membro_id", None)
+        t_id = session_get(page, "visao_trabalho_id", None)
+        if modo == "trabalho" and t_id:
+            return f"trabalho:{t_id}"
+        if modo == "membro" and m_id:
+            return f"membro:{m_id}"
+        if modo == "casa":
+            return "casa"
         for k in ("perfil_ativo_id", "membro_ativo_id", "visao_membros_chave"):
             v = session_get(page, k)
             if v:
                 return str(v).strip()
+    try:
+        ctx = _sec.obter_sessao_ativa()
+        v_ctx = getattr(ctx, "visao_membros_chave", None)
+        if v_ctx:
+            return str(v_ctx)
+    except Exception:
+        pass
     return "default"
 
 
@@ -1745,21 +1782,23 @@ def peek_dashboard_snapshot_cache(
     chave = _chave_cache(uid, pid, di, df, modo, include_mobile_extras)
 
     store, ctx = _obter_store_cache(page=page, session=session)
-    epoch_atual = _obter_epoch_invalidacao(ctx)
-    entrada = store.get(chave)
-    if not isinstance(entrada, dict):
-        return None
-    if int(entrada.get("epoch", -1)) != epoch_atual:
-        store.pop(chave, None)
-        return None
-    if time.monotonic() >= float(entrada.get("expira_em") or 0.0):
-        store.pop(chave, None)
-        return None
-    snap = entrada.get("snapshot")
-    if not isinstance(snap, DashboardSnapshot) or snap.error_msg:
-        store.pop(chave, None)
-        return None
-    return snap.clone(from_cache=True, query_count=0)
+    with ctx.lock:
+        epoch_atual = _obter_epoch_invalidacao(ctx)
+        entrada = store.get(chave)
+        if not isinstance(entrada, dict):
+            return None
+        if int(entrada.get("epoch", -1)) != epoch_atual:
+            store.pop(chave, None)
+            return None
+        if time.monotonic() >= float(entrada.get("expira_em") or 0.0):
+            store.pop(chave, None)
+            return None
+        snap = entrada.get("snapshot")
+        if not isinstance(snap, DashboardSnapshot) or snap.error_msg:
+            store.pop(chave, None)
+            return None
+        _sec.touch_lru_key(store, chave)
+        return snap.clone(from_cache=True, query_count=0)
 
 
 # =============================================================================
@@ -2078,7 +2117,10 @@ def get_dashboard_snapshot(
             try:
                 db.recalcular_modo_calendario(pacote_cal, modo, saldo_contas=saldo_contas)
             except Exception as ex_rm:
-                logger.warning("[DashboardService] Aviso em recalcular_modo_calendario: %s", ex_rm)
+                logger.warning(
+                    "[DashboardService] Aviso em recalcular_modo_calendario: %s",
+                    _sec.sanitizar_mensagem_log(ex_rm),
+                )
 
         # 5. Extração unificada de transações do período (1 única fonte -> KPIs, Calendário, Recentes)
         transacoes_periodo: list[dict[str, Any]] = []
@@ -2165,9 +2207,26 @@ def get_dashboard_snapshot(
         )
         eh_mes_fechado = bool(resumo_potes_efetivo.get("eh_mes_fechado", False))
 
+        # DemBoxes de Fatura (busca única reutilizada no Plano de Ondas Mobile e no Livre para Gastar)
+        demboxes_fatura_pre_carregado: list[dict[str, Any]] | None = None
+        if isinstance(r_caixinhas, dict) and isinstance(r_caixinhas.get("demboxes_fatura"), list):
+            demboxes_fatura_pre_carregado = list(r_caixinhas["demboxes_fatura"])
+        elif isinstance(r_cart, dict) and isinstance(r_cart.get("demboxes_fatura"), list):
+            demboxes_fatura_pre_carregado = list(r_cart["demboxes_fatura"])
+
         # Plano de ondas: só calcula se `include_mobile_extras` estiver ativo (no Desktop fica oculto na Home)
         plano_ondas_efetivo: dict[str, Any] = {}
         if include_mobile_extras:
+            if demboxes_fatura_pre_carregado is None:
+                try:
+                    fn_bf_m = getattr(db, "listar_boxes_fatura", None)
+                    if callable(fn_bf_m) and (
+                        getattr(fn_bf_m, "__module__", "") != "services.supabase_client"
+                        or db.usuario_atual() is not None
+                    ):
+                        demboxes_fatura_pre_carregado = list(fn_bf_m(mes_ref=m, ano_ref=a) or [])
+                except Exception:
+                    demboxes_fatura_pre_carregado = []
             try:
                 from services import ondas_service as _ondas_svc
                 plano_ondas_efetivo = _ondas_svc.carregar_plano_ondas_mes(
@@ -2178,9 +2237,13 @@ def get_dashboard_snapshot(
                     dados_calendario=pacote_cal if cal_tem_dias else None,
                     resumo_potes=resumo_potes_efetivo,
                     resumo_caixinhas=r_caixinhas,
+                    demboxes_fatura_pre=demboxes_fatura_pre_carregado,
                 ) or {}
             except Exception as ex_ond:
-                logger.warning("[DashboardService] Aviso ao calcular plano de ondas: %s", ex_ond)
+                logger.warning(
+                    "[DashboardService] Aviso ao calcular plano de ondas: %s",
+                    _sec.sanitizar_mensagem_log(ex_ond),
+                )
                 plano_ondas_efetivo = {}
 
         # Paridade absoluta PC == Mobile: `dados_sobra` NUNCA varia por `include_mobile_extras`
@@ -2312,10 +2375,8 @@ def get_dashboard_snapshot(
 
         # DemBoxes de Fatura (Migration 053: evita descontar 2x valor já reservado no Box Fatura)
         demboxes_fatura_efetivo: list[dict[str, Any]] = []
-        if isinstance(r_caixinhas, dict) and isinstance(r_caixinhas.get("demboxes_fatura"), list):
-            demboxes_fatura_efetivo = list(r_caixinhas["demboxes_fatura"])
-        elif isinstance(r_cart, dict) and isinstance(r_cart.get("demboxes_fatura"), list):
-            demboxes_fatura_efetivo = list(r_cart["demboxes_fatura"])
+        if demboxes_fatura_pre_carregado is not None:
+            demboxes_fatura_efetivo = list(demboxes_fatura_pre_carregado)
         elif faturas_info["abertas"]:
             try:
                 fn_bf = getattr(db, "listar_boxes_fatura", None)
@@ -2325,7 +2386,10 @@ def get_dashboard_snapshot(
                 ):
                     demboxes_fatura_efetivo = list(fn_bf(mes_ref=m, ano_ref=a) or [])
             except Exception as ex_bf:
-                logger.warning("[DashboardService] Aviso ao carregar DemBoxes de Fatura: %s", ex_bf)
+                logger.warning(
+                    "[DashboardService] Aviso ao carregar DemBoxes de Fatura: %s",
+                    _sec.sanitizar_mensagem_log(ex_bf),
+                )
                 demboxes_fatura_efetivo = []
 
         potes_lista = potes_resumo_ui.get("potes") or []
@@ -2470,11 +2534,14 @@ def get_dashboard_snapshot(
         if snapshot.error_msg is None and not criticos_falhos and ttl_seconds > 0:
             store, ctx = _obter_store_cache(page=page, session=session)
             chave = _chave_cache(uid, pid, di, df, modo, include_mobile_extras)
-            store[chave] = {
-                "snapshot": snapshot.clone(from_cache=True, query_count=0),
-                "expira_em": time.monotonic() + float(ttl_seconds),
-                "epoch": _obter_epoch_invalidacao(ctx),
-            }
+            with ctx.lock:
+                store[chave] = {
+                    "snapshot": snapshot.clone(from_cache=True, query_count=0),
+                    "expira_em": time.monotonic() + float(ttl_seconds),
+                    "epoch": _obter_epoch_invalidacao(ctx),
+                }
+                _sec.touch_lru_key(store, chave)
+                _sec.evict_lru_dict(store, max_entries=16)
 
         return snapshot
     finally:

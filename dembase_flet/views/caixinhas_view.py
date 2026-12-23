@@ -41,6 +41,7 @@ from views.widgets.custom_date_picker import (
     formatar_data_amigavel,
     formatar_data_br,
 )
+from core import security as _sec
 from views.widgets.date_picker_field import DatePickerField
 from views.widgets.lancamento_sheet import abrir_lancamento
 import services.supabase_client as db
@@ -314,7 +315,7 @@ def montar_aba_caixinhas(
                     if "caixinhas_teto" in err_str or "PGRST205" in err_str or "schema cache" in err_str:
                         banner_aviso_migracao.visible = True
                     if not inicial:
-                        mostrar_feedback(page, f"Erro ao listar DemBoxes: {ex}", "erro")
+                        mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao listar DemBoxes. Tente novamente."), "erro")
                 finally:
                     if nav_guard.vigente(page, _tok_nav):
                         spinner.visible = False
@@ -336,7 +337,7 @@ def montar_aba_caixinhas(
             if "caixinhas_teto" in err_str or "PGRST205" in err_str or "schema cache" in err_str:
                 banner_aviso_migracao.visible = True
             if not inicial:
-                mostrar_feedback(page, f"Erro ao listar DemBoxes: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao listar DemBoxes. Tente novamente."), "erro")
         finally:
             spinner.visible = False
             _safe_update()
@@ -456,7 +457,7 @@ def montar_aba_caixinhas(
                 if callable(ao_concluir):
                     ao_concluir()
             except Exception as ex_cp:
-                mostrar_feedback(page, f"Erro ao confirmar provisão: {ex_cp}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex_cp, fallback="Erro ao confirmar provisão. Tente novamente."), "erro")
             return
         abrir_modal_provisionar(caixinha, ao_concluir=ao_concluir)
         return
@@ -539,7 +540,7 @@ def montar_aba_caixinhas(
             except Exception as ex:
                 spinner.visible = False
                 _safe_update()
-                mostrar_feedback(page, f"Erro ao efetivar abastecimento: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao efetivar abastecimento. Tente novamente."), "erro")
 
         modal_conf = ft.AlertDialog(
             modal=True,
@@ -893,7 +894,7 @@ def montar_aba_caixinhas(
             except Exception as ex:
                 spinner.visible = False
                 _safe_update()
-                mostrar_feedback(page, f"Erro ao guardar valor: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao guardar valor. Tente novamente."), "erro")
 
         btn_confirmar_prov.on_click = confirmar_provisao
 
@@ -1143,7 +1144,7 @@ def montar_aba_caixinhas(
                 if callable(ao_concluir):
                     ao_concluir()
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao ajustar saldo: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao ajustar saldo. Tente novamente."), "erro")
 
         def _desfazer_ajustes_mes(_):
             est_p = obter_estado_periodo_atual(page)
@@ -1169,7 +1170,7 @@ def montar_aba_caixinhas(
                 if callable(ao_concluir):
                     ao_concluir()
             except Exception as ex_d:
-                mostrar_feedback(page, f"Erro ao desfazer ajustes: {ex_d}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex_d, fallback="Erro ao desfazer ajustes. Tente novamente."), "erro")
 
         eh_saldo_negativo_real = saldo_atual < -0.005
 
@@ -1407,7 +1408,7 @@ def montar_aba_caixinhas(
             except Exception as ex:
                 spinner.visible = False
                 _safe_update()
-                mostrar_feedback(page, f"Erro ao retirar valor: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao retirar valor. Tente novamente."), "erro")
 
         modal = ft.AlertDialog(
             modal=True,
@@ -1644,7 +1645,7 @@ def montar_aba_caixinhas(
                 if callable(ao_concluir):
                     ao_concluir()
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao registrar: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao registrar. Tente novamente."), "erro")
 
         modal = ft.AlertDialog(
             modal=False,
@@ -1749,7 +1750,7 @@ def montar_aba_caixinhas(
             if callable(ao_concluir):
                 ao_concluir()
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao transferir saldo entre meses: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao transferir saldo entre meses. Tente novamente."), "erro")
 
     def abrir_modal_transferir_dembox(caixinha: dict, ao_concluir=None):
         cid = str(caixinha.get("id"))
@@ -1828,7 +1829,7 @@ def montar_aba_caixinhas(
                 if callable(ao_concluir):
                     ao_concluir()
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao transferir: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao transferir. Tente novamente."), "erro")
 
         dlg_tr = ft.AlertDialog(
             modal=True,
@@ -2078,7 +2079,7 @@ def montar_aba_caixinhas(
                 if callable(ao_concluir):
                     ao_concluir()
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao cobrir saldo: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao cobrir saldo. Tente novamente."), "erro")
 
         dlg_cob = ft.AlertDialog(
             modal=True,
@@ -2175,7 +2176,7 @@ def montar_aba_caixinhas(
                     mostrar_feedback(page, msg_ok, "sucesso")
                     _apos_alterar_rx()
                 except Exception as ex:
-                    mostrar_feedback(page, f"Erro ao excluir registro: {ex}", "erro")
+                    mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao excluir registro. Tente novamente."), "erro")
 
             if eh_prov_rec:
                 aviso_est = (
@@ -2748,7 +2749,7 @@ def montar_aba_caixinhas(
                 mostrar_feedback(page, f"DemBox '{nome}' excluído.", "sucesso")
                 carregar_dados(inicial=False, forcar=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao excluir: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao excluir. Tente novamente."), "erro")
 
         modal_confirma = ft.AlertDialog(
             modal=True,
@@ -3376,7 +3377,7 @@ def montar_aba_caixinhas(
                 mostrar_feedback(page, msg, "sucesso")
                 carregar_dados(inicial=False, forcar=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao salvar DemBox: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar DemBox. Tente novamente."), "erro")
 
         corpo_modal = ft.Column(
             spacing=12,
@@ -3759,7 +3760,7 @@ def montar_aba_caixinhas(
                             mostrar_feedback(page, msg_c, "sucesso")
                             carregar_dados(inicial=False, forcar=True)
                         except Exception as ex_cd:
-                            mostrar_feedback(page, f"Erro ao confirmar provisão: {ex_cd}", "erro")
+                            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex_cd, fallback="Erro ao confirmar provisão. Tente novamente."), "erro")
 
                     dlg_conf_d = ft.AlertDialog(
                         modal=False,
@@ -4062,7 +4063,7 @@ def montar_aba_caixinhas(
                         mostrar_feedback(page, f"Provisão de '{cx_ref.get('nome', 'DemBox')}' paga com sucesso!", "sucesso")
                         carregar_dados(inicial=False, forcar=True)
                     except Exception as ex_p:
-                        mostrar_feedback(page, f"Erro ao pagar provisão: {ex_p}", "erro")
+                        mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex_p, fallback="Erro ao pagar provisão. Tente novamente."), "erro")
 
                 badge_prov_agendada_ctrl = []
                 if prov_agendada_c > 0.005 and provisoes_pend_c:
@@ -4698,7 +4699,7 @@ def _criar_view_caixinhas_moderna(
             mostrar_feedback(page, msg, "sucesso")
             _apos_mutacao_mobile()
         except Exception as ex:
-            mostrar_feedback(page, str(ex) or "Erro ao executar a operação.", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao executar a operação."), "erro")
             if botao is not None:
                 botao.disabled = False
                 try:
@@ -5200,40 +5201,74 @@ def _criar_view_caixinhas_moderna(
         )
 
     def _buscar_dados_mobile_sync(forcar: bool = False) -> dict:
+        import contextvars
+        from concurrent.futures import ThreadPoolExecutor
+
         est_p = obter_estado_periodo_atual(page)
         dt_ini_iso = est_p["data_inicio"].isoformat() if est_p.get("data_inicio") else None
         dt_fim_iso = est_p["data_fim"].isoformat() if est_p.get("data_fim") else None
         mes_r = est_p.get("mes")
         ano_r = est_p.get("ano")
 
-        resumo = db.obter_resumo_caixinhas(
-            forcar_atualizacao=forcar,
-            data_inicio=dt_ini_iso,
-            data_fim=dt_fim_iso,
-        ) or {}
+        def _f_resumo():
+            return db.obter_resumo_caixinhas(
+                forcar_atualizacao=forcar,
+                data_inicio=dt_ini_iso,
+                data_fim=dt_fim_iso,
+            ) or {}
+
+        def _f_boxes():
+            try:
+                return db.listar_boxes_fatura(mes_ref=mes_r, ano_ref=ano_r, forcar_atualizacao=forcar) or []
+            except TypeError:
+                return db.listar_boxes_fatura(mes_ref=mes_r, ano_ref=ano_r) or []
+
+        def _f_potes():
+            return db.listar_potes() or []
+
+        def _f_contas():
+            return db.listar_contas() or []
+
+        def _f_cartoes():
+            return db.listar_cartoes() or []
+
+        tarefas_cx = {
+            "resumo": _f_resumo,
+            "boxes": _f_boxes,
+            "potes": _f_potes,
+            "contas": _f_contas,
+            "cartoes": _f_cartoes,
+        }
+        res_par: dict = {}
+        with ThreadPoolExecutor(max_workers=5, thread_name_prefix="dembase-demboxes") as pool:
+            futs = {
+                k: pool.submit(contextvars.copy_context().run, fn)
+                for k, fn in tarefas_cx.items()
+            }
+            for k, fut in futs.items():
+                try:
+                    res_par[k] = fut.result()
+                except Exception:
+                    res_par[k] = {} if k == "resumo" else []
+
+        resumo = res_par.get("resumo") if isinstance(res_par.get("resumo"), dict) else {}
+        boxes_fat = list(res_par.get("boxes") or [])
         try:
-            boxes_fat = db.listar_boxes_fatura(mes_ref=mes_r, ano_ref=ano_r) or []
-        except Exception:
-            boxes_fat = []
-        try:
-            sem_box = db.listar_cartoes_sem_box_fatura() or []
+            sem_box = db.listar_cartoes_sem_box_fatura(boxes_existentes=boxes_fat) or []
+        except TypeError:
+            try:
+                sem_box = db.listar_cartoes_sem_box_fatura() or []
+            except Exception:
+                sem_box = []
         except Exception:
             sem_box = []
-        try:
-            potes = db.listar_potes() or []
-        except Exception:
-            potes = []
-        try:
-            contas = db.listar_contas() or []
-        except Exception:
-            contas = []
 
         return {
             "caixinhas": resumo.get("caixinhas") or [],
             "boxes_fatura": boxes_fat,
             "cartoes_sem_box": sem_box,
-            "potes": potes,
-            "contas": contas,
+            "potes": list(res_par.get("potes") or []),
+            "contas": list(res_par.get("contas") or []),
         }
 
     def _aplicar_pacote_mobile(pacote: dict, *, atualizar_ui: bool = True) -> None:
@@ -5279,7 +5314,7 @@ def _criar_view_caixinhas_moderna(
                         return
                     ctrl.set_loading(False, atualizar_ui=True)
                     if not inicial:
-                        mostrar_feedback(page, f"Erro ao listar DemBoxes: {ex}", "erro")
+                        mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao listar DemBoxes. Tente novamente."), "erro")
 
             page.run_task(_carregar_async)
             return
@@ -5290,7 +5325,7 @@ def _criar_view_caixinhas_moderna(
         except Exception as ex:
             ctrl.set_loading(False, atualizar_ui=not inicial)
             if not inicial:
-                mostrar_feedback(page, f"Erro ao listar DemBoxes: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao listar DemBoxes. Tente novamente."), "erro")
 
     def _on_privacy_mobile(novo_oculto: bool | None = None) -> None:
         oculto_val = bool(obter_modo_privacidade(page)) if novo_oculto is None else bool(novo_oculto)
@@ -5309,8 +5344,8 @@ def _criar_view_caixinhas_moderna(
         rota_view="/caixinhas",
         titulo="DemBoxes",
         mostrar_voltar=False,
-        on_periodo_change=lambda *_: carregar_dados_mobile(inicial=False, forcar=True),
-        on_mes_ano_change=lambda *_: carregar_dados_mobile(inicial=False, forcar=True),
+        on_periodo_change=lambda *_: carregar_dados_mobile(inicial=False, forcar=False),
+        on_mes_ano_change=lambda *_: carregar_dados_mobile(inicial=False, forcar=False),
         on_perfil_change=lambda *_: _on_refresh_mobile(),
         on_privacy_change=_on_privacy_mobile,
         on_lancamento_saved=_on_refresh_mobile,

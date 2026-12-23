@@ -20,6 +20,10 @@ from __future__ import annotations
 import os
 import sys
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 if hasattr(sys.stderr, "reconfigure"):
@@ -30,25 +34,37 @@ if DIR_ATUAL not in sys.path:
     sys.path.insert(0, DIR_ATUAL)
 
 from services.demo_generator import (
-    DEMO_USER_EMAIL,
     gerar_perfil_vitrine,
 )
 import services.supabase_client as db
+
+
+def _obter_credenciais_demo() -> tuple[str, str]:
+    email = (os.environ.get("DEMBASE_DEMO_EMAIL") or "").strip()
+    senha = (os.environ.get("DEMBASE_DEMO_PASSWORD") or "").strip()
+    if not email or not senha:
+        print(
+            "[ERRO] Defina DEMBASE_DEMO_EMAIL e DEMBASE_DEMO_PASSWORD nas variáveis de ambiente "
+            "(ou arquivo .env) antes de executar este script."
+        )
+        sys.exit(1)
+    return email, senha
 
 
 def main():
     print("\n========================================================")
     print(" DEMBASE v3 — GERADOR DO PERFIL VITRINE (DEMO)")
     print("========================================================")
+    demo_email, demo_senha = _obter_credenciais_demo()
     print(" Autenticando usuário de demonstração...")
 
-    auth_resp = db.fazer_login(DEMO_USER_EMAIL, "teste123")
+    auth_resp = db.fazer_login(demo_email, demo_senha)
     if not auth_resp or not auth_resp.user:
-        print(f"[ERRO] Falha ao autenticar {DEMO_USER_EMAIL}. Verifique as credenciais no Supabase.")
+        print(f"[ERRO] Falha ao autenticar {demo_email}. Verifique as credenciais no Supabase.")
         sys.exit(1)
 
     uid = auth_resp.user.id
-    print(f" Autenticado com sucesso! UID Demo: {uid}")
+    print(" Autenticado com sucesso!")
     print(" Iniciando geração dos 15 meses de dados narrativos...\n")
 
     def status_callback(msg: str):
@@ -69,9 +85,9 @@ def main():
         print(f"  -> Contas:             {', '.join(resumo['contas'])}")
         print(f"  -> Cartões:            {', '.join(resumo['cartoes'])}")
         print("========================================================")
-        print(" Credenciais prontas para gravação e testes:")
-        print(f"  -> E-mail: {DEMO_USER_EMAIL}")
-        print("  -> Senha:  teste123")
+        print(" Credenciais de demonstração configuradas via variáveis de ambiente:")
+        print(f"  -> E-mail: {demo_email}")
+        print("  -> Senha:  [configurada em DEMBASE_DEMO_PASSWORD]")
         print("========================================================\n")
     except Exception as ex:
         print(f"\n[ERRO FATAL] Falha ao gerar perfil vitrine: {ex}")

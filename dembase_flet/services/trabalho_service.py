@@ -14,21 +14,82 @@ Regras invioláveis:
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Any, Optional
 
+from core import security as _sec
 from core import trabalho as TR
 from services import supabase_client as db
+
+_CAMPOS_EXTRAS_NUMERICOS = (
+    "meta_diaria_valor",
+    "meta_semanal_valor",
+    "aluguel_veiculo_valor",
+    "manutencao_intervalo_km",
+    "manutencao_ultimo_km",
+    "manutencao_custo_por_km",
+    "preco_litro_referencia",
+)
+_METRICAS_EXTRAS_NUMERICAS = (
+    "km_rodados",
+    "horas_trabalhadas",
+    "qtd_corridas",
+    "combustivel_litros",
+)
 
 
 def _obter_user_id() -> Optional[str]:
     try:
         user = db.usuario_atual()
         if user and getattr(user, "id", None):
-            return str(user.id)
+            return str(user.id).strip() or None
     except Exception:
         pass
     return None
+
+
+def _exigir_user_id() -> str:
+    uid = _obter_user_id()
+    if not uid:
+        raise PermissionError("Usuário não autenticado.")
+    return uid
+
+
+def _validar_data_trabalho(valor: Any, *, nome_campo: str = "Data do trabalho") -> str:
+    data_norm = TR.normalizar_data_iso(valor)
+    validada = _sec.validar_data_iso(data_norm, obrigatorio=True, nome_campo=nome_campo)
+    if not validada:
+        raise ValueError(f"{nome_campo} inválida.")
+    return validada
+
+
+def _validar_campos_extras_numericos(campos_extras_config: Optional[dict]) -> None:
+    if not isinstance(campos_extras_config, dict):
+        return
+    for chave in _CAMPOS_EXTRAS_NUMERICOS:
+        if chave in campos_extras_config and campos_extras_config[chave] is not None:
+            val = campos_extras_config[chave]
+            if isinstance(val, str) and not val.strip():
+                continue
+            _sec.validar_valor_monetario(
+                val,
+                permitir_zero=True,
+                permitir_negativo=False,
+                nome_campo=chave,
+            )
+
+
+def _validar_prazo_repasse(prazo: Any) -> int:
+    if isinstance(prazo, bool):
+        raise ValueError("Prazo de repasse inválido.")
+    val = _sec.validar_valor_monetario(
+        0 if prazo is None else prazo,
+        permitir_zero=True,
+        permitir_negativo=False,
+        maximo=365.0,
+        nome_campo="Prazo de repasse",
+    )
+    return int(round(val))
 
 
 def _invalidar_todos_caches_trabalho() -> None:
@@ -43,29 +104,49 @@ def _invalidar_todos_caches_trabalho() -> None:
         db.invalidar_cache(chave)
 
 
+_COLS_PERFIL_TRABALHO = (
+    "id, user_id, membro_id, nome, tipo, cor, icone, categoria_ancora_id, "
+    "subcategoria_ancora_id, conta_padrao_id, campos_extras_config, ativo, ordem, criado_em, atualizado_em"
+)
+_COLS_TRABALHO_FONTES = (
+    "id, user_id, perfil_trabalho_id, nome, cor, prazo_repasse_dias, "
+    "conta_padrao_id, ativo, ordem, criado_em, atualizado_em"
+)
+_COLS_TRABALHO_FECHAMENTO = (
+    "id, user_id, perfil_trabalho_id, membro_id, data_trabalho, km_rodados, "
+    "horas_trabalhadas, qtd_corridas, combustivel_litros, observacao, criado_em, atualizado_em"
+)
+
+
 def _obter_perfil_trabalho_por_id(perfil_trabalho_id: str) -> Optional[dict[str, Any]]:
     pid = str(perfil_trabalho_id or "").strip()
     if not pid:
         return None
+    uid = _obter_user_id()
+    if not uid:
+        return None
 
-    # Tenta primeiro nos ativos/inativos em cache leve
-    for apenas_ativos in (True, False):
-        for item in listar_perfis_trabalho(apenas_ativos=apenas_ativos):
-            if str(item.get("id") or "") == pid:
-                return item
+    # Busca uma única vez no cache completo (ativos + inativos) em vez de 2 queries
+    for item in listar_perfis_trabalho(apenas_ativos=False):
+        if str(item.get("id") or "") == pid:
+            dono_item = item.get("user_id")
+            if dono_item is not None and str(dono_item).strip() != uid:
+                continue
+            return item
 
     try:
         resp = (
             db.supabase.table("perfis_trabalho")
-            .select("*")
+            .select(_COLS_PERFIL_TRABALHO)
             .eq("id", pid)
+            .eq("user_id", uid)
             .limit(1)
             .execute()
         )
         if resp and resp.data:
             return dict(resp.data[0])
     except Exception as ex:
-        print(f"[TrabalhoService] Aviso ao buscar perfil {pid}: {ex}")
+        print(f"[TrabalhoService] Aviso ao buscar perfil {pid}: {_sec.sanitizar_mensagem_log(ex)}")
     return None
 
 
@@ -97,6 +178,8 @@ def criar_perfil_trabalho(
     fontes_iniciais: list[dict] | None = None,
 ) -> dict:
     """Cria um novo Perfil de Trabalho com âncora exclusiva e fontes iniciais opcionais."""
+    uid = _exigir_user_id()
+    _validar_campos_extras_numericos(campos_extras_config)
     modelo = TR.PerfilTrabalho(
         membro_id=membro_id,
         nome=nome,
@@ -110,9 +193,7 @@ def criar_perfil_trabalho(
         ativo=True,
     )
     payload = modelo.to_payload()
-    uid = _obter_user_id()
-    if uid:
-        payload["user_id"] = uid
+    payload["user_id"] = uid
 
     resp = db.supabase.table("perfis_trabalho").insert(payload).execute()
     criado = dict(resp.data[0]) if (resp and resp.data) else dict(payload)
@@ -120,18 +201,40 @@ def criar_perfil_trabalho(
     perfil_id = str(criado.get("id") or "")
     fontes_criadas: list[dict] = []
     if perfil_id and fontes_iniciais:
+        payloads_fontes: list[dict[str, Any]] = []
         for idx, fonte in enumerate(fontes_iniciais):
             if not isinstance(fonte, dict) or not str(fonte.get("nome") or "").strip():
                 continue
-            f_criada = salvar_fonte_trabalho(
+            modelo_f = TR.FonteTrabalho(
+                id=None,
                 perfil_trabalho_id=perfil_id,
                 nome=str(fonte["nome"]).strip(),
                 cor=fonte.get("cor"),
-                prazo_repasse_dias=int(fonte.get("prazo_repasse_dias") or 0),
+                prazo_repasse_dias=_validar_prazo_repasse(fonte.get("prazo_repasse_dias")),
                 conta_padrao_id=fonte.get("conta_padrao_id") or conta_padrao_id,
+                ativo=True,
                 ordem=int(fonte.get("ordem") if fonte.get("ordem") is not None else idx),
             )
-            fontes_criadas.append(f_criada)
+            pf = modelo_f.to_payload()
+            pf["user_id"] = uid
+            payloads_fontes.append(pf)
+
+        if payloads_fontes:
+            try:
+                # 1 única ida ao banco em lote (evita N+1 por fonte)
+                resp_lote = db.supabase.table("trabalho_fontes").insert(payloads_fontes).execute()
+                if resp_lote and resp_lote.data:
+                    fontes_criadas = [dict(r) for r in resp_lote.data]
+                else:
+                    fontes_criadas = [dict(p) for p in payloads_fontes]
+            except (TypeError, ValueError):
+                # Fallback seguro para mocks unitários que só aceitam dict em insert()
+                for pf in payloads_fontes:
+                    resp_f = db.supabase.table("trabalho_fontes").insert(pf).execute()
+                    if resp_f and resp_f.data:
+                        fontes_criadas.append(dict(resp_f.data[0]))
+                    else:
+                        fontes_criadas.append(dict(pf))
 
     if fontes_criadas:
         criado["fontes"] = fontes_criadas
@@ -142,6 +245,7 @@ def criar_perfil_trabalho(
 
 def atualizar_perfil_trabalho(perfil_trabalho_id: str, dados: dict) -> dict:
     """Atualiza metadados de um Perfil de Trabalho sem apagar histórico."""
+    uid = _exigir_user_id()
     pid = str(perfil_trabalho_id or "").strip()
     if not pid:
         raise ValueError("perfil_trabalho_id é obrigatório.")
@@ -172,6 +276,7 @@ def atualizar_perfil_trabalho(perfil_trabalho_id: str, dados: dict) -> dict:
                 raise ValueError("Nome do Perfil de Trabalho não pode ser vazio.")
             payload[k] = nome_limpo
         elif k == "campos_extras_config":
+            _validar_campos_extras_numericos(v)
             atual = _obter_perfil_trabalho_por_id(pid) or {}
             payload[k] = TR.normalizar_campos_extras_config(
                 v,
@@ -187,6 +292,7 @@ def atualizar_perfil_trabalho(perfil_trabalho_id: str, dados: dict) -> dict:
         db.supabase.table("perfis_trabalho")
         .update(payload)
         .eq("id", pid)
+        .eq("user_id", uid)
         .execute()
     )
     db.invalidar_cache_trabalho()
@@ -197,10 +303,17 @@ def atualizar_perfil_trabalho(perfil_trabalho_id: str, dados: dict) -> dict:
 
 def desativar_perfil_trabalho(perfil_trabalho_id: str) -> bool:
     """Desativa (soft-delete) um Perfil de Trabalho preservando todo o histórico."""
+    uid = _exigir_user_id()
     pid = str(perfil_trabalho_id or "").strip()
     if not pid:
         return False
-    db.supabase.table("perfis_trabalho").update({"ativo": False}).eq("id", pid).execute()
+    (
+        db.supabase.table("perfis_trabalho")
+        .update({"ativo": False})
+        .eq("id", pid)
+        .eq("user_id", uid)
+        .execute()
+    )
     db.invalidar_cache_trabalho()
     return True
 
@@ -214,9 +327,11 @@ def salvar_campos_extras_perfil(
     Desativar um módulo apenas salva sua flag como False e NUNCA apaga dados
     históricos em `trabalho_fechamentos_diarios`.
     """
+    uid = _exigir_user_id()
     pid = str(perfil_trabalho_id or "").strip()
     if not pid:
         raise ValueError("perfil_trabalho_id é obrigatório.")
+    _validar_campos_extras_numericos(campos_extras_config)
 
     atual = _obter_perfil_trabalho_por_id(pid) or {}
     config_norm = TR.normalizar_campos_extras_config(
@@ -227,6 +342,7 @@ def salvar_campos_extras_perfil(
         db.supabase.table("perfis_trabalho")
         .update({"campos_extras_config": config_norm})
         .eq("id", pid)
+        .eq("user_id", uid)
         .execute()
     )
     db.invalidar_cache_trabalho()
@@ -244,11 +360,12 @@ def listar_fontes_trabalho(
     apenas_ativos: bool = True,
 ) -> list[dict]:
     """Lista as fontes/apps vinculadas a um Perfil de Trabalho."""
+    uid = _obter_user_id()
     pid = str(perfil_trabalho_id or "").strip()
-    if not pid:
+    if not uid or not pid:
         return []
 
-    subchave = f"{pid}|{1 if apenas_ativos else 0}"
+    subchave = f"{uid}|{pid}|{1 if apenas_ativos else 0}"
     cached = db.obter_cache("trabalho_fontes", subchave=subchave)
     if cached is not None:
         return [dict(item) for item in cached]
@@ -256,7 +373,8 @@ def listar_fontes_trabalho(
     try:
         query = (
             db.supabase.table("trabalho_fontes")
-            .select("*")
+            .select(_COLS_TRABALHO_FONTES)
+            .eq("user_id", uid)
             .eq("perfil_trabalho_id", pid)
         )
         if apenas_ativos:
@@ -266,8 +384,64 @@ def listar_fontes_trabalho(
         db.salvar_cache("trabalho_fontes", dados, subchave=subchave, ttl=db.TTL_CADASTROS_BASE)
         return [dict(item) for item in dados]
     except Exception as ex:
-        print(f"[TrabalhoService] Aviso ao listar fontes do perfil {pid} (cache não gravado): {ex}")
+        print(f"[TrabalhoService] Aviso ao listar fontes do perfil {pid} (cache não gravado): {_sec.sanitizar_mensagem_log(ex)}")
         return []
+
+
+def listar_fontes_trabalho_lote(
+    perfil_trabalho_ids: list[str],
+    apenas_ativos: bool = True,
+) -> list[dict]:
+    """Busca fontes de múltiplos Perfis de Trabalho em 1 consulta em lote (.in_), usando cache por perfil."""
+    uid = _obter_user_id()
+    ids_limpos = list(dict.fromkeys(str(p).strip() for p in (perfil_trabalho_ids or []) if str(p).strip()))
+    if not uid or not ids_limpos:
+        return []
+
+    resultado: list[dict] = []
+    faltantes: list[str] = []
+    for pid in ids_limpos:
+        subchave = f"{uid}|{pid}|{1 if apenas_ativos else 0}"
+        cached = db.obter_cache("trabalho_fontes", subchave=subchave)
+        if cached is not None:
+            resultado.extend(dict(item) for item in cached)
+        else:
+            faltantes.append(pid)
+
+    if not faltantes:
+        return resultado
+
+    try:
+        q = (
+            db.supabase.table("trabalho_fontes")
+            .select(_COLS_TRABALHO_FONTES)
+            .eq("user_id", uid)
+        )
+        if hasattr(q, "in_"):
+            q = q.in_("perfil_trabalho_id", faltantes)
+        else:
+            for pid in faltantes:
+                resultado.extend(listar_fontes_trabalho(pid, apenas_ativos=apenas_ativos))
+            return resultado
+        if apenas_ativos:
+            q = q.eq("ativo", True)
+        resp = q.order("ordem").order("nome").execute()
+        por_perfil: dict[str, list[dict]] = {pid: [] for pid in faltantes}
+        for row in (resp.data or []):
+            if isinstance(row, dict):
+                rpid = str(row.get("perfil_trabalho_id") or "")
+                if rpid in por_perfil:
+                    por_perfil[rpid].append(dict(row))
+        for pid, itens in por_perfil.items():
+            subchave = f"{uid}|{pid}|{1 if apenas_ativos else 0}"
+            db.salvar_cache("trabalho_fontes", itens, subchave=subchave, ttl=db.TTL_CADASTROS_BASE, max_entries=64)
+            resultado.extend(dict(it) for it in itens)
+        return resultado
+    except Exception as ex:
+        print(f"[TrabalhoService] Aviso ao listar fontes em lote: {_sec.sanitizar_mensagem_log(ex)}")
+        for pid in faltantes:
+            resultado.extend(listar_fontes_trabalho(pid, apenas_ativos=apenas_ativos))
+        return resultado
 
 
 def salvar_fonte_trabalho(
@@ -280,12 +454,18 @@ def salvar_fonte_trabalho(
     ordem: int = 0,
 ) -> dict:
     """Cria ou atualiza uma fonte/app de receita do Perfil de Trabalho."""
+    uid = _exigir_user_id()
+    prazo_ok = _validar_prazo_repasse(prazo_repasse_dias)
+    perfil = _obter_perfil_trabalho_por_id(perfil_trabalho_id)
+    if not perfil:
+        raise PermissionError("Perfil de Trabalho não encontrado ou não pertence ao usuário autenticado.")
+
     modelo = TR.FonteTrabalho(
         id=fonte_id,
-        perfil_trabalho_id=perfil_trabalho_id,
+        perfil_trabalho_id=str(perfil["id"]),
         nome=nome,
         cor=cor,
-        prazo_repasse_dias=prazo_repasse_dias,
+        prazo_repasse_dias=prazo_ok,
         conta_padrao_id=conta_padrao_id,
         ativo=True,
         ordem=ordem,
@@ -295,17 +475,17 @@ def salvar_fonte_trabalho(
     if fonte_id:
         fid = str(fonte_id).strip()
         payload.pop("id", None)
+        payload.pop("user_id", None)
         resp = (
             db.supabase.table("trabalho_fontes")
             .update(payload)
             .eq("id", fid)
+            .eq("user_id", uid)
             .execute()
         )
         resultado = dict(resp.data[0]) if (resp and resp.data) else {"id": fid, **payload}
     else:
-        uid = _obter_user_id()
-        if uid:
-            payload["user_id"] = uid
+        payload["user_id"] = uid
         resp = db.supabase.table("trabalho_fontes").insert(payload).execute()
         resultado = dict(resp.data[0]) if (resp and resp.data) else dict(payload)
 
@@ -315,10 +495,17 @@ def salvar_fonte_trabalho(
 
 def desativar_fonte_trabalho(fonte_id: str) -> bool:
     """Desativa (soft-delete) uma fonte/app sem apagar lançamentos históricos."""
+    uid = _exigir_user_id()
     fid = str(fonte_id or "").strip()
     if not fid:
         return False
-    db.supabase.table("trabalho_fontes").update({"ativo": False}).eq("id", fid).execute()
+    (
+        db.supabase.table("trabalho_fontes")
+        .update({"ativo": False})
+        .eq("id", fid)
+        .eq("user_id", uid)
+        .execute()
+    )
     db.invalidar_cache_trabalho()
     return True
 
@@ -337,11 +524,14 @@ def obter_despesas_ancora_dia(
     Exclui `Provisionamento` de DemBox para evitar dupla contagem; inclui
     `Consumo Caixinha` como despesa operacional real.
     """
+    uid = _obter_user_id()
+    if not uid:
+        return []
     perfil = _obter_perfil_trabalho_por_id(perfil_trabalho_id)
     if not perfil:
         return []
 
-    data_iso = TR.normalizar_data_iso(data_trabalho)
+    data_iso = _validar_data_trabalho(data_trabalho, nome_campo="Data do trabalho")
     cat_ancora = str(perfil.get("categoria_ancora_id") or "")
     subcat_ancora = str(perfil["subcategoria_ancora_id"]) if perfil.get("subcategoria_ancora_id") else None
     pid = str(perfil["id"])
@@ -354,6 +544,7 @@ def obter_despesas_ancora_dia(
                 "forma_movimentacao, conta_id, cartao_id, caixinha_id, categoria_id, "
                 "subcategoria_id, perfil_trabalho_id, subcategorias(nome)"
             )
+            .eq("user_id", uid)
             .eq("tipo", "Despesa")
         )
         if cat_ancora:
@@ -361,10 +552,20 @@ def obter_despesas_ancora_dia(
         else:
             query = query.eq("perfil_trabalho_id", pid)
 
+        # Limita janela de data no PostgreSQL (±45d ao redor de data_iso) para nunca varrer histórico inteiro
+        try:
+            dt_ref = date.fromisoformat(data_iso)
+            if hasattr(query, "gte") and hasattr(query, "lte"):
+                query = query.gte("data", (dt_ref - timedelta(days=45)).isoformat()).lte(
+                    "data", (dt_ref + timedelta(days=45)).isoformat()
+                )
+        except Exception:
+            pass
+
         resp = query.execute()
         brutos = list(resp.data or [])
     except Exception as ex:
-        print(f"[TrabalhoService] Aviso ao obter despesas âncora do dia {data_iso}: {ex}")
+        print(f"[TrabalhoService] Aviso ao obter despesas âncora do dia {data_iso}: {_sec.sanitizar_mensagem_log(ex)}")
         return []
 
     despesas_dia: list[dict] = []
@@ -407,8 +608,14 @@ def verificar_duplicidade_despesa_dia(
     Verifica se uma despesa informada no Fechamento do Dia pode ser duplicada
     contra despesas já existentes na categoria âncora na mesma data.
     """
+    valor_ok = _sec.validar_valor_monetario(
+        valor,
+        permitir_zero=True,
+        permitir_negativo=False,
+        nome_campo="Valor da despesa",
+    )
     existentes = obter_despesas_ancora_dia(perfil_trabalho_id, data_trabalho)
-    return TR.verificar_duplicidade_despesa_unica(valor, descricao, existentes)
+    return TR.verificar_duplicidade_despesa_unica(valor_ok, descricao, existentes)
 
 
 # =============================================================================
@@ -434,11 +641,54 @@ def registrar_fechamento_dia(
          e novas despesas via `db.criar_lancamento` (motor oficial + 6 Potes).
       5. Invalida todos os caches afetados.
     """
+    uid = _exigir_user_id()
     perfil = _obter_perfil_trabalho_por_id(perfil_trabalho_id)
     if not perfil:
         raise ValueError("Perfil de Trabalho não encontrado.")
 
-    data_iso = TR.normalizar_data_iso(data_trabalho)
+    data_iso = _validar_data_trabalho(data_trabalho, nome_campo="Data do trabalho")
+
+    # Validação estrita de números (anti-NaN/Inf/negativos) e datas em receitas/despesas/métricas
+    for rec in (receitas or []):
+        if not isinstance(rec, dict):
+            continue
+        v_raw = rec.get("valor")
+        if v_raw is not None and not (isinstance(v_raw, str) and not v_raw.strip()):
+            _sec.validar_valor_monetario(
+                v_raw,
+                permitir_zero=True,
+                permitir_negativo=False,
+                nome_campo="Valor da receita",
+            )
+        dt_rep = rec.get("data_repasse_prevista") or rec.get("data_prevista")
+        if dt_rep:
+            _validar_data_trabalho(dt_rep, nome_campo="Data prevista de repasse")
+
+    for desp in (novas_despesas or []):
+        if not isinstance(desp, dict):
+            continue
+        v_raw = desp.get("valor")
+        if v_raw is not None and not (isinstance(v_raw, str) and not v_raw.strip()):
+            _sec.validar_valor_monetario(
+                v_raw,
+                permitir_zero=True,
+                permitir_negativo=False,
+                nome_campo="Valor da despesa",
+            )
+
+    if isinstance(metricas_extras, dict):
+        for chave_m in _METRICAS_EXTRAS_NUMERICAS:
+            if chave_m in metricas_extras and metricas_extras[chave_m] is not None:
+                vm = metricas_extras[chave_m]
+                if isinstance(vm, str) and not vm.strip():
+                    continue
+                _sec.validar_valor_monetario(
+                    vm,
+                    permitir_zero=True,
+                    permitir_negativo=False,
+                    nome_campo=chave_m,
+                )
+
     despesas_existentes = obter_despesas_ancora_dia(perfil_trabalho_id, data_iso)
 
     alerta_duplicidade = TR.detectar_duplicidade_despesa_ancora(
@@ -468,16 +718,15 @@ def registrar_fechamento_dia(
 
     # 1. Upsert do fechamento diário preservando métricas históricas já gravadas
     fech_payload = dict(pacote["fechamento_diario"])
-    uid = _obter_user_id()
-    if uid:
-        fech_payload["user_id"] = uid
+    fech_payload["user_id"] = uid
 
     # Remove campos None para não sobrescrever histórico prévio em caso de edição/re-fechamento
     fech_existente: Optional[dict[str, Any]] = None
     try:
         resp_ex = (
             db.supabase.table("trabalho_fechamentos_diarios")
-            .select("*")
+            .select(_COLS_TRABALHO_FECHAMENTO)
+            .eq("user_id", uid)
             .eq("perfil_trabalho_id", str(perfil["id"]))
             .eq("data_trabalho", data_iso)
             .limit(1)
@@ -498,6 +747,7 @@ def registrar_fechamento_dia(
                 db.supabase.table("trabalho_fechamentos_diarios")
                 .update(update_fech)
                 .eq("id", fech_existente["id"])
+                .eq("user_id", uid)
                 .execute()
             )
             fech_salvo = dict(resp_fech.data[0]) if (resp_fech and resp_fech.data) else {**fech_existente, **update_fech}
@@ -510,20 +760,24 @@ def registrar_fechamento_dia(
     # 2. Cria receitas via motor oficial (db.criar_lancamento)
     receitas_criadas: list[dict] = []
     for rec_payload in pacote["lancamentos_receita"]:
-        resp_r = db.criar_lancamento(dict(rec_payload))
+        rec_item = dict(rec_payload)
+        rec_item["user_id"] = uid
+        resp_r = db.criar_lancamento(rec_item)
         if resp_r and getattr(resp_r, "data", None):
             receitas_criadas.append(dict(resp_r.data[0]))
         else:
-            receitas_criadas.append(dict(rec_payload))
+            receitas_criadas.append(rec_item)
 
     # 3. Cria novas despesas via motor oficial (db.criar_lancamento)
     despesas_criadas: list[dict] = []
     for desp_payload in pacote["lancamentos_despesa"]:
-        resp_d = db.criar_lancamento(dict(desp_payload))
+        desp_item = dict(desp_payload)
+        desp_item["user_id"] = uid
+        resp_d = db.criar_lancamento(desp_item)
         if resp_d and getattr(resp_d, "data", None):
             despesas_criadas.append(dict(resp_d.data[0]))
         else:
-            despesas_criadas.append(dict(desp_payload))
+            despesas_criadas.append(desp_item)
 
     _invalidar_todos_caches_trabalho()
 
@@ -565,7 +819,11 @@ def confirmar_repasse_trabalho(
     lid = str(lancamento_id or "").strip()
     if not lid:
         raise ValueError("lancamento_id é obrigatório para confirmar repasse.")
-    data_rec_iso = TR.normalizar_data_iso(data_recebimento) if data_recebimento else date.today().isoformat()
+    data_rec_iso = (
+        _validar_data_trabalho(data_recebimento, nome_campo="Data de recebimento")
+        if data_recebimento
+        else date.today().isoformat()
+    )
     return db.confirmar_repasse_trabalho_rpc(
         lancamento_id=lid,
         data_recebimento=data_rec_iso,
@@ -592,8 +850,8 @@ def obter_painel_trabalho_periodo(
     pid = str(perfil_trabalho_id or "").strip()
     if not pid:
         raise ValueError("perfil_trabalho_id é obrigatório.")
-    di = TR.normalizar_data_iso(data_inicio)
-    df = TR.normalizar_data_iso(data_fim)
+    di = _validar_data_trabalho(data_inicio, nome_campo="Data inicial")
+    df = _validar_data_trabalho(data_fim, nome_campo="Data final")
     bruto = db.obter_painel_trabalho_periodo_rpc(pid, di, df)
     dados = dict(bruto) if isinstance(bruto, dict) else {}
 
@@ -644,8 +902,8 @@ def obter_resumo_trabalho_dashboard(
     Isolamento CLT: se o usuário não tiver perfis de trabalho ativos, retorna
     payload vazio (`tem_perfis = False`, `perfis = []`) sem chamar RPC pesada.
     """
-    di = TR.normalizar_data_iso(data_inicio)
-    df = TR.normalizar_data_iso(data_fim)
+    di = _validar_data_trabalho(data_inicio, nome_campo="Data inicial")
+    df = _validar_data_trabalho(data_fim, nome_campo="Data final")
 
     ativos = listar_perfis_trabalho(apenas_ativos=True)
     if not ativos:

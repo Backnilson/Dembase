@@ -54,6 +54,7 @@ from core.demboxes_mobile_logic import (
     resolve_safe_accent_color,
     resolve_safe_chip_colors,
 )
+from core import security as _sec
 from core.theme import (
     RADIUS_FULL,
     RADIUS_LG,
@@ -1855,7 +1856,7 @@ class DemBoxesDesktopController:
             try:
                 self.on_tab_change(norm)
             except Exception as ex:
-                print(f"[DemBoxesDesktop] Aviso em on_tab_change: {ex}")
+                print(f"[DemBoxesDesktop] Aviso em on_tab_change: {_sec.sanitizar_mensagem_log(ex)}")
         self.render(atualizar_ui=True)
 
     def set_privacidade(self, oculto: bool) -> None:

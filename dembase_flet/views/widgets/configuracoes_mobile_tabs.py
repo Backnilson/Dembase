@@ -28,6 +28,7 @@ from typing import Any
 import flet as ft
 
 from core import configuracoes_engine as E
+from core import security as _sec
 from core import storage
 from core import theme as T
 from core import theme_tokens as TT
@@ -372,7 +373,7 @@ def construir_aba_categorias_mobile(
             except Exception:
                 pass
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao listar categorias: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao listar categorias. Tente novamente."), "erro")
 
     def _limpar_busca() -> None:
         state.busca_categoria = ""
@@ -401,7 +402,7 @@ def construir_aba_categorias_mobile(
                 _carregar_do_banco()
                 _renderizar_lista(montado=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao excluir categoria: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao excluir categoria. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Text("Excluir Categoria?", size=16.5, weight=ft.FontWeight.BOLD, color=p["text"]),
@@ -433,7 +434,7 @@ def construir_aba_categorias_mobile(
                 _carregar_do_banco()
                 _renderizar_lista(montado=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao remover subcategoria: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao remover subcategoria. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Text("Remover Subcategoria?", size=16.5, weight=ft.FontWeight.BOLD, color=p["text"]),
@@ -478,7 +479,7 @@ def construir_aba_categorias_mobile(
                 _carregar_do_banco()
                 _renderizar_lista(montado=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao salvar: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Text(
@@ -533,7 +534,7 @@ def construir_aba_categorias_mobile(
                 _carregar_do_banco()
                 _renderizar_lista(montado=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao salvar: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Text(
@@ -951,9 +952,35 @@ def construir_aba_categorias_mobile(
         if montado:
             _safe_update(page)
 
+    _busca_seq_mob = [0]
+    _busca_task_mob = [None]
+
     def _on_busca_change(e: Any) -> None:
-        state.busca_categoria = str(e.control.value or "")
-        _renderizar_lista(montado=True)
+        import asyncio as _aio
+        state.busca_categoria = str(e.control.value or "") if (e and e.control) else ""
+        _busca_seq_mob[0] += 1
+        seq = _busca_seq_mob[0]
+        ant = _busca_task_mob[0]
+        if ant is not None and hasattr(ant, "cancel"):
+            try:
+                ant.cancel()
+            except Exception:
+                pass
+
+        async def _debounced(seq_esp: int):
+            try:
+                await _aio.sleep(0.25)
+            except _aio.CancelledError:
+                return
+            if _busca_seq_mob[0] != seq_esp:
+                return
+            _renderizar_lista(montado=True)
+
+        try:
+            loop = _aio.get_running_loop()
+            _busca_task_mob[0] = loop.create_task(_debounced(seq))
+        except RuntimeError:
+            _renderizar_lista(montado=True)
 
     txt_busca.on_change = _on_busca_change
 
@@ -1253,7 +1280,7 @@ def construir_aba_aparencia_mobile(
         try:
             abrir_gerenciar_home(page, on_saved=_ao_salvar_home)
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao abrir personalização: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao abrir personalização. Tente novamente."), "erro")
 
     def _restaurar_essencial(_: Any = None) -> None:
         try:
@@ -1263,7 +1290,7 @@ def construir_aba_aparencia_mobile(
             _safe_update(page)
             mostrar_feedback(page, "Modo Essencial restaurado!", "sucesso")
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao restaurar padrão: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao restaurar padrão. Tente novamente."), "erro")
 
     card_modo_essencial = _card_mobile(
         p,
@@ -1365,7 +1392,7 @@ def construir_aba_aparencia_mobile(
                 on_salvo=_ao_salvar_pt,
             )
         except Exception as ex:
-            mostrar_feedback(page, f"Não foi possível abrir o Perfil Trabalho: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Não foi possível abrir o Perfil Trabalho. Tente novamente."), "erro")
 
     def _abrir_painel_trabalho(pt_id: str) -> None:
         try:
@@ -1374,7 +1401,7 @@ def construir_aba_aparencia_mobile(
             if pt_id:
                 ir_trabalho(page, pt_id)
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao abrir painel de trabalho: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao abrir painel de trabalho. Tente novamente."), "erro")
 
     def _renderizar_perfis_trabalho(montado: bool = True) -> None:
         perfis: list[dict] = []
@@ -1794,19 +1821,11 @@ def construir_aba_conta_mobile(
             _safe_update(page)
             mostrar_feedback(page, "Perfil atualizado com sucesso!", "sucesso")
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao atualizar perfil: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao atualizar perfil. Tente novamente."), "erro")
 
     async def _sair_app(_: Any = None) -> None:
-        try:
-            await storage.limpar_sessao_autenticada(page)
-            await storage.salvar_ultima_rota(page, ROTA_AUTH)
-            db.fazer_logout()
-        except Exception:
-            pass
-        from core.window_manager import ajustar_janela_login
-
-        await ajustar_janela_login(page)
-        navegar(page, ROTA_AUTH)
+        from core import auth_flow
+        await auth_flow.realizar_logout_completo(page)
 
     card_perfil = _card_mobile(
         p,
@@ -1887,8 +1906,9 @@ def construir_aba_conta_mobile(
             txt_status_demo.value = "Perfil Vitrine gerado com sucesso!"
             mostrar_feedback(page, "Base de demonstração gerada com sucesso!", "sucesso")
         except Exception as ex:
-            txt_status_demo.value = f"Erro: {ex}"
-            mostrar_feedback(page, f"Falha na geração demo: {ex}", "erro")
+            msg_seg = _sec.mensagem_erro_amigavel(ex, fallback="Não foi possível gerar os dados de demonstração.")
+            txt_status_demo.value = msg_seg
+            mostrar_feedback(page, msg_seg, "erro")
         finally:
             spinner_demo.visible = False
             _safe_update(page)
@@ -1902,8 +1922,9 @@ def construir_aba_conta_mobile(
             txt_status_demo.value = "Perfil demo resetado com sucesso!"
             mostrar_feedback(page, "Perfil demo limpo com sucesso!", "sucesso")
         except Exception as ex:
-            txt_status_demo.value = f"Erro: {ex}"
-            mostrar_feedback(page, f"Falha ao resetar demo: {ex}", "erro")
+            msg_seg = _sec.mensagem_erro_amigavel(ex, fallback="Não foi possível resetar o perfil demo.")
+            txt_status_demo.value = msg_seg
+            mostrar_feedback(page, msg_seg, "erro")
         finally:
             spinner_demo.visible = False
             _safe_update(page)
@@ -2144,6 +2165,7 @@ def construir_aba_conta_mobile(
         data="config_mobile_card_demo",
     )
 
+    card_demo.visible = bool(permitido_demo)
     return ft.Column(
         data="config_mobile_aba_conta",
         spacing=12,

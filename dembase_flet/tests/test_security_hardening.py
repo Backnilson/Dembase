@@ -409,13 +409,15 @@ class TestRateLimitingAndVoiceHardening:
             security.restaurar_sessao_contexto(tok)
             security.LOGIN_RATE_LIMITER.resetar()
 
-    def test_voice_rate_limit_and_auth_requirement(self):
+    def test_voice_rate_limit_and_auth_requirement(self, monkeypatch):
         security.VOICE_RATE_LIMITER.resetar()
         try:
+            monkeypatch.setattr(db, "usuario_atual", lambda: None)
             with pytest.raises(VoiceAIError) as exc_info:
                 verificar_cota_voz(None)
             assert exc_info.value.codigo == "nao_autenticado"
 
+            monkeypatch.setattr(db, "usuario_atual", lambda: SimpleNamespace(id="user-voz-1", email="voz@exemplo.com"))
             for _ in range(security.VOICE_RATE_LIMITER.max_requisicoes):
                 verificar_cota_voz("user-voz-1")
 

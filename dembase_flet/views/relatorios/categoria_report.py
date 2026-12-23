@@ -34,6 +34,7 @@ from views.widgets.report import (
     construir_card_ranking_potes,
     construir_card_evolucao_diaria,
 )
+from core import security as _sec
 import services.supabase_client as db
 
 LIMITE_PAGINA = 50
@@ -174,6 +175,8 @@ def criar_view_relatorio_categoria(
         filter_bar.atualizar_contexto(novo, emitir=True)
 
     async def _carregar_async(inicial: bool = False):
+        from core import nav_guard
+        tok_nav = nav_guard.capturar(page)
         c = ctx_atual[0]
         meta = cat_map.get(cat_id) or {}
         nome_c = meta.get("nome") or "Categoria"
@@ -198,6 +201,8 @@ def criar_view_relatorio_categoria(
                 limite=limite_atual[0],
                 offset=0,
             )
+            if not nav_guard.vigente(page, tok_nav):
+                return
             totais = pacote.get("totais") or {}
             tot_val = float(totais.get("total_filtrado", 0) or 0)
             pago_val = float(totais.get("pago", 0) or 0)
@@ -205,10 +210,12 @@ def criar_view_relatorio_categoria(
             med_val = float(totais.get("media_diaria", 0) or 0)
             qtd_reg = int(pacote.get("total_registros", 0) or 0)
 
-            txt_kpi_total.value    = formatar_moeda(tot_val)
-            txt_kpi_pago.value     = formatar_moeda(pago_val)
-            txt_kpi_pendente.value = formatar_moeda(pend_val)
-            txt_kpi_media.value    = formatar_moeda(med_val)
+            from core import storage as _st
+            _priv = _st.obter_modo_privacidade(page)
+            txt_kpi_total.value    = "R$ •••••" if _priv else formatar_moeda(tot_val)
+            txt_kpi_pago.value     = "R$ •••••" if _priv else formatar_moeda(pago_val)
+            txt_kpi_pendente.value = "R$ •••••" if _priv else formatar_moeda(pend_val)
+            txt_kpi_media.value    = "R$ •••••" if _priv else formatar_moeda(med_val)
 
             lbl_pago = "Recebido" if c.tipo == "Receita" else "Pago / Realizado"
             kpi_container.content = criar_kpi_strip(
@@ -320,7 +327,7 @@ def criar_view_relatorio_categoria(
 
         except Exception as ex:
             if not inicial:
-                mostrar_feedback(page, f"Erro ao carregar categoria: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar categoria. Tente novamente."), "erro")
         finally:
             scaffold.set_loading(False, page)
             spinner.visible = False

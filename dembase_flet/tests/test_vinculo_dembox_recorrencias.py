@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -26,7 +27,12 @@ from services import lancamento_approval_service as approval_svc
 from services import supabase_client as db
 from services.voice_ai.base import VoiceUserContext
 
-from test_dembox_motor_contabil import _Resp, _SupabaseStub
+from test_dembox_motor_contabil import _Resp, _SupabaseStub, _TEST_STUB_UID
+
+
+@pytest.fixture(autouse=True)
+def _mock_usuario_atual_vinculo(monkeypatch):
+    monkeypatch.setattr(db, "usuario_atual", lambda: SimpleNamespace(id=_TEST_STUB_UID, email="stub@exemplo.com"))
 
 MIGRATIONS = Path(__file__).resolve().parent.parent / "migrations"
 
@@ -138,7 +144,9 @@ def test_sanitizar_dembox_rejeita_orfao():
 
 def test_criar_lancamento_e_recorrente_rejeitam_orfao():
     dados = {"tipo": "Despesa", "forma_movimentacao": "Caixinha", "valor": 10, "descricao": "x"}
-    with patch.object(db, "supabase", MagicMock()), patch.object(db, "usuario_atual", return_value=None):
+    with patch.object(db, "supabase", MagicMock()), patch.object(
+        db, "usuario_atual", return_value=SimpleNamespace(id=_TEST_STUB_UID)
+    ):
         with pytest.raises(ValueError):
             db.criar_lancamento(dict(dados))
         with pytest.raises(ValueError):

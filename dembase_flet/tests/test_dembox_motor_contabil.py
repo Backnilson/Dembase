@@ -157,8 +157,21 @@ class _QueryStub:
         return out
 
 
+_TEST_STUB_UID = "u-test-stub"
+
+
+@pytest.fixture(autouse=True)
+def _mock_usuario_atual_dembox(monkeypatch):
+    monkeypatch.setattr(db, "usuario_atual", lambda: SimpleNamespace(id=_TEST_STUB_UID, email="stub@exemplo.com"))
+
+
 class _SupabaseStub:
     def __init__(self, store: dict, rpc_handler=None):
+        for _rows in store.values():
+            if isinstance(_rows, list):
+                for _r in _rows:
+                    if isinstance(_r, dict):
+                        _r.setdefault("user_id", _TEST_STUB_UID)
         self.store = store
         self.inserts: list = []
         self.updates: list = []
@@ -497,7 +510,7 @@ def test_gestao_saldo_transferir_entre_demboxes():
         "lancamentos": [],
     }
     stub = _SupabaseStub(store)
-    with patch.object(db, "supabase", stub), patch.object(db, "usuario_atual", return_value=None), patch.object(db, "invalidar_cache"):
+    with patch.object(db, "supabase", stub), patch.object(db, "invalidar_cache"):
         with pytest.raises(ValueError):
             db.transferir_entre_demboxes("cx-a", "cx-a", 50.0)
         with pytest.raises(ValueError):
@@ -519,7 +532,7 @@ def test_gestao_saldo_virada_bidirecional_mes_dembox():
         "lancamentos": [],
     }
     stub = _SupabaseStub(store)
-    with patch.object(db, "supabase", stub), patch.object(db, "usuario_atual", return_value=None), patch.object(db, "invalidar_cache"):
+    with patch.object(db, "supabase", stub), patch.object(db, "invalidar_cache"):
         # Jogar sobra para o próximo mês
         r_ida = db.transferir_saldo_mes_dembox("cx-a", "2026-11", "2026-12", 120.0)
         # Puxar sobra de volta do mês anterior
@@ -586,7 +599,6 @@ def test_card21_agendamento_provisao_pendente_nao_injeta_nem_altera_saldos():
     stub = _SupabaseStub(store)
     with (
         patch.object(db, "supabase", stub),
-        patch.object(db, "usuario_atual", return_value=None),
         patch.object(db, "obter_caixinha", return_value=store["caixinhas_teto"][0]),
         patch.object(db, "invalidar_cache"),
     ):
@@ -864,7 +876,6 @@ def test_card22_universalidade_injetar_pendente_para_divida_e_novo_dembox():
         stub = _SupabaseStub(store)
         with (
             patch.object(db, "supabase", stub),
-            patch.object(db, "usuario_atual", return_value=None),
             patch.object(db, "obter_caixinha", return_value=cx),
             patch.object(db, "invalidar_cache"),
         ):

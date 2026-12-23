@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import os
 import re
 import tempfile
@@ -16,6 +17,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Optional
 
+from core import security as _sec
 from core.relatorios_engine import (
     RelatoriosFilterState,
     calcular_metricas_recorte,
@@ -29,14 +31,29 @@ from core.relatorios_engine import (
 # HELPERS DE FORMATAÇÃO BRASILEIRA
 # =============================================================================
 def _to_float(valor: Any) -> float:
+    if isinstance(valor, bool):
+        return 0.0
     try:
-        return float(valor or 0.0)
+        num = float(valor or 0.0)
     except (TypeError, ValueError):
         return 0.0
+    return num if math.isfinite(num) else 0.0
+
+
+def _to_int(valor: Any, default: int = 0) -> int:
+    if isinstance(valor, bool) or valor is None:
+        return default
+    try:
+        num = float(valor)
+        if not math.isfinite(num):
+            return default
+        return int(num)
+    except (TypeError, ValueError):
+        return default
 
 
 def _formatar_moeda_br(valor: float, *, com_sinal: bool = False) -> str:
-    v = round(float(valor or 0.0), 2)
+    v = round(_to_float(valor), 2)
     abs_v = abs(v)
     inteiro, dec = f"{abs_v:.2f}".split(".")
     inteiro_fmt = f"{int(inteiro):,}".replace(",", ".")
@@ -178,10 +195,10 @@ def gerar_csv_relatorio(
         if not isinstance(item, dict):
             continue
         desc = str(item.get("descricao") or item.get("categoria_nome") or "-").strip()
-        if item.get("total_parcelas") and int(item.get("total_parcelas") or 0) > 1:
-            pa = int(item.get("parcela_atual") or 1)
-            tp = int(item.get("total_parcelas") or 1)
-            sufixo = f"({pa}/{tp})"
+        tp_val = _to_int(item.get("total_parcelas"), 0)
+        if tp_val > 1:
+            pa = _to_int(item.get("parcela_atual"), 1)
+            sufixo = f"({pa}/{tp_val})"
             if sufixo not in desc:
                 desc = f"{desc} {sufixo}"
 
@@ -195,14 +212,14 @@ def gerar_csv_relatorio(
 
         writer.writerow(
             [
-                _formatar_data_item_br(item),
-                desc,
-                cat,
-                subcat,
-                conta_cartao,
-                pote,
-                tipo,
-                status,
+                _sec.sanitizar_celula_csv(_formatar_data_item_br(item)),
+                _sec.sanitizar_celula_csv(desc),
+                _sec.sanitizar_celula_csv(cat),
+                _sec.sanitizar_celula_csv(subcat),
+                _sec.sanitizar_celula_csv(conta_cartao),
+                _sec.sanitizar_celula_csv(pote),
+                _sec.sanitizar_celula_csv(tipo),
+                _sec.sanitizar_celula_csv(status),
                 valor_fmt,
             ]
         )
@@ -501,7 +518,7 @@ def gerar_pdf_relatorio(
             cor_saldo = cor_verde if saldo_val > 0 else (cor_vermelho if saldo_val < 0 else cor_muted)
 
             kpis = [
-                ("Lançamentos Filtrados", str(int(m.get("quantidade", len(itens)))), cor_texto),
+                ("Lançamentos Filtrados", str(_to_int(m.get("quantidade"), len(itens))), cor_texto),
                 ("Total Entradas", _formatar_moeda_br(_to_float(m.get("total_entradas")), com_sinal=True), cor_verde),
                 ("Total Saídas", _formatar_moeda_br(-abs(_to_float(m.get("total_saidas")))), cor_vermelho),
                 ("Saldo do Recorte", _formatar_moeda_br(saldo_val, com_sinal=True), cor_saldo),
@@ -552,10 +569,10 @@ def gerar_pdf_relatorio(
 
             dt_txt = _formatar_data_item_br(item)
             desc = str(item.get("descricao") or item.get("categoria_nome") or "-").strip()
-            if item.get("total_parcelas") and int(item.get("total_parcelas") or 0) > 1:
-                pa = int(item.get("parcela_atual") or 1)
-                tp = int(item.get("total_parcelas") or 1)
-                sufixo = f"({pa}/{tp})"
+            tp_pdf = _to_int(item.get("total_parcelas"), 0)
+            if tp_pdf > 1:
+                pa = _to_int(item.get("parcela_atual"), 1)
+                sufixo = f"({pa}/{tp_pdf})"
                 if sufixo not in desc:
                     desc = f"{desc} {sufixo}"
             cat_txt = str(item.get("categoria_nome") or "Sem Categoria").strip()
@@ -648,7 +665,17 @@ def salvar_arquivo_exportacao(
     """
     Salva os bytes exportados no diretório informado (ou pasta Downloads/temp padrão)
     e retorna o caminho absoluto do arquivo gravado.
+    Em modo Web, bloqueia escrita no disco do servidor (download ocorre via navegador).
     """
+    if _sec.eh_modo_web():
+        raise PermissionError(
+            "Exportação direta em disco não permitida no modo Web. Utilize o download pelo navegador."
+        )
+
+    nome_bruto = str(nome_arquivo if nome_arquivo is not None else "").strip()
+    if not nome_bruto or nome_bruto in (".", ".."):
+        raise ValueError("Nome de arquivo de exportação inválido.")
+
     if diretorio:
         base_dir = Path(diretorio)
     else:
@@ -656,9 +683,19 @@ def salvar_arquivo_exportacao(
         base_dir = downloads if downloads.exists() and downloads.is_dir() else Path(tempfile.gettempdir())
 
     base_dir.mkdir(parents=True, exist_ok=True)
-    # Sanitiza basename contra path traversal
-    nome_seguro = os.path.basename(str(nome_arquivo or "dembase_relatorio.csv")).strip()
-    nome_seguro = re.sub(r'[<>:"/\\|?*]', "_", nome_seguro) or "dembase_relatorio.csv"
-    destino = (base_dir / nome_seguro).resolve()
+    base_resolvido = base_dir.resolve()
+
+    # Sanitiza basename contra path traversal e nomes especiais
+    nome_base = os.path.basename(nome_bruto).strip()
+    if not nome_base or nome_base in (".", ".."):
+        raise ValueError("Nome de arquivo de exportação inválido.")
+    nome_seguro = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", nome_base).strip()
+    if not nome_seguro or nome_seguro in (".", ".."):
+        raise ValueError("Nome de arquivo de exportação inválido.")
+
+    destino = (base_resolvido / nome_seguro).resolve()
+    if destino.parent != base_resolvido or destino == base_resolvido:
+        raise ValueError("Caminho de arquivo fora do diretório permitido.")
+
     destino.write_bytes(conteudo)
     return str(destino)

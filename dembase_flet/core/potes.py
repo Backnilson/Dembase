@@ -301,14 +301,27 @@ class Pote:
 # CONVERSÕES
 # =============================================================================
 def para_decimal(valor, default: Decimal | None = None) -> Decimal:
-    """Converte int/float/str (aceita '1.234,56' e 'R$') para Decimal."""
+    """Converte int/float/str (aceita '1.234,56' e 'R$') para Decimal finito."""
+    if isinstance(valor, bool):
+        if default is not None:
+            return default
+        raise ErroPotes(["Valor numérico inválido."])
     if isinstance(valor, Decimal):
+        if not valor.is_finite():
+            if default is not None:
+                return default
+            raise ErroPotes(["Valor numérico deve ser finito."])
         return valor
     if valor is None:
         if default is not None:
             return default
         raise ErroPotes(["Valor numérico ausente."])
     if isinstance(valor, (int, float)):
+        import math as _math
+        if isinstance(valor, float) and not _math.isfinite(valor):
+            if default is not None:
+                return default
+            raise ErroPotes(["Valor numérico deve ser finito."])
         return Decimal(str(valor))
     texto = str(valor).replace("R$", "").replace("%", "").strip()
     if not texto:
@@ -318,7 +331,12 @@ def para_decimal(valor, default: Decimal | None = None) -> Decimal:
     if "," in texto:
         texto = texto.replace(".", "").replace(",", ".")
     try:
-        return Decimal(texto)
+        dec = Decimal(texto)
+        if not dec.is_finite():
+            if default is not None:
+                return default
+            raise ErroPotes(["Valor numérico deve ser finito."])
+        return dec
     except InvalidOperation:
         if default is not None:
             return default
@@ -377,8 +395,9 @@ def validar_configuracao(itens: list[dict]) -> list[str]:
         except ErroPotes:
             erros.append(f"Percentual inválido no pote '{nome or '?'}'.")
             continue
-        if perc < 0 or perc > TOTAL_PERCENTUAL:
+        if not perc.is_finite() or perc < 0 or perc > TOTAL_PERCENTUAL:
             erros.append(f"O percentual de '{nome or '?'}' deve estar entre 0 e 100.")
+            continue
         percentuais.append(perc)
 
     soma = sum(percentuais, Decimal("0"))

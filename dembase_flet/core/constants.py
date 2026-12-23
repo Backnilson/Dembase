@@ -165,6 +165,16 @@ def formatar_moeda(valor: float) -> str:
     return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
+def formatar_moeda_privada(page, valor: float, *, mascara: str = "R$ •••••") -> str:
+    """Formata valor monetário respeitando o modo privacidade (Olhinho) da sessão."""
+    try:
+        if page is not None and bool(session_get(page, "home_privacidade_oculta", False)):
+            return mascara
+    except Exception:
+        pass
+    return formatar_moeda(valor)
+
+
 def parse_moeda_seguro(val: object) -> float:
     """
     Converte qualquer valor (string, int, float, None, formatado em PT-BR ou EN-US)

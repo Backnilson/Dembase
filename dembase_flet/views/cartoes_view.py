@@ -38,6 +38,7 @@ from core.responsive import is_mobile
 from views.shell_view import criar_shell, ROTA_CARTOES
 from views.widgets.clickable_card import kpi_clicavel
 import services.supabase_client as db
+from core import security as _sec
 
 BANDEIRAS_OPCOES = [
     ("mastercard", "Mastercard"),
@@ -408,10 +409,12 @@ def criar_view_cartoes(
             for cr in resumo_periodo["cartoes"]:
                 total_faturas_filtro += float(cr.get("fatura_valor", 0) or 0)
 
-        txt_total_limite.value     = formatar_moeda(float(total_limite or 0))
-        txt_total_disponivel.value = formatar_moeda(float(total_disp or 0))
-        txt_total_faturas.value    = formatar_moeda(float(total_fat or 0))
-        txt_faturas_filtro.value   = formatar_moeda(float(total_faturas_filtro or 0))
+        from core import storage as _st
+        _priv = _st.obter_modo_privacidade(page)
+        txt_total_limite.value     = "R$ •••••" if _priv else formatar_moeda(float(total_limite or 0))
+        txt_total_disponivel.value = "R$ •••••" if _priv else formatar_moeda(float(total_disp or 0))
+        txt_total_faturas.value    = "R$ •••••" if _priv else formatar_moeda(float(total_fat or 0))
+        txt_faturas_filtro.value   = "R$ •••••" if _priv else formatar_moeda(float(total_faturas_filtro or 0))
 
         atualizar_banner_melhor_cartao()
         renderizar_conteudo()
@@ -460,7 +463,7 @@ def criar_view_cartoes(
                     if not nav_guard.vigente(page, _tok_nav):
                         return
                     if not inicial:
-                        mostrar_feedback(page, f"Erro ao listar cartões e faturas: {ex}", "erro")
+                        mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao listar cartões e faturas. Tente novamente."), "erro")
                 finally:
                     if nav_guard.vigente(page, _tok_nav):
                         spinner.visible = False
@@ -490,7 +493,7 @@ def criar_view_cartoes(
             _aplicar_dados_cartoes(c_l, f_b, f_p, r_p)
         except Exception as ex:
             if not inicial:
-                mostrar_feedback(page, f"Erro ao listar cartões e faturas: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao listar cartões e faturas. Tente novamente."), "erro")
         finally:
             spinner.visible = False
             _safe_update()
@@ -700,7 +703,7 @@ def criar_view_cartoes(
                     if fat_real and fat_real.get("id"):
                         fid = str(fat_real["id"])
                 except Exception as ex_f:
-                    print(f"[CartoesView] Erro ao assegurar fatura no banco: {ex_f}")
+                    print(f"[CartoesView] Erro ao assegurar fatura no banco: {_sec.sanitizar_mensagem_log(ex_f)}")
 
             if not fid:
                 mostrar_feedback(page, "Não foi possível identificar o identificador da fatura.", "erro")
@@ -748,7 +751,7 @@ def criar_view_cartoes(
                     modal_pagar.update()
                 except Exception:
                     pass
-                mostrar_feedback(page, f"Erro ao liquidar fatura: {ex_pag}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex_pag, fallback="Erro ao liquidar fatura. Tente novamente."), "erro")
 
         btn_confirmar.on_click = lambda e: page.run_task(_executar_pagamento, e)
 
@@ -868,7 +871,7 @@ def criar_view_cartoes(
                     modal_est.update()
                 except Exception:
                     pass
-                mostrar_feedback(page, f"Erro ao estornar: {ex_est}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex_est, fallback="Erro ao estornar. Tente novamente."), "erro")
 
         btn_estornar = ft.FilledButton(
             content=ft.Text("Confirmar Estorno", color=ft.Colors.WHITE, weight=ft.FontWeight.BOLD),
@@ -1041,7 +1044,7 @@ def criar_view_cartoes(
                 mostrar_feedback(page, msg_ok, "sucesso")
                 carregar_cartoes(inicial=False, forcar=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao salvar: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar. Tente novamente."), "erro")
 
         def fechar_modal(_):
             fechar_dialogo(page, modal)
@@ -1096,7 +1099,7 @@ def criar_view_cartoes(
                 mostrar_feedback(page, "Cartão inativado!", "sucesso")
                 carregar_cartoes(inicial=False, forcar=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro. Tente novamente."), "erro")
 
         dialog = ft.AlertDialog(
             title=ft.Text("Inativar Cartão", color=T.TEXT_PRIMARY, size=18, weight=ft.FontWeight.BOLD),

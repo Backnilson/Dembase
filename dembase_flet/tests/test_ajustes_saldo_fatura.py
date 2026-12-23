@@ -130,7 +130,8 @@ def test_conta_delta_negativo_cria_despesa_e_soma_pote():
     assert lc["status"] == "Pago"
     assert lc["pote_id"] == "pote-2"
     assert lc["conta_id"] == "conta-1"
-    assert lc["user_id"] == "user-1"
+    # Anti-IDOR: editar_conta_com_ajuste não copia user_id vindo de conta_atual; criar_lancamento força via usuario_atual()
+    assert "user_id" not in lc
     assert lc["membro_id"] == "mem-1"
     assert mock_inv.called
 

@@ -40,23 +40,44 @@ from services.voice_ai.validator import (
 )
 
 
-def verificar_cota_voz(user_id: Optional[str]) -> None:
+def _exigir_uid_voz(user_id: Optional[str] = None) -> str:
     """
-    Exige usuário autenticado e aplica rate limiting por minuto antes de invocar
-    provedores de IA (Gemini / Groq), protegendo contra abuso de cota.
+    Deriva o identificador do usuário exclusivamente da sessão autenticada
+    (`services.supabase_client.usuario_atual()`). Falha fechado com `PermissionError`
+    se não houver sessão autenticada ou se `user_id` explícito divergir.
+    """
+    from services import supabase_client as _db
+
+    usuario = _db.usuario_atual()
+    uid_auth = str(getattr(usuario, "id", None) or "").strip()
+    if not uid_auth:
+        raise PermissionError("Faça login para utilizar o lançamento por voz.")
+
+    if user_id is not None:
+        uid_informado = str(user_id).strip()
+        if uid_informado and uid_informado != uid_auth:
+            raise PermissionError("Usuário informado diverge da sessão autenticada.")
+
+    return uid_auth
+
+
+def verificar_cota_voz(user_id: Optional[str] = None) -> str:
+    """
+    Exige usuário autenticado (derivado da sessão ativa) e aplica rate limiting
+    por minuto antes de invocar provedores de IA (Gemini / Groq), protegendo
+    contra abuso de cota e bypass via `user_id` externo.
     """
     from core import security as _sec
 
-    uid = str(user_id or "").strip()
-    if not uid:
-        raise VoiceAIError(
-            "Faça login para utilizar o lançamento por voz.",
-            codigo="nao_autenticado",
-        )
     try:
-        _sec.VOICE_RATE_LIMITER.consumir(f"voz:{uid}")
+        uid_auth = _exigir_uid_voz(user_id)
+    except PermissionError as exc:
+        raise VoiceAIError(str(exc), codigo="nao_autenticado") from exc
+    try:
+        _sec.VOICE_RATE_LIMITER.consumir(f"voz:{uid_auth}")
     except _sec.RateLimitExceededError as exc:
         raise VoiceAIError(exc.message, codigo="rate_limit") from exc
+    return uid_auth
 
 
 def criar_provedor_voz(nome_provedor: Optional[str] = None) -> VoiceProvider:
@@ -79,6 +100,7 @@ class VoiceService:
         mime_type: str,
         contexto: VoiceUserContext,
     ) -> VoiceBatchParseResult:
+        verificar_cota_voz()
         t0 = time.perf_counter()
         raw = self.provider.transcrever_e_extrair_audio(audio_bytes, mime_type, contexto)
         latencia_ms = int((time.perf_counter() - t0) * 1000)
@@ -96,6 +118,7 @@ class VoiceService:
         contexto: VoiceUserContext,
     ) -> VoiceBatchParseResult:
         """Lê o arquivo temporário de áudio, apaga-o imediatamente e processa em lote na RAM."""
+        _exigir_uid_voz()
         audio_bytes, mime_type = ler_e_apagar_audio_temp(path)
         return self.processar_audio_lote(audio_bytes, mime_type, contexto)
 
@@ -104,6 +127,7 @@ class VoiceService:
         texto: str,
         contexto: VoiceUserContext,
     ) -> VoiceBatchParseResult:
+        verificar_cota_voz()
         t0 = time.perf_counter()
         raw = self.provider.extrair_texto(texto, contexto)
         latencia_ms = int((time.perf_counter() - t0) * 1000)
@@ -139,6 +163,7 @@ class VoiceService:
         contexto: VoiceUserContext,
     ) -> VoiceParseResult:
         """Lê o arquivo temporário de áudio, apaga-o imediatamente e processa em RAM."""
+        _exigir_uid_voz()
         audio_bytes, mime_type = ler_e_apagar_audio_temp(path)
         return self.processar_audio(audio_bytes, mime_type, contexto)
 

@@ -128,7 +128,9 @@ def _to_float(valor: Any, default: float = 0.0) -> float:
     if valor is None or isinstance(valor, bool):
         return default
     try:
-        return float(valor)
+        import math as _math
+        f = float(valor)
+        return f if _math.isfinite(f) else default
     except (TypeError, ValueError):
         return default
 
@@ -137,7 +139,9 @@ def _to_float_opt(valor: Any) -> Optional[float]:
     if valor is None or isinstance(valor, bool) or valor == "":
         return None
     try:
-        return float(valor)
+        import math as _math
+        f = float(valor)
+        return f if _math.isfinite(f) else None
     except (TypeError, ValueError):
         return None
 
@@ -146,7 +150,9 @@ def _to_int_opt(valor: Any) -> Optional[int]:
     if valor is None or isinstance(valor, bool) or valor == "":
         return None
     try:
-        return int(float(valor))
+        import math as _math
+        f = float(valor)
+        return int(f) if _math.isfinite(f) else None
     except (TypeError, ValueError):
         return None
 

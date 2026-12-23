@@ -18,13 +18,19 @@ load_dotenv()
 
 import httpx
 
-SUPABASE_URL = os.environ.get("SUPABASE_URL", "https://ieljnrkxxopqzpnlodfk.supabase.co")
-SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "")
-# A Management API (api.supabase.com) exige um Personal Access Token (PAT, sbp_...)
-SUPABASE_ACCESS_TOKEN = os.environ.get("SUPABASE_ACCESS_TOKEN") or os.environ.get("SUPABASE_PAT") or SUPABASE_KEY
+SUPABASE_URL = (os.environ.get("SUPABASE_URL") or "").strip()
+# A Management API (api.supabase.com) exige exclusivamente um Personal Access Token (PAT, sbp_...)
+# NUNCA usar SUPABASE_KEY (anon) como fallback para a Management API.
+SUPABASE_ACCESS_TOKEN = (os.environ.get("SUPABASE_ACCESS_TOKEN") or os.environ.get("SUPABASE_PAT") or "").strip()
 
 def executar_sql_migration(sql_content: str, nome: str):
     """Executa SQL via Supabase Management API."""
+    if not SUPABASE_URL:
+        print(f"  [ERRO] {nome}: variável de ambiente SUPABASE_URL não configurada.")
+        return False
+    if not SUPABASE_ACCESS_TOKEN:
+        print(f"  [ERRO] {nome}: variável SUPABASE_ACCESS_TOKEN (ou SUPABASE_PAT) não configurada.")
+        return False
     project_ref = SUPABASE_URL.replace("https://", "").split(".")[0]
     url = f"https://api.supabase.com/v1/projects/{project_ref}/database/query"
     

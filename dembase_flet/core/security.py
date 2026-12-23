@@ -12,6 +12,9 @@ Núcleo central de AppSec & Hardening:
 from __future__ import annotations
 
 import contextvars
+from datetime import date, datetime
+from decimal import Decimal
+import math
 import os
 import re
 import threading
@@ -60,26 +63,92 @@ class RateLimitExceededError(RuntimeError):
 # =============================================================================
 # 2. DETECÇÃO DE MODO WEB (MULTI-USUÁRIO NO SERVIDOR)
 # =============================================================================
+_MODO_WEB_DETECTADO: bool = False
+
+
+def registrar_modo_web_ativo(ativo: bool = True) -> None:
+    """Marca explicitamente que o processo atual está servindo sessões Web."""
+    global _MODO_WEB_DETECTADO
+    _MODO_WEB_DETECTADO = bool(ativo)
+
+
+def resetar_modo_web_detectado() -> None:
+    """Reseta o flag de detecção automática de modo Web (uso em testes unitários)."""
+    global _MODO_WEB_DETECTADO
+    _MODO_WEB_DETECTADO = False
+
+
+def _eh_pagina_flet_real(page: Any) -> bool:
+    """Retorna True se `page` for uma instância real de `flet.Page` (não mock de teste)."""
+    if page is None:
+        return False
+    cls = type(page)
+    mod = getattr(cls, "__module__", "") or ""
+    return mod.startswith("flet.") and cls.__name__ == "Page"
+
+
 def eh_modo_web(page: Any = None) -> bool:
     """
     Retorna True quando a aplicação está rodando como servidor web multi-usuário
-    (Fly.io / Flet Web Server) ou quando a `page` Flet está conectada via navegador.
+    (Fly.io / Render / Railway / Flet Web Server) ou quando a `page` Flet está
+    conectada via navegador.
     """
+    global _MODO_WEB_DETECTADO
     if page is not None and bool(getattr(page, "web", False)):
+        if _eh_pagina_flet_real(page):
+            _MODO_WEB_DETECTADO = True
+        return True
+    if _MODO_WEB_DETECTADO:
         return True
     forcar_web = (os.environ.get("FLET_FORCE_WEB_SERVER") or "").strip().lower() in _TRUTHY
     if forcar_web:
         return True
-    if (os.environ.get("PORT") or "").strip():
-        return True
-    if (os.environ.get("FLY_APP_NAME") or "").strip():
-        return True
+    for env_key in (
+        "PORT",
+        "FLY_APP_NAME",
+        "RENDER",
+        "RENDER_SERVICE_ID",
+        "RAILWAY_ENVIRONMENT",
+        "FLET_SERVER_PORT",
+    ):
+        if (os.environ.get(env_key) or "").strip():
+            return True
     return False
 
 
 # =============================================================================
 # 3. ISOLAMENTO MULTI-SESSÃO WEB (ContextVar + UserSessionContext)
 # =============================================================================
+MAX_SESSION_CACHE_ENTRIES_PERIOD: int = 24
+MAX_SESSION_CACHE_ENTRIES_DEFAULT: int = 48
+
+
+def evict_lru_dict(bucket: dict[Any, Any], max_entries: int = MAX_SESSION_CACHE_ENTRIES_PERIOD) -> int:
+    """
+    Remove entradas mais antigas (ordem de inserção/acesso LRU em dict Python 3.7+)
+    quando o bucket de cache da sessão ultrapassa `max_entries`.
+    Previne crescimento ilimitado de RAM no Render em sessões longas.
+    """
+    if not isinstance(bucket, dict) or max_entries < 1:
+        return 0
+    removidos = 0
+    while len(bucket) > max_entries:
+        try:
+            chave_antiga = next(iter(bucket))
+            bucket.pop(chave_antiga, None)
+            removidos += 1
+        except StopIteration:
+            break
+    return removidos
+
+
+def touch_lru_key(bucket: dict[Any, Any], key: Any) -> None:
+    """Move uma chave existente para o fim do dict (marca como recém-usada no LRU)."""
+    if isinstance(bucket, dict) and key in bucket:
+        val = bucket.pop(key)
+        bucket[key] = val
+
+
 def novo_cache_ram() -> dict[str, Any]:
     """Cria uma estrutura limpa e isolada do cache RAM por sessão de usuário."""
     return {
@@ -110,6 +179,7 @@ def novo_alertas_cache() -> dict[str, Any]:
         "brutos": None,
         "expira": 0.0,
         "user_id": None,
+        "visao_chave": None,
     }
 
 
@@ -135,6 +205,12 @@ class UserSessionContext:
         self.potes_ui_cache: dict[str, dict] = {}
         self.inbox_cache: dict[str, Any] = novo_inbox_cache()
         self.alertas_cache: dict[str, Any] = novo_alertas_cache()
+        self.tema_escuro: Optional[bool] = None
+        self.preferencia_tema: Optional[str] = None
+        self.visao_membros_chave: str = "casa"
+        self.recorrentes_verificados_em: float = 0.0
+        self.sessao_revogada: bool = False
+        self.http_stats: dict[str, Any] = {"n": 0, "total": 0.0, "lentas": []}
         self.lock = threading.RLock()
 
     @property
@@ -172,6 +248,12 @@ class UserSessionContext:
                     pass
                 self.auth_listener_sub = None
             self.limpar_caches()
+            self.tema_escuro = None
+            self.preferencia_tema = None
+            self.visao_membros_chave = "casa"
+            self.recorrentes_verificados_em = 0.0
+            self.sessao_revogada = False
+            self.http_stats = {"n": 0, "total": 0.0, "lentas": []}
             self._supabase_client = None
 
 
@@ -246,11 +328,17 @@ def ativar_sessao_pagina(page: Any) -> Optional[contextvars.Token]:
 def obter_sessao_ativa() -> UserSessionContext:
     """
     Retorna o `UserSessionContext` ativo no `ContextVar` da requisição/sessão.
-    Em execução CLI/Desktop/testes legados sem `page`, usa um fallback local dedicado.
+    Em modo Web multi-usuário (`eh_modo_web() == True`), falha fechado (RuntimeError)
+    se não houver contexto ativado, impedindo qualquer vazamento via fallback global.
+    Em execução CLI/Desktop/testes locais sem `page`, usa um fallback local dedicado.
     """
     ctx = _CURRENT_SESSION_CTX.get()
     if ctx is not None:
         return ctx
+    if eh_modo_web():
+        raise RuntimeError(
+            "Contexto de sessão web ausente. Ative a sessão da página antes de acessar serviços."
+        )
     global _FALLBACK_LOCAL_CTX
     if _FALLBACK_LOCAL_CTX is None:
         with _FALLBACK_LOCK:
@@ -336,23 +424,47 @@ class SessionDictProxy(dict):
         return self._backing().setdefault(key, default)
 
 
-def obter_identificador_cliente(page: Any = None) -> str:
-    """Extrai um identificador estável (IP/session_id) para rate limiting sem vazar segredos."""
+def _eh_ip_proxy_interno(ip: str) -> bool:
+    """Identifica IPs loopback/privados típicos de proxy reverso (Render/Fly.io/Docker)."""
+    s = (ip or "").strip().lower()
+    if not s:
+        return False
+    if s in ("127.0.0.1", "::1", "localhost") or s.startswith(("127.", "10.", "192.168.", "fc", "fd", "fe80:")):
+        return True
+    if s.startswith("172."):
+        partes = s.split(".")
+        if len(partes) >= 2 and partes[1].isdigit() and 16 <= int(partes[1]) <= 31:
+            return True
+    return False
+
+
+def obter_identificador_cliente(page: Any = None, *, email: Optional[str] = None) -> str:
+    """
+    Extrai um identificador estável (IP/session_id) para rate limiting sem vazar segredos.
+    Atrás de proxy reverso (IP privado/loopback compartilhado), combina com session_id
+    ou e-mail normalizado para evitar lockout coletivo de todos os usuários no servidor.
+    """
+    em_norm = (email or "").strip().lower()
     if page is not None:
-        ip = getattr(page, "client_ip", None)
-        if ip:
-            return f"ip:{str(ip).strip()}"
+        ip = str(getattr(page, "client_ip", None) or "").strip()
         ctx = getattr(page, "_dembase_session_ctx", None)
-        if isinstance(ctx, UserSessionContext):
-            return f"sess:{ctx.session_id}"
-        sess_obj = getattr(page, "session", None)
-        sid = getattr(sess_obj, "id", None) or getattr(page, "session_id", None)
+        sid = ctx.session_id if isinstance(ctx, UserSessionContext) else None
+        if not sid:
+            sess_obj = getattr(page, "session", None)
+            sid = getattr(sess_obj, "id", None) or getattr(page, "session_id", None)
+        if ip:
+            if _eh_ip_proxy_interno(ip):
+                if em_norm:
+                    return f"ip:{ip}|email:{em_norm}"
+                if sid:
+                    return f"ip:{ip}|sess:{sid}"
+            return f"ip:{ip}"
         if sid:
             return f"sess:{sid}"
     ctx_atual = _CURRENT_SESSION_CTX.get()
     if ctx_atual is not None:
         return f"sess:{ctx_atual.session_id}"
-    return "local"
+    return f"local:{em_norm}" if em_norm else "local"
 
 
 # =============================================================================
@@ -383,6 +495,27 @@ class LoginRateLimiter:
         self._falhas: dict[str, list[float]] = {}
         self._bloqueado_ate: dict[str, float] = {}
         self._nivel_bloqueio: dict[str, int] = {}
+        self._ultimo_expurgo: float = 0.0
+
+    def _expurgar_chaves_expiradas(self, agora: float) -> None:
+        if (agora - self._ultimo_expurgo) < 60.0 and len(self._falhas) < 512 and len(self._bloqueado_ate) < 512:
+            return
+        self._ultimo_expurgo = agora
+        limite = agora - self.janela_segundos
+        for ch in list(self._falhas.keys()):
+            recentes = [t for t in self._falhas[ch] if t >= limite]
+            if recentes:
+                self._falhas[ch] = recentes
+            else:
+                self._falhas.pop(ch, None)
+        for ch in list(self._bloqueado_ate.keys()):
+            if self._bloqueado_ate[ch] <= agora:
+                self._bloqueado_ate.pop(ch, None)
+                if ch not in self._falhas:
+                    self._nivel_bloqueio.pop(ch, None)
+        for ch in list(self._nivel_bloqueio.keys()):
+            if ch not in self._falhas and ch not in self._bloqueado_ate:
+                self._nivel_bloqueio.pop(ch, None)
 
     def _limpar_antigas(self, chave: str, agora: float) -> list[float]:
         lista = self._falhas.get(chave, [])
@@ -399,6 +532,7 @@ class LoginRateLimiter:
         k = (chave or "anon").strip().lower()
         agora = self._clock()
         with self._lock:
+            self._expurgar_chaves_expiradas(agora)
             ate = self._bloqueado_ate.get(k, 0.0)
             if agora < ate:
                 restante = max(1, int(ate - agora) + 1)
@@ -412,6 +546,7 @@ class LoginRateLimiter:
         k = (chave or "anon").strip().lower()
         agora = self._clock()
         with self._lock:
+            self._expurgar_chaves_expiradas(agora)
             recentes = self._limpar_antigas(k, agora)
             recentes.append(agora)
             self._falhas[k] = recentes
@@ -455,6 +590,19 @@ class SlidingWindowRateLimiter:
         self._clock = clock or time.monotonic
         self._lock = threading.Lock()
         self._eventos: dict[str, list[float]] = {}
+        self._ultimo_expurgo: float = 0.0
+
+    def _expurgar_chaves_expiradas(self, agora: float) -> None:
+        if (agora - self._ultimo_expurgo) < 60.0 and len(self._eventos) < 512:
+            return
+        self._ultimo_expurgo = agora
+        limite = agora - self.janela_segundos
+        for ch in list(self._eventos.keys()):
+            recentes = [t for t in self._eventos[ch] if t >= limite]
+            if recentes:
+                self._eventos[ch] = recentes
+            else:
+                self._eventos.pop(ch, None)
 
     def consumir(self, chave: str) -> None:
         """Consome 1 cota ou lança `RateLimitExceededError` se exceder o limite."""
@@ -462,6 +610,7 @@ class SlidingWindowRateLimiter:
         agora = self._clock()
         limite = agora - self.janela_segundos
         with self._lock:
+            self._expurgar_chaves_expiradas(agora)
             recentes = [t for t in self._eventos.get(k, []) if t >= limite]
             if len(recentes) >= self.max_requisicoes:
                 espera = max(1, int(self.janela_segundos - (agora - recentes[0])) + 1)
@@ -497,42 +646,77 @@ DEMO_RATE_LIMITER = SlidingWindowRateLimiter(
     mensagem="Limite de operações de manutenção do Modo Demo atingido.",
 )
 
+RECOVERY_RATE_LIMITER = SlidingWindowRateLimiter(
+    max_requisicoes=3,
+    janela_segundos=300.0,
+    mensagem="Muitas solicitações de recuperação de senha. Aguarde alguns instantes.",
+)
+
+SIGNUP_RATE_LIMITER = SlidingWindowRateLimiter(
+    max_requisicoes=3,
+    janela_segundos=600.0,
+    mensagem="Muitas tentativas de cadastro em sequência. Aguarde alguns instantes.",
+)
+
 
 # =============================================================================
 # 5. HIGIENE DE ERROS E SANITIZAÇÃO DE LOGS (ZERO VAZAMENTO DE SEGREDOS)
 # =============================================================================
 _PATTERNS_SEGREDOS: tuple[tuple[re.Pattern, str], ...] = (
+    # URIs de banco PostgreSQL com credenciais
+    (re.compile(r"(?i)postgres(?:ql)?://[^\s\"'<>]+"), "[DB_URI_OCULTA]"),
     # JWTs (header.payload.signature)
     (re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"), "[JWT_OCULTO]"),
-    # Google / Gemini API keys
+    # Google / Gemini API keys (formatos AIza... e AQ....)
     (re.compile(r"AIza[0-9A-Za-z\-_]{10,}"), "[GEMINI_KEY_OCULTA]"),
+    (re.compile(r"AQ\.[A-Za-z0-9_\-]{20,}"), "[GEMINI_KEY_OCULTA]"),
     # Groq API keys
     (re.compile(r"gsk_[0-9A-Za-z\-_]{10,}"), "[GROQ_KEY_OCULTA]"),
-    # Supabase secret / service keys
+    # Supabase secret / publishable / personal access keys
     (re.compile(r"sb_secret_[0-9A-Za-z\-_]{10,}"), "[SUPABASE_SECRET_OCULTO]"),
+    (re.compile(r"sb_publishable_[0-9A-Za-z\-_]{10,}"), "[SUPABASE_KEY_OCULTA]"),
+    (re.compile(r"sbp_[A-Za-z0-9]{16,}"), "[SUPABASE_TOKEN_OCULTO]"),
     # Bearer tokens
     (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9\-._~+/]+=*"), r"\1[TOKEN_OCULTO]"),
     # Pares chave=valor sensíveis
     (
         re.compile(
-            r"(?i)((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|senha|secret|service_role|authorization)\s*[=:]\s*)([^\s,;\"'&]+)"
+            r"(?i)((?:apikey|api[_-]?key|access[_-]?token|refresh[_-]?token|password|senha|secret|service_role|authorization)\s*[=:]\s*)([^\s,;\"'&]+)"
         ),
         r"\1[OCULTO]",
     ),
+    # Endereços de e-mail (PII)
+    (re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"), "[EMAIL_OCULTO]"),
 )
 
 _PATTERNS_ERRO_TECNICO = re.compile(
-    r"(?i)(traceback|postgrest|pgrst\d+|psycopg|sqlstate|violates\s+\w+\s+constraint|"
+    r"(?i)(traceback|file\s+\"[^\"]+\",\s+line\s+\d+|postgrest|pgrst\d+|psycopg|sqlstate|"
+    r"violates\s+(?:foreign\s+key|not-null|unique|check|exclusion|\w+)\s+constraint|"
     r"duplicate\s+key\s+value|relation\s+\"[^\"]+\"|column\s+\"[^\"]+\"|function\s+public\.|"
     r"permission\s+denied\s+for\s+(?:table|relation|schema|function)|"
     r"httpx\.|sslerror|eof\s+occurred|errno\s+\d+|syntax\s+error\s+at\s+or\s+near|"
     r"invalid\s+input\s+syntax\s+for\s+type|null\s+value\s+in\s+column|"
-    r"new\s+row\s+violates\s+row-level\s+security|jwt\s+expired|service_role)"
+    r"new\s+row\s+violates\s+row-level\s+security|jwt\s+expired|service_role|"
+    r"\b(?:22P02|23502|23503|23505|23514|42501|42601|42703|42P01)\b|"
+    r"\{\s*['\"](?:code|message|details|hint)['\"]\s*:|"
+    r"\b(?:KeyError|AttributeError|TypeError|RuntimeError|IndexError|ZeroDivisionError|"
+    r"FileNotFoundError|OSError|JSONDecodeError|InvalidOperation|APIError|AuthApiError)\b|"
+    r"\bValueError\s*:|could\s+not\s+convert\s+string|invalid\s+literal\s+for|"
+    r"\b[A-Za-z0-9_\-]+\.sql\b|for\s+security\s+purposes,\s+you\s+can\s+only)"
+)
+
+_TIPOS_EXCECAO_TECNICA = (
+    KeyError,
+    AttributeError,
+    TypeError,
+    ZeroDivisionError,
+    IndexError,
+    OSError,
 )
 
 
 def sanitizar_mensagem_log(texto: Any, limite: int = 300) -> str:
-    """Remove tokens, JWTs, API keys e senhas antes de emitir qualquer log no servidor."""
+    """Remove tokens, JWTs, API keys, URIs de banco, e-mails e senhas antes de emitir log."""
     s = str(texto or "").replace("\r", " ").replace("\n", " ").strip()
     for pat, repl in _PATTERNS_SEGREDOS:
         s = pat.sub(repl, s)
@@ -550,6 +734,14 @@ def mensagem_erro_amigavel(exc_ou_msg: Any, fallback: str = "Não foi possível 
     if isinstance(exc_ou_msg, (PublicSignupDisabledError, RateLimitExceededError)):
         return exc_ou_msg.message
 
+    if isinstance(exc_ou_msg, _TIPOS_EXCECAO_TECNICA):
+        bruta_exc = str(exc_ou_msg or "").lower()
+        if any(k in bruta_exc for k in ("network", "connection", "timeout", "timed out", "dns")):
+            return "Sem conexão com o servidor. Verifique sua internet e tente novamente."
+        if "permission denied" in bruta_exc:
+            return "Você não tem permissão para realizar esta ação."
+        return fallback
+
     bruta = str(exc_ou_msg or "").strip()
     if not bruta:
         return fallback
@@ -557,9 +749,16 @@ def mensagem_erro_amigavel(exc_ou_msg: Any, fallback: str = "Não foi possível 
     low = bruta.lower()
     if "cadastro público desativado" in low:
         return "Cadastro público desativado temporariamente."
-    if "muitas tentativas" in low or "rate limit" in low or "too many requests" in low:
+    if "muitas tentativas" in low or "rate limit" in low or "too many requests" in low or "for security purposes" in low:
         return "Muitas tentativas em sequência. Aguarde alguns instantes e tente novamente."
-    if "jwt expired" in low or "invalid jwt" in low or "sessao invalida" in low or "sessão inválida" in low:
+    if (
+        "jwt expired" in low
+        or "invalid jwt" in low
+        or "invalid refresh token" in low
+        or "refresh token not found" in low
+        or "sessao invalida" in low
+        or "sessão inválida" in low
+    ):
         return "Sua sessão expirou. Faça login novamente."
     if "row-level security" in low or "permission denied" in low or "acesso negado" in low:
         return "Você não tem permissão para realizar esta ação."
@@ -570,6 +769,149 @@ def mensagem_erro_amigavel(exc_ou_msg: Any, fallback: str = "Não foi possível 
         return fallback
 
     return sanitizar_mensagem_log(bruta, limite=180)
+
+
+# =============================================================================
+# 5.1 VALIDADORES CANÔNICOS (MONETÁRIO, DATA ISO, UUID, POSTGREST, CSV)
+# =============================================================================
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_CSV_FORMULA_STRIP_PREFIXES = ("=", "+", "-", "@")
+
+
+def validar_valor_monetario(
+    valor: Any,
+    *,
+    permitir_zero: bool = False,
+    permitir_negativo: bool = False,
+    maximo: float = 1e11,
+    nome_campo: str = "Valor",
+) -> float:
+    """
+    Valida e converte um valor monetário para float finito arredondado em 2 casas.
+    Rejeita None, bool, NaN, Infinity, -Infinity, valores negativos/zero quando
+    não permitidos e valores com magnitude acima de `maximo`.
+    """
+    if valor is None or isinstance(valor, bool):
+        raise ValueError(f"{nome_campo} inválido.")
+
+    if isinstance(valor, Decimal):
+        if not valor.is_finite():
+            raise ValueError(f"{nome_campo} deve ser um número finito.")
+        num = float(valor)
+    elif isinstance(valor, (int, float)):
+        num = float(valor)
+    elif isinstance(valor, str):
+        txt = valor.strip()
+        if not txt:
+            raise ValueError(f"{nome_campo} é obrigatório.")
+        txt_clean = txt.replace("R$", "").replace("r$", "").replace("\u00a0", "").replace(" ", "")
+        if "," in txt_clean and "." in txt_clean:
+            if txt_clean.rfind(",") > txt_clean.rfind("."):
+                txt_clean = txt_clean.replace(".", "").replace(",", ".")
+            else:
+                txt_clean = txt_clean.replace(",", "")
+        elif "," in txt_clean:
+            txt_clean = txt_clean.replace(",", ".")
+        try:
+            num = float(txt_clean)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"{nome_campo} inválido.") from exc
+    else:
+        raise ValueError(f"{nome_campo} inválido.")
+
+    if not math.isfinite(num):
+        raise ValueError(f"{nome_campo} deve ser um número finito.")
+    if not permitir_negativo and num < 0:
+        raise ValueError(f"{nome_campo} não pode ser negativo.")
+    if not permitir_zero and num == 0:
+        raise ValueError(f"{nome_campo} deve ser maior que zero.")
+    if abs(num) > float(maximo):
+        raise ValueError(f"{nome_campo} excede o limite permitido.")
+    return round(num, 2)
+
+
+def validar_data_iso(
+    valor: Optional[str],
+    *,
+    obrigatorio: bool = True,
+    nome_campo: str = "Data",
+) -> Optional[str]:
+    """Valida data ISO estrita YYYY-MM-DD real (ano entre 1900 e 2100)."""
+    if valor is None or (isinstance(valor, str) and not valor.strip()):
+        if obrigatorio:
+            raise ValueError(f"{nome_campo} é obrigatória.")
+        return None
+    if isinstance(valor, datetime):
+        dt = valor.date()
+    elif isinstance(valor, date):
+        dt = valor
+    elif isinstance(valor, str):
+        s = valor.strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+            raise ValueError(f"{nome_campo} inválida. Use o formato AAAA-MM-DD.")
+        try:
+            dt = date.fromisoformat(s)
+        except ValueError as exc:
+            raise ValueError(f"{nome_campo} inválida.") from exc
+    else:
+        raise ValueError(f"{nome_campo} inválida.")
+
+    if dt.year < 1900 or dt.year > 2100:
+        raise ValueError(f"{nome_campo} fora do intervalo permitido (1900–2100).")
+    return dt.isoformat()
+
+
+def validar_uuid(
+    valor: Optional[str],
+    *,
+    obrigatorio: bool = False,
+    nome_campo: str = "Identificador",
+) -> Optional[str]:
+    """Valida rigorosamente um identificador UUID (retorna forma canônica minúscula)."""
+    if valor is None or (isinstance(valor, str) and not valor.strip()):
+        if obrigatorio:
+            raise ValueError(f"{nome_campo} é obrigatório.")
+        return None
+    if not isinstance(valor, str):
+        raise ValueError(f"{nome_campo} inválido.")
+    s = valor.strip()
+    try:
+        return str(uuid.UUID(s))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValueError(f"{nome_campo} inválido.") from exc
+
+
+def escapar_ilike_postgrest(texto: str) -> str:
+    """Escapa wildcards (`\\`, `%`, `_`) e remove NUL para uso seguro em `.ilike()`."""
+    s = str(texto or "").replace("\x00", "")
+    s = s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return s
+
+
+def sanitizar_filtro_postgrest(texto: str) -> str:
+    """Remove caracteres de controle de sintaxe PostgREST (`,`, `(`, `)`, `*`, `\\x00`)."""
+    s = str(texto or "").replace("\x00", "")
+    s = re.sub(r"[,()*]", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def sanitizar_celula_csv(valor: Any) -> str:
+    """
+    Neutraliza CSV/Excel Formula Injection em colunas textuais:
+    se o texto começar com `=`, `+`, `-`, `@`, `\\t`, `\\r` (ou após remover espaços/tabs/quebras
+    iniciais começar com `=`, `+`, `-`, `@`), prefixa `'`.
+    """
+    if valor is None:
+        return ""
+    s = str(valor)
+    if not s:
+        return ""
+    if s[0] in _CSV_FORMULA_PREFIXES:
+        return "'" + s
+    sem_espacos = s.lstrip(" \t\r\n")
+    if sem_espacos and sem_espacos[0] in _CSV_FORMULA_STRIP_PREFIXES:
+        return "'" + s
+    return s
 
 
 # =============================================================================

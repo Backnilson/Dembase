@@ -7,6 +7,7 @@ Sem dependências de UI (Flet), 100% testável via terminal.
 """
 from __future__ import annotations
 
+import math
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
@@ -328,8 +329,24 @@ class LancamentoFormState:
 
     def validar(self) -> Tuple[bool, Optional[str]]:
         """Validações de preenchimento."""
-        if self.valor <= 0:
+        from core import security as _sec
+
+        try:
+            self.valor = _sec.validar_valor_monetario(
+                self.valor,
+                permitir_zero=False,
+                permitir_negativo=False,
+                nome_campo="Valor",
+            )
+        except ValueError:
             return False, "Informe um valor maior que zero."
+
+        if isinstance(self.quantidade, bool) or not isinstance(self.quantidade, (int, float)) or not math.isfinite(float(self.quantidade)):
+            return False, "Quantidade de parcelas/repetições inválida."
+        qtd_int = int(self.quantidade)
+        if qtd_int < 1 or qtd_int > 240:
+            return False, "A quantidade de parcelas/repetições deve estar entre 1 e 240."
+        self.quantidade = qtd_int
 
         if self.is_emprestimo:
             if not self.eh_despesa:

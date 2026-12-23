@@ -117,43 +117,79 @@ NEON_HOVER  = "#00C853"  # Verde Neon escuro para hover/overlay
 ON_NEON     = "#04130B"  # Texto escuro de alto contraste sobre Verde Neon (WCAG AAA)
 NEON_GLOW   = ft.Colors.with_opacity(0.15, NEON)  # 15% opacity neon glow (Flet 1.0.1)
 
-# Estado global do tema ativo
-IS_DARK: bool = True
-
-# Inicialização padrão dos tokens no namespace do módulo
-BG: str = _DARK["BG"]
-SURFACE: str = _DARK["SURFACE"]
-SURFACE_ALT: str = _DARK["SURFACE_ALT"]
-BORDER: str = _DARK["BORDER"]
-PRIMARY: str = _DARK["PRIMARY"]
-PRIMARY_DARK: str = _DARK["PRIMARY_DARK"]
-PRIMARY_SOFT: str = _DARK["PRIMARY_SOFT"]
-RECEITA: str = _DARK["RECEITA"]
-DESPESA: str = _DARK["DESPESA"]
-SALDO: str = _DARK["SALDO"]
-TEXT_PRIMARY: str = _DARK["TEXT_PRIMARY"]
-TEXT_MUTED: str = _DARK["TEXT_MUTED"]
-TEXT_SECONDARY: str = TEXT_MUTED
-ERROR: str = _DARK["ERROR"]
-WARNING: str = _DARK["WARNING"]
-INFO: str = _DARK["INFO"]
-ON_PRIMARY: str = _DARK["ON_PRIMARY"]
+# Estado padrão fallback (Desktop/CLI/testes sem contexto ativo).
+# Em sessões com ContextVar ativo (incluindo servidor Web multi-usuário), o tema
+# é resolvido dinamicamente a partir de `UserSessionContext.tema_escuro` via
+# PEP 562 (`__getattr__`), impedindo vazamento de Dark/Light entre usuários.
+_FALLBACK_IS_DARK: bool = True
+_FALLBACK_PREFERENCIA_TEMA: str = "dark"
 
 # Constantes de preferência de tema
 TEMA_SISTEMA: str = "system"
 TEMA_ESCURO: str  = "dark"
 TEMA_CLARO: str   = "light"
-PREFERENCIA_TEMA: str = "dark"
+
+_CHAVES_DINAMICAS_TEMA: frozenset[str] = frozenset(_DARK.keys()) | frozenset({"IS_DARK", "PREFERENCIA_TEMA"})
+
+
+def _sessao_tema_ctx():
+    try:
+        from core import security as _sec
+        return _sec._CURRENT_SESSION_CTX.get()
+    except Exception:
+        return None
+
+
+def _resolver_is_dark_atual() -> bool:
+    ctx = _sessao_tema_ctx()
+    if ctx is not None and ctx.tema_escuro is not None:
+        return bool(ctx.tema_escuro)
+    return bool(_FALLBACK_IS_DARK)
+
+
+def _resolver_preferencia_atual() -> str:
+    ctx = _sessao_tema_ctx()
+    if ctx is not None and ctx.preferencia_tema in ("system", "dark", "light"):
+        return str(ctx.preferencia_tema)
+    return _FALLBACK_PREFERENCIA_TEMA
+
+
+def _token_atual(chave: str) -> str:
+    paleta = _DARK if _resolver_is_dark_atual() else _LIGHT
+    return paleta[chave]
+
+
+def __getattr__(name: str):
+    if name == "IS_DARK":
+        return _resolver_is_dark_atual()
+    if name == "PREFERENCIA_TEMA":
+        return _resolver_preferencia_atual()
+    if name in _DARK:
+        return _token_atual(name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals().keys()) | set(_CHAVES_DINAMICAS_TEMA))
 
 
 def aplicar_paleta(escuro: bool = True) -> None:
     """
-    Atualiza dinamicamente as constantes globais deste módulo para o tema ativo.
-    Permite que qualquer chamada subsequente a T.BG, T.SURFACE, etc., receba a cor correta.
+    Atualiza o tema na sessão ativa (`UserSessionContext`) sem sobrescrever
+    globais compartilhados entre usuários em modo Web multi-usuário.
     """
-    paleta = _DARK if escuro else _LIGHT
-    globals().update(paleta)
-    globals()["IS_DARK"] = escuro
+    global _FALLBACK_IS_DARK
+    esc = bool(escuro)
+    ctx = _sessao_tema_ctx()
+    if ctx is not None:
+        ctx.tema_escuro = esc
+    try:
+        from core import security as _sec
+        eh_web = _sec.eh_modo_web()
+    except Exception:
+        eh_web = False
+    if not eh_web or ctx is None:
+        _FALLBACK_IS_DARK = esc
 
 
 def obter_tema_sessao(page: ft.Page | None = None) -> str:
@@ -172,7 +208,7 @@ def obter_tema_sessao(page: ft.Page | None = None) -> str:
                 return "light"
             return "dark"
         return "dark"
-    return "dark" if IS_DARK else "light"
+    return "dark" if _resolver_is_dark_atual() else "light"
 
 
 def obter_tokens_tema(page_ou_modo: ft.Page | str | None = None) -> dict[str, str]:
@@ -387,7 +423,18 @@ def aplicar_tema_app(page: ft.Page, preferencia: str = None) -> bool:
         pref = "dark"
         page.theme_mode = ft.ThemeMode.DARK
 
-    globals()["PREFERENCIA_TEMA"] = pref
+    global _FALLBACK_PREFERENCIA_TEMA
+    ctx = None
+    try:
+        from core import security as _sec
+        ctx = _sec.obter_ou_criar_sessao_pagina(page) if page is not None else _sessao_tema_ctx()
+        if ctx is not None:
+            ctx.tema_escuro = escuro
+            ctx.preferencia_tema = pref
+        if not _sec.eh_modo_web(page):
+            _FALLBACK_PREFERENCIA_TEMA = pref
+    except Exception:
+        _FALLBACK_PREFERENCIA_TEMA = pref
 
     aplicar_paleta(escuro)
     tokens = obter_tokens_tema("dark" if escuro else "light")
@@ -450,14 +497,14 @@ def pad(all_: int = None, h: int = 0, v: int = 0,
 
 def borda(width: float = 1, color: str = None) -> ft.Border:
     """Cria border em todos os lados. Resolve dinamicamente a cor da borda se None."""
-    cor = color if color is not None else BORDER
+    cor = color if color is not None else _token_atual("BORDER")
     s = ft.BorderSide(width=width, color=cor)
     return ft.Border(top=s, right=s, bottom=s, left=s)
 
 
 def borda_bottom(width: float = 1, color: str = None) -> ft.Border:
     """Cria border apenas embaixo. Resolve dinamicamente a cor da borda se None."""
-    cor = color if color is not None else BORDER
+    cor = color if color is not None else _token_atual("BORDER")
     return ft.Border(bottom=ft.BorderSide(width=width, color=cor))
 
 
@@ -474,17 +521,19 @@ def topo_centro() -> ft.Alignment:
 # ESTILO DE CAMPO (TextField / Dropdown) — Flet 1.0
 # =============================================================================
 def campo_estilo(**kwargs) -> dict:
+    escuro = _resolver_is_dark_atual()
+    pal = _DARK if escuro else _LIGHT
     base = dict(
-        border_color=BORDER,
-        focused_border_color=NEON if IS_DARK else PRIMARY,
+        border_color=pal["BORDER"],
+        focused_border_color=NEON if escuro else pal["PRIMARY"],
         border_radius=12,
         filled=True,
-        fill_color=SURFACE_ALT,
-        cursor_color=NEON if IS_DARK else PRIMARY,
+        fill_color=pal["SURFACE_ALT"],
+        cursor_color=NEON if escuro else pal["PRIMARY"],
         text_size=13.5,
-        color=TEXT_PRIMARY,
-        label_style=ft.TextStyle(color=TEXT_MUTED, size=13),
-        hint_style=ft.TextStyle(color=TEXT_MUTED, size=12),
+        color=pal["TEXT_PRIMARY"],
+        label_style=ft.TextStyle(color=pal["TEXT_MUTED"], size=13),
+        hint_style=ft.TextStyle(color=pal["TEXT_MUTED"], size=12),
         content_padding=pad(h=16, v=14),
     )
     base.update(kwargs)
@@ -492,16 +541,18 @@ def campo_estilo(**kwargs) -> dict:
 
 
 def dropdown_estilo(**kwargs) -> dict:
+    escuro = _resolver_is_dark_atual()
+    pal = _DARK if escuro else _LIGHT
     base = dict(
-        border_color=BORDER,
-        focused_border_color=NEON if IS_DARK else PRIMARY,
+        border_color=pal["BORDER"],
+        focused_border_color=NEON if escuro else pal["PRIMARY"],
         border_radius=12,
         filled=True,
-        fill_color=SURFACE_ALT,
+        fill_color=pal["SURFACE_ALT"],
         text_size=13.5,
-        color=TEXT_PRIMARY,
-        label_style=ft.TextStyle(color=TEXT_MUTED, size=13),
-        hint_style=ft.TextStyle(color=TEXT_MUTED, size=12),
+        color=pal["TEXT_PRIMARY"],
+        label_style=ft.TextStyle(color=pal["TEXT_MUTED"], size=13),
+        hint_style=ft.TextStyle(color=pal["TEXT_MUTED"], size=12),
         content_padding=pad(h=16, v=14),
     )
     base.update(kwargs)
@@ -531,14 +582,15 @@ def botao_primario(texto: str, on_click=None, icone=None, expand=False) -> ft.Fi
 
 
 def botao_outline(texto: str, on_click=None, icone=None, cor=None) -> ft.OutlinedButton:
-    cor_txt = cor or TEXT_PRIMARY
+    pal = _DARK if _resolver_is_dark_atual() else _LIGHT
+    cor_txt = cor or pal["TEXT_PRIMARY"]
     return ft.OutlinedButton(
         content=texto,
         icon=icone,
         on_click=on_click,
         style=ft.ButtonStyle(
             color=cor_txt,
-            side=ft.BorderSide(width=1, color=BORDER),
+            side=ft.BorderSide(width=1, color=pal["BORDER"]),
             shape=ft.RoundedRectangleBorder(radius=12),
             padding=pad(h=20, v=14),
             text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_600),
@@ -554,7 +606,7 @@ def surface_container(content, padding=20, radius=16, border=True) -> ft.Contain
     return ft.Container(
         content=content,
         padding=p,
-        bgcolor=SURFACE,
+        bgcolor=_token_atual("SURFACE"),
         border_radius=radius,
         border=borda() if border else None,
     )
@@ -564,6 +616,15 @@ def surface_container(content, padding=20, radius=16, border=True) -> ft.Contain
 # FEEDBACK VISUAL (SnackBar)
 # =============================================================================
 def mostrar_feedback(page: ft.Page, mensagem: str, tipo: str = "info"):
+    if tipo == "erro":
+        try:
+            from core import security as _sec
+            mensagem = _sec.mensagem_erro_amigavel(
+                mensagem,
+                fallback="Não foi possível concluir a operação. Tente novamente.",
+            )
+        except Exception:
+            pass
     paleta_dark = {
         "sucesso": {"bg": "#064E3B", "icon_color": "#34D399", "icon": ft.Icons.CHECK_CIRCLE_ROUNDED},
         "erro":    {"bg": "#7F1D1D", "icon_color": "#F87171", "icon": ft.Icons.ERROR_OUTLINE_ROUNDED},
@@ -576,9 +637,11 @@ def mostrar_feedback(page: ft.Page, mensagem: str, tipo: str = "info"):
         "alerta":  {"bg": "#FEF3C7", "icon_color": "#92400E", "icon": ft.Icons.WARNING_AMBER_ROUNDED, "text_color": "#78350F"},
         "info":    {"bg": "#DBEAFE", "icon_color": "#1E40AF", "icon": ft.Icons.INFO_OUTLINE_ROUNDED, "text_color": "#1E3A8A"},
     }
-    fonte_paleta = paleta_dark if IS_DARK else paleta_light
+    tokens_sess = obter_tokens_tema(page)
+    escuro_sess = bool(tokens_sess.get("IS_DARK", True))
+    fonte_paleta = paleta_dark if escuro_sess else paleta_light
     c = fonte_paleta.get(tipo, fonte_paleta["info"])
-    txt_cor = c.get("text_color", TEXT_PRIMARY)
+    txt_cor = c.get("text_color", tokens_sess["TEXT_PRIMARY"])
 
     snack = ft.SnackBar(
         content=ft.Row(

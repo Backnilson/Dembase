@@ -68,10 +68,10 @@ def criar_view_auth(page: ft.Page) -> ft.View:
         password=True
     )
 
-    # Checkbox estilizado "Manter conectado" (marcado por padrão)
+    # Checkbox estilizado "Manter conectado" (em Web exige opt-in explícito por segurança)
     chk_lembrar = ft.Checkbox(
         label="Manter conectado",
-        value=True,
+        value=not security.eh_modo_web(page),
         check_color=T.ON_NEON,
         active_color=T.NEON,
         label_style=ft.TextStyle(
@@ -113,14 +113,18 @@ def criar_view_auth(page: ft.Page) -> ft.View:
             **T.campo_estilo(),
         )
 
-        def enviar_recuperacao(_):
+        async def enviar_recuperacao(_):
             email = (txt_email_recup.value or "").strip()
             if not email or "@" not in email:
                 txt_email_recup.error_text = "Informe um e-mail válido."
                 dlg.update()
                 return
             try:
-                db.recuperar_senha(email)
+                security.ativar_sessao_pagina(page)
+                client_id = security.obter_identificador_cliente(page, email=email)
+                security.RECOVERY_RATE_LIMITER.consumir(f"rec:{client_id}")
+                security.RECOVERY_RATE_LIMITER.consumir(f"rec_email:{email.lower()}")
+                await asyncio.wait_for(asyncio.to_thread(db.recuperar_senha, email), timeout=10.0)
                 page.pop_dialog()
                 mostrar_feedback(page, "Se o e-mail estiver cadastrado, enviaremos as instruções de recuperação.", "sucesso")
             except Exception as ex:
@@ -231,16 +235,28 @@ def criar_view_auth(page: ft.Page) -> ft.View:
     )
 
     # ---- Login Social ----
-    def on_social_click(provedor: str):
+    async def on_social_click(provedor: str):
         try:
-            url = db.login_social(provedor)
+            security.ativar_sessao_pagina(page)
+            url = await asyncio.wait_for(asyncio.to_thread(db.login_social, provedor), timeout=10.0)
             if url:
-                db.abrir_url_navegador(url)
+                if security.eh_modo_web(page) and hasattr(page, "launch_url"):
+                    res_launch = page.launch_url(url)
+                    if hasattr(res_launch, "__await__"):
+                        await res_launch
+                else:
+                    db.abrir_url_navegador(url)
                 mostrar_feedback(page, f"Conectando com {provedor.capitalize()}... Conclua a autorização no navegador.", "info")
             else:
                 mostrar_feedback(page, f"Iniciando autenticação com {provedor.capitalize()}...", "info")
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao conectar com {provedor.capitalize()}: {ex}", "erro")
+            mostrar_feedback(
+                page,
+                security.mensagem_erro_amigavel(
+                    ex, fallback=f"Não foi possível conectar com {provedor.capitalize()}. Tente novamente."
+                ),
+                "erro",
+            )
 
     botoes_sociais = criar_botoes_sociais(on_social_click=on_social_click)
 
@@ -347,8 +363,11 @@ def criar_view_auth(page: ft.Page) -> ft.View:
         else:
             txt_email_cad.error_text = None
 
-        if not pw or len(pw) < 6:
-            txt_senha_cad.error_text = "Mínimo 6 caracteres."
+        if not pw or len(pw) < 8:
+            txt_senha_cad.error_text = "Mínimo 8 caracteres."
+            ok = False
+        elif len(pw) > 128:
+            txt_senha_cad.error_text = "Máximo 128 caracteres."
             ok = False
         else:
             txt_senha_cad.error_text = None
@@ -375,7 +394,7 @@ def criar_view_auth(page: ft.Page) -> ft.View:
             security.ativar_sessao_pagina(page)
             email = txt_email_login.value.strip()
             senha = txt_senha_login.value
-            client_id = security.obter_identificador_cliente(page)
+            client_id = security.obter_identificador_cliente(page, email=email)
 
             # R1/R3: fora do event loop, teto de 15 s e 1 retry silencioso (cold start).
             resp = await auth_flow.executar_com_retry_unico(
@@ -387,26 +406,46 @@ def criar_view_auth(page: ft.Page) -> ft.View:
                 raise RuntimeError("invalid login credentials")
             acc = getattr(sess, "access_token", "") or ""
             ref = getattr(sess, "refresh_token", "") or ""
+            user_obj = getattr(sess, "user", None) or getattr(resp, "user", None)
+            user_id_auth = str(getattr(user_obj, "id", "") or "").strip()
             manter = bool(chk_lembrar.value)
+
+            # Preserva apenas tema e eventual rota pós-login antes de higienizar a sessão
+            pref_tema_prev = storage.obter_preferencia_tema_memoria(page) or "dark"
+            rota_pos_login_raw = session_pop(page, "rota_pos_login", None)
+            session_clear(page)
+            session_set(page, "preferencia_tema", pref_tema_prev)
+            if user_id_auth:
+                session_set(page, "auth_user_id", user_id_auth)
+
+            auth_flow.registrar_listener_tokens_pagina(page)
             await storage.salvar_ultimo_email(page, email)
             await storage.salvar_sessao_autenticada(page, acc, ref, email=email, persistir=manter)
             session_set(page, "autenticado_antes", True)
 
             await ajustar_janela_principal(page)
-            rota_pos_login = auth_flow.rota_pos_login_segura(session_pop(page, "rota_pos_login", None))
+            rota_pos_login = auth_flow.rota_pos_login_segura(rota_pos_login_raw)
             if rota_pos_login and rota_pos_login.split("?")[0] == ROTA_VOZ:
                 navegar(page, ROTA_VOZ)
             else:
-                # Aquecimento é opcional e NUNCA pode travar/derrubar o login.
+                # Cold-start rápido pós-login: warmup em daemon thread + recorrentes em background
                 try:
-                    await asyncio.wait_for(asyncio.to_thread(db.aquecer_cache), timeout=6)
+                    db.aquecer_cache()
                 except Exception:
                     pass
-                try:
-                    await asyncio.wait_for(asyncio.to_thread(db.gerar_recorrentes_pendentes), timeout=6)
-                except Exception:
-                    pass
+
+                async def _gerar_recorrentes_pos_login():
+                    security.ativar_sessao_pagina(page)
+                    try:
+                        await asyncio.wait_for(asyncio.to_thread(db.gerar_recorrentes_pendentes), timeout=8)
+                    except Exception:
+                        pass
+
                 navegar(page, rota_pos_login or ROTA_DASHBOARD)
+                try:
+                    page.run_task(_gerar_recorrentes_pos_login)
+                except Exception:
+                    pass
         except Exception as ex:
             # R2: mensagem clara em português, sem stack/erro cru.
             texto_erro = auth_flow.mapear_erro_login(ex)
@@ -431,16 +470,23 @@ def criar_view_auth(page: ft.Page) -> ft.View:
             return
         set_loading(True)
         try:
+            security.ativar_sessao_pagina(page)
             email = txt_email_cad.value.strip()
             senha = txt_senha_cad.value
             nome = txt_nome_cad.value.strip()
-            db.cadastrar_usuario(email, senha, nome)
+            client_id = security.obter_identificador_cliente(page, email=email)
+            security.SIGNUP_RATE_LIMITER.consumir(f"signup:{client_id}")
+            security.SIGNUP_RATE_LIMITER.consumir(f"signup_email:{email.lower()}")
+            await asyncio.wait_for(
+                asyncio.to_thread(db.cadastrar_usuario, email, senha, nome),
+                timeout=12.0,
+            )
             mostrar_feedback(page, "Conta criada com sucesso! Verifique seu e-mail.", "sucesso")
             txt_email_login.value = email
             alternar_modo(True)
-            set_loading(False)
         except Exception as ex:
             mostrar_feedback(page, traduzir_erro_auth(str(ex)), "erro")
+        finally:
             set_loading(False)
 
     btn_entrar.on_click = on_submit_login
@@ -538,10 +584,19 @@ def criar_view_auth(page: ft.Page) -> ft.View:
         content=montar_layout(),
     )
 
-    # Re-avalia o breakpoint ao redimensionar
+    ultimo_is_desktop = [(page.width or 1200) >= 920]
+
+    # Re-avalia o breakpoint ao redimensionar (só reconstrói se cruzar 920px)
     def on_resize(e):
+        novo_is_desktop = (page.width or 1200) >= 920
+        if novo_is_desktop == ultimo_is_desktop[0]:
+            return
+        ultimo_is_desktop[0] = novo_is_desktop
         layout_root.content = montar_layout()
-        page.update()
+        try:
+            layout_root.update()
+        except Exception:
+            page.update()
 
     page.on_resize = on_resize
 

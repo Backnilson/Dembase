@@ -2115,6 +2115,9 @@ def construir_card_extrato_detalhado(
     on_delete_item: Callable[[dict], None],
     on_limpar_filtros: Callable,
     on_novo_lancamento: Callable,
+    limite_visivel: int | None = 50,
+    passo_paginacao: int = 50,
+    on_carregar_mais: Callable[[], None] | None = None,
 ) -> ft.Container:
     """Card principal `Extrato Detalhado` (Desktop tabular + Mobile cards empilhados)."""
     dd_ord = ft.Dropdown(
@@ -2206,16 +2209,30 @@ def construir_card_extrato_detalhado(
             )
             corpo_controls.append(header_cols)
 
+        total_lancamentos = len(lancamentos)
+        cap = (
+            max(1, int(limite_visivel))
+            if (limite_visivel is not None and int(limite_visivel) > 0)
+            else total_lancamentos
+        )
+        renderizados_count = 0
+
         lista_linhas: list[ft.Control] = []
         if agrupado_por_dia and grupos_dia:
             for grp in grupos_dia:
+                if renderizados_count >= cap:
+                    break
                 dt_key = str(grp.get("data_iso") or grp.get("data") or "")
                 titulo_grp = str(
                     (grp.get("titulo_curto") if mobile else grp.get("titulo"))
                     or formatar_cabecalho_dia(dt_key, mobile=mobile)
                 )
                 subtotal_dia = float(grp.get("saldo_dia", grp.get("subtotal", 0.0)) or 0.0)
-                itens_dia = list(grp.get("itens") or [])
+                itens_dia_bruto = list(grp.get("itens") or [])
+                restante_cap = cap - renderizados_count
+                itens_dia = itens_dia_bruto[:restante_cap]
+                if not itens_dia:
+                    continue
                 subtotal_str = formatar_valor_privacidade(subtotal_dia, privacidade, sinal_explicito=True)
                 lista_linhas.append(
                     ft.Container(
@@ -2248,6 +2265,7 @@ def construir_card_extrato_detalhado(
                 )
                 for it in itens_dia:
                     iid = str(it.get("id") or "")
+                    renderizados_count += 1
                     if mobile:
                         lista_linhas.append(
                             _card_extrato_mobile(
@@ -2278,8 +2296,9 @@ def construir_card_extrato_detalhado(
                         )
         else:
             # Lista plana (ordenação por valor: Maior valor / Menor valor)
-            for it in lancamentos:
+            for it in lancamentos[:cap]:
                 iid = str(it.get("id") or "")
+                renderizados_count += 1
                 if mobile:
                     lista_linhas.append(
                         _card_extrato_mobile(
@@ -2318,6 +2337,48 @@ def construir_card_extrato_detalhado(
             )
         else:
             corpo_controls.append(ft.Column(spacing=0, controls=lista_linhas))
+
+        # Paginação incremental segura (Anti-Gray-Box: sem expand vertical dentro de scroll)
+        restantes_total = max(0, total_lancamentos - renderizados_count)
+        if restantes_total > 0:
+            prox_lote = min(max(1, int(passo_paginacao or 50)), restantes_total)
+            corpo_controls.append(
+                ft.Container(
+                    data="relatorios_paginacao_rodape",
+                    padding=pad(h=16, v=12),
+                    border=ft.Border(top=ft.BorderSide(1, paleta["outline"])),
+                    alignment=ft.Alignment(0, 0),
+                    content=ft.Row(
+                        alignment=ft.MainAxisAlignment.CENTER,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=12,
+                        wrap=True,
+                        controls=[
+                            ft.Text(
+                                f"Exibindo {renderizados_count} de {total_lancamentos} lançamentos",
+                                size=12,
+                                color=paleta["text_muted"],
+                            ),
+                            ft.OutlinedButton(
+                                data="relatorios_btn_carregar_mais",
+                                content=ft.Text(
+                                    f"Carregar mais {prox_lote}",
+                                    size=12,
+                                    weight=ft.FontWeight.W_600,
+                                    color=paleta["primary_accent"],
+                                ),
+                                icon=ft.Icons.EXPAND_MORE_ROUNDED,
+                                style=ft.ButtonStyle(
+                                    color=paleta["primary_accent"],
+                                    side=ft.BorderSide(1, paleta["primary_accent"]),
+                                    shape=ft.RoundedRectangleBorder(radius=T.RADIUS_FULL),
+                                ),
+                                on_click=(lambda _e: on_carregar_mais()) if callable(on_carregar_mais) else None,
+                            ),
+                        ],
+                    ),
+                )
+            )
 
     return ft.Container(
         data="relatorios_card_extrato",

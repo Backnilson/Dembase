@@ -31,6 +31,7 @@ from core.card_styles import (
     sanitize_ultimos_digitos,
     suggest_card_preset,
 )
+from core import security as _sec
 from core.guard import proteger_clique
 from views.widgets.physical_card import build_physical_card
 import services.supabase_client as db
@@ -776,7 +777,7 @@ def build_cartao_modal(
                 on_saved(dados)
         except Exception as ex:
             if page is not None:
-                T.mostrar_feedback(page, f"Erro ao salvar cartão: {ex}", "erro")
+                T.mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar cartão. Tente novamente."), "erro")
 
     # ── Layout final do modal ────────────────────────────────────────────────
     grid_campos = ft.ResponsiveRow(

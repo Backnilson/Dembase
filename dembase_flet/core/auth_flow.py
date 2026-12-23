@@ -111,12 +111,16 @@ def mapear_erro_login(exc: BaseException | str | None) -> str:
         return MSG_RATE_LIMIT
     if "cadastro público desativado" in msg:
         return "Cadastro público desativado temporariamente."
-    if "user not found" in msg or "user_not_found" in msg or "usuário não encontrado" in msg:
-        return MSG_USUARIO_NAO_ENCONTRADO
-    if "wrong password" in msg or "senha incorreta" in msg:
-        return MSG_SENHA_INCORRETA
-    # O Supabase NÃO diferencia senha errada de e-mail inexistente (anti-enumeração).
-    if "invalid login credentials" in msg or "invalid_credentials" in msg:
+    # Anti-enumeração: nunca diferenciar e-mail inexistente de senha incorreta.
+    if (
+        "invalid login credentials" in msg
+        or "invalid_credentials" in msg
+        or "user not found" in msg
+        or "user_not_found" in msg
+        or "usuário não encontrado" in msg
+        or "wrong password" in msg
+        or "senha incorreta" in msg
+    ):
         return MSG_CREDENCIAIS
     if "email not confirmed" in msg or "email_not_confirmed" in msg:
         return MSG_EMAIL_NAO_CONFIRMADO
@@ -199,3 +203,133 @@ def rota_pos_login_segura(rota: Any) -> Optional[str]:
 
 def agora_s() -> float:
     return time.time()
+
+
+def registrar_listener_tokens_pagina(page: Any) -> None:
+    """Registra (ou re-registra após logout) o listener de rotação de tokens da página."""
+    if page is None:
+        return
+    try:
+        from core import security, storage
+        import services.supabase_client as db
+
+        def _on_tokens_atualizados(acc: str, ref: str, email: str):
+            try:
+                security.ativar_sessao_pagina(page)
+                storage.salvar_sessao_autenticada_sync(page, acc, ref, email=email, persistir=None)
+            except Exception:
+                pass
+
+        security.ativar_sessao_pagina(page)
+        db.registrar_listener_sessao(_on_tokens_atualizados)
+    except Exception:
+        pass
+
+
+async def realizar_logout_completo(
+    page: Any,
+    *,
+    aviso_login: Optional[str] = None,
+    navegar_para_auth: bool = True,
+) -> None:
+    """
+    Logout unificado, completo e resiliente (fail-closed):
+      1. Executa `db.fazer_logout()` fora do event loop (com timeout curto).
+      2. Limpa SharedPreferences / JSON local (Desktop) / tokens.
+      3. Invalida cache do Dashboard e limpa 100% de `page.session` (preservando preferência de tema).
+      4. Remove overlays/diálogos/drawers órfãos e limpa `page.views`.
+      5. Destrói o `UserSessionContext` (cliente Supabase + caches RAM) e recria
+         um contexto novo limpo com listener de tokens pronto para eventual re-login na mesma aba.
+      6. Opcionalmente ajusta a janela e navega para `/auth`.
+    """
+    from core import nav_guard, security, storage
+    from core.constants import session_clear, session_set
+    from core.router import ROTA_AUTH, navegar
+    import services.supabase_client as db
+
+    pref_tema_atual = "dark"
+    try:
+        pref_tema_atual = storage.obter_preferencia_tema_memoria(page) or "dark"
+    except Exception:
+        pref_tema_atual = "dark"
+
+    # 1. Revoga sessão no Supabase fora do event loop (tolerante a falha de rede/timeout)
+    try:
+        security.ativar_sessao_pagina(page)
+        await asyncio.wait_for(asyncio.to_thread(db.fazer_logout), timeout=4.0)
+    except Exception:
+        pass
+
+    # 2. Limpa tokens e preferências sensíveis no storage persistente
+    try:
+        await storage.limpar_sessao_autenticada(page)
+    except Exception:
+        pass
+
+    # 3. Invalida cache do Dashboard e limpa toda a page.session
+    try:
+        from services.dashboard_service import invalidate_dashboard_cache
+        invalidate_dashboard_cache(page)
+    except Exception:
+        pass
+    try:
+        session_clear(page)
+    except Exception:
+        pass
+
+    # Restaura apenas preferências estritamente de UI (tema) e eventual aviso de login
+    try:
+        session_set(page, "preferencia_tema", pref_tema_atual)
+        if aviso_login:
+            session_set(page, "aviso_login", str(aviso_login))
+    except Exception:
+        pass
+
+    # 4. Descarta overlays, drawers e views com dados financeiros sensíveis
+    try:
+        from views.widgets.mobile_drawer import limpar_drawers_mobile_overlay
+        limpar_drawers_mobile_overlay(page)
+    except Exception:
+        pass
+    try:
+        nav_guard.nova_navegacao(page)
+        nav_guard.limpar_overlays_orfaos(page)
+    except Exception:
+        pass
+    try:
+        if hasattr(page, "views") and isinstance(page.views, list):
+            page.views.clear()
+    except Exception:
+        pass
+
+    # 5. Encerra e descarta o cliente Supabase antigo e recria contexto limpo p/ a mesma aba
+    try:
+        security.encerrar_sessao_pagina(page)
+    except Exception:
+        pass
+    try:
+        security.ativar_sessao_pagina(page)
+        ctx_novo = security.obter_ou_criar_sessao_pagina(page)
+        ctx_novo.preferencia_tema = pref_tema_atual
+        ctx_novo.tema_escuro = (pref_tema_atual != "light")
+        registrar_listener_tokens_pagina(page)
+    except Exception:
+        pass
+
+    # 6. Ajusta janela Desktop e navega para /auth
+    if navegar_para_auth:
+        try:
+            from core.window_manager import ajustar_janela_login
+            await ajustar_janela_login(page)
+        except Exception:
+            pass
+        try:
+            navegar(page, ROTA_AUTH)
+        except Exception:
+            try:
+                page.route = ROTA_AUTH
+                fn = getattr(page, "_reconstruir_rota", None)
+                if callable(fn):
+                    fn(forcar_rebuild=True)
+            except Exception:
+                pass

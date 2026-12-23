@@ -59,6 +59,7 @@ from core.calendario_mobile_logic import (
     normalize_modo_saldo,
     resolve_default_selected_date,
 )
+from core import security as _sec
 from core.theme import RADIUS_FULL, RADIUS_LG, RADIUS_MD, RADIUS_SM, RADIUS_XL, borda, pad
 
 
@@ -1771,7 +1772,7 @@ class CalendarioMobileController:
             try:
                 self.on_modo_saldo_change(norm)
             except Exception as ex:
-                print(f"[CalendarioMobile] Aviso ao persistir modo_saldo: {ex}")
+                print(f"[CalendarioMobile] Aviso ao persistir modo_saldo: {_sec.sanitizar_mensagem_log(ex)}")
         self.render(atualizar_ui=True)
 
     def set_modo_calendario(self, novo_modo: str) -> None:

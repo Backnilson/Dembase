@@ -13,6 +13,7 @@ from core.theme import pad, borda, mostrar_feedback, abrir_dialogo, fechar_dialo
 from core.router import ROTA_CATEGORIAS
 from views.shell_view import criar_shell
 import services.supabase_client as db
+from core import security as _sec
 
 CATEGORIAS_PADRAO = [
     {"nome": "Alimentação",  "tipo": "ambos", "cor": "#EF4444", "icone": "restaurant"},
@@ -38,28 +39,67 @@ def montar_aba_categorias(page: ft.Page) -> ft.Control:
         **T.campo_estilo(),
     )
 
-    def carregar_dados():
+    cache_local: dict = {
+        "carregado": False,
+        "categorias": [],
+        "subcategorias": [],
+        "mapa_ancora_cat": {},
+        "mapa_ancora_sub": {},
+    }
+    busca_seq_ref = [0]
+    busca_task_ref = [None]
+
+    def _atualizar_lista_local():
+        try:
+            if getattr(col_categorias, "page", None) is not None:
+                col_categorias.update()
+                try:
+                    if getattr(spinner, "page", None) is not None:
+                        spinner.update()
+                except Exception:
+                    pass
+                return
+        except Exception:
+            pass
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def carregar_dados(recarregar_banco: bool = True):
         col_categorias.controls.clear()
-        spinner.visible = True
-        page.update()
+        if recarregar_banco or not cache_local["carregado"]:
+            spinner.visible = True
+            _atualizar_lista_local()
 
         try:
-            categorias = db.listar_categorias()
-            todas_subcats = db.listar_subcategorias()
+            if recarregar_banco or not cache_local["carregado"]:
+                categorias = db.listar_categorias()
+                todas_subcats = db.listar_subcategorias()
 
-            mapa_ancora_cat: dict[str, dict] = {}
-            mapa_ancora_sub: dict[str, dict] = {}
-            try:
-                from services.trabalho_service import listar_perfis_trabalho
-                for pt in (listar_perfis_trabalho(apenas_ativos=True) or []):
-                    c_anc = str(pt.get("categoria_ancora_id") or "")
-                    s_anc = str(pt.get("subcategoria_ancora_id") or "")
-                    if s_anc:
-                        mapa_ancora_sub[s_anc] = pt
-                    elif c_anc:
-                        mapa_ancora_cat[c_anc] = pt
-            except Exception:
-                pass
+                mapa_ancora_cat: dict[str, dict] = {}
+                mapa_ancora_sub: dict[str, dict] = {}
+                try:
+                    from services.trabalho_service import listar_perfis_trabalho
+                    for pt in (listar_perfis_trabalho(apenas_ativos=True) or []):
+                        c_anc = str(pt.get("categoria_ancora_id") or "")
+                        s_anc = str(pt.get("subcategoria_ancora_id") or "")
+                        if s_anc:
+                            mapa_ancora_sub[s_anc] = pt
+                        elif c_anc:
+                            mapa_ancora_cat[c_anc] = pt
+                except Exception:
+                    pass
+                cache_local["categorias"] = list(categorias or [])
+                cache_local["subcategorias"] = list(todas_subcats or [])
+                cache_local["mapa_ancora_cat"] = mapa_ancora_cat
+                cache_local["mapa_ancora_sub"] = mapa_ancora_sub
+                cache_local["carregado"] = True
+            else:
+                categorias = cache_local["categorias"]
+                todas_subcats = cache_local["subcategorias"]
+                mapa_ancora_cat = cache_local["mapa_ancora_cat"]
+                mapa_ancora_sub = cache_local["mapa_ancora_sub"]
 
             termo = txt_busca.value.strip().lower() if txt_busca.value else ""
 
@@ -127,7 +167,7 @@ def montar_aba_categorias(page: ft.Page) -> ft.Control:
                                 mostrar_feedback(page, f"Subcategoria '{s_nome}' inativada!", "sucesso")
                                 carregar_dados()
                             except Exception as ex:
-                                mostrar_feedback(page, f"Erro: {ex}", "erro")
+                                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro. Tente novamente."), "erro")
 
                         def _editar_sub(s_id=sub_id, s_nome=sub_nome, c_id=cat_id, c_nome=cat_nome):
                             abrir_modal_subcategoria(c_id, c_nome, sub_id_edicao=s_id, nome_atual=s_nome)
@@ -193,7 +233,7 @@ def montar_aba_categorias(page: ft.Page) -> ft.Control:
                         mostrar_feedback(page, f"Categoria '{c_nome}' inativada!", "sucesso")
                         carregar_dados()
                     except Exception as ex:
-                        mostrar_feedback(page, f"Erro ao excluir categoria: {ex}", "erro")
+                        mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao excluir categoria. Tente novamente."), "erro")
 
                 def _editar_cat(c_id=cat_id, c_nome=cat_nome):
                     abrir_modal_categoria(cat_id_edicao=c_id, nome_atual=c_nome)
@@ -282,7 +322,7 @@ def montar_aba_categorias(page: ft.Page) -> ft.Control:
                 col_categorias.controls.append(card_categoria)
 
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao listar dados: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao listar dados. Tente novamente."), "erro")
         finally:
             spinner.visible = False
             page.update()
@@ -327,7 +367,7 @@ def montar_aba_categorias(page: ft.Page) -> ft.Control:
                 mostrar_feedback(page, msg_ok, "sucesso")
                 carregar_dados()
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao salvar: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar. Tente novamente."), "erro")
 
         modal = ft.AlertDialog(
             title=ft.Row([
@@ -378,7 +418,7 @@ def montar_aba_categorias(page: ft.Page) -> ft.Control:
                 mostrar_feedback(page, msg_ok, "sucesso")
                 carregar_dados()
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao salvar: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar. Tente novamente."), "erro")
 
         modal_sub = ft.AlertDialog(
             title=ft.Row([
@@ -412,7 +452,33 @@ def montar_aba_categorias(page: ft.Page) -> ft.Control:
         )
         abrir_dialogo(page, modal_sub)
 
-    txt_busca.on_change = lambda _: carregar_dados()
+    def _ao_digitar_busca_cats(_=None):
+        import asyncio as _aio
+        busca_seq_ref[0] += 1
+        seq = busca_seq_ref[0]
+        ant = busca_task_ref[0]
+        if ant is not None and hasattr(ant, "cancel"):
+            try:
+                ant.cancel()
+            except Exception:
+                pass
+
+        async def _rodar(seq_esp: int):
+            try:
+                await _aio.sleep(0.25)
+            except _aio.CancelledError:
+                return
+            if busca_seq_ref[0] != seq_esp:
+                return
+            carregar_dados(recarregar_banco=False)
+
+        try:
+            loop = _aio.get_running_loop()
+            busca_task_ref[0] = loop.create_task(_rodar(seq))
+        except RuntimeError:
+            carregar_dados(recarregar_banco=False)
+
+    txt_busca.on_change = _ao_digitar_busca_cats
 
     # ---- Layout Geral ----
     cabecalho = ft.Row(

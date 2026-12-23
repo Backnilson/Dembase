@@ -37,6 +37,7 @@ from core.theme import (
     abrir_dialogo,
     fechar_dialogo,
 )
+from core import security as _sec
 from core.constants import (
     formatar_moeda,
     formatar_moeda_input,
@@ -2286,11 +2287,6 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
             _tok_nav = nav_guard.capturar(page)
             estado["carregando"] = True
             _set_ctrl_loading(True, atualizar_ui=True)
-            try:
-                if nav_guard.vigente(page, _tok_nav):
-                    page.update()
-            except Exception:
-                pass
 
             async def _carregar_inv_async():
                 try:
@@ -2310,8 +2306,8 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                 except Exception as ex:
                     if not nav_guard.vigente(page, _tok_nav):
                         return
-                    print(f"[ERRO] carregar_dados investimentos: {ex}")
-                    mostrar_feedback(page, f"Erro ao carregar investimentos: {ex}", "erro")
+                    print(f"[ERRO] carregar_dados investimentos: {_sec.sanitizar_mensagem_log(ex)}")
+                    mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar investimentos. Tente novamente."), "erro")
                 finally:
                     estado["carregando"] = False
                     if nav_guard.vigente(page, _tok_nav):
@@ -2319,10 +2315,6 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                             desktop_ctrl_ref[0].set_loading(False, atualizar_ui=True)
                         if mobile_ctrl_ref[0] is not None and mobile_ctrl_ref[0].carregando:
                             mobile_ctrl_ref[0].set_loading(False, atualizar_ui=True)
-                        try:
-                            page.update()
-                        except Exception:
-                            pass
 
             page.run_task(_carregar_inv_async)
             return
@@ -2341,13 +2333,13 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                 cob = db.obter_cobertura_reserva(d_ini, d_fim)
                 estado["cobertura"] = cob if isinstance(cob, dict) else {}
             except Exception as ex_cob:
-                print(f"[InvestimentosView] Aviso ao carregar cobertura da reserva: {ex_cob}")
+                print(f"[InvestimentosView] Aviso ao carregar cobertura da reserva: {_sec.sanitizar_mensagem_log(ex_cob)}")
                 estado["cobertura"] = {}
             estado["cofres"] = estado["resumo"].get("cofres", [])
             _renderizar_tudo()
         except Exception as ex:
-            print(f"[ERRO] carregar_dados investimentos: {ex}")
-            mostrar_feedback(page, f"Erro ao carregar investimentos: {ex}", "erro")
+            print(f"[ERRO] carregar_dados investimentos: {_sec.sanitizar_mensagem_log(ex)}")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao carregar investimentos. Tente novamente."), "erro")
         finally:
             estado["carregando"] = False
             if nav_guard.vigente(page, _tok_sync):
@@ -2456,7 +2448,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                 mostrar_feedback(page, "Movimentação excluída e saldos recalculados!", "sucesso")
                 carregar_dados(forcar=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao excluir: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao excluir. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Text("Excluir Movimentação?", color=T.TEXT_PRIMARY),
@@ -2642,7 +2634,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                 mostrar_feedback(page, f"Aporte de {formatar_moeda(val)} registrado com sucesso!", "sucesso")
                 carregar_dados(forcar=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao registrar aporte: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao registrar aporte. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Row(
@@ -2883,7 +2875,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                 _invalidar_caches_investimentos()
                 carregar_dados(forcar=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao registrar rendimento: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao registrar rendimento. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Row(
@@ -2985,7 +2977,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                 mostrar_feedback(page, f"Resgate de {formatar_moeda(val)} realizado com sucesso!", "sucesso")
                 carregar_dados(forcar=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao realizar resgate: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao realizar resgate. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Row(
@@ -3046,7 +3038,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                 mostrar_feedback(page, f"Meta atualizada para {formatar_moeda(n_meta)}!", "sucesso")
                 carregar_dados(forcar=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao atualizar meta: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao atualizar meta. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Row(
@@ -3103,7 +3095,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
                 mostrar_feedback(page, f"Taxa CDI definida em {val_cdi:.2f}% a.a.!", "sucesso")
                 carregar_dados(forcar=True)
             except Exception as ex:
-                mostrar_feedback(page, f"Erro ao salvar CDI: {ex}", "erro")
+                mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao salvar CDI. Tente novamente."), "erro")
 
         dlg = ft.AlertDialog(
             title=ft.Row(
@@ -3187,7 +3179,7 @@ def criar_view_investimentos(page: ft.Page, match=None) -> ft.View:
     try:
         carregar_dados(forcar=False)
     except Exception as ex:
-        print(f"[AVISO] Carregamento inicial investimentos: {ex}")
+        print(f"[AVISO] Carregamento inicial investimentos: {_sec.sanitizar_mensagem_log(ex)}")
 
     view = criar_shell(
         page=page,
@@ -3508,7 +3500,7 @@ def abrir_modal_aporte_sobra_dashboard(
             if callable(on_saved):
                 on_saved()
         except Exception as ex:
-            mostrar_feedback(page, f"Erro ao realizar aporte da sobra: {ex}", "erro")
+            mostrar_feedback(page, _sec.mensagem_erro_amigavel(ex, fallback="Erro ao realizar aporte da sobra. Tente novamente."), "erro")
 
     dlg = ft.AlertDialog(
         title=ft.Row(
